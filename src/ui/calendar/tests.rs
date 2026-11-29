@@ -2824,6 +2824,7 @@ fn a_habit_events_record_button_has_margins_and_leaves_the_rest_clickable() {
 	] {
 		let mut canvas = canvas_with_one_block();
 		canvas.blocks[0].habit = Some(("h".into(), day));
+		canvas.blocks[0].completion = Some(Completion::Habit(false));
 		let bounds = canvas.block_rect(&canvas.blocks[0], 600.0);
 		let (label, button) = habit_actions(bounds);
 		assert!(button.x > label.x + label.width);
@@ -3003,7 +3004,8 @@ fn calendar_checkboxes_toggle_without_opening_or_dragging_the_event() {
 				let mut canvas = canvas_with_one_block();
 				canvas.compact = compact;
 				canvas.blocks[0].completion = Some(completion);
-				if linked && matches!(completion, Completion::Habit(_)) {
+				let has_record = linked && matches!(completion, Completion::Habit(_));
+				if has_record {
 					canvas.blocks[0].habit = Some(("h".into(), canvas.day));
 				}
 				let bounds = canvas.block_rect(&canvas.blocks[0], 600.0);
@@ -3015,7 +3017,7 @@ fn calendar_checkboxes_toggle_without_opening_or_dragging_the_event() {
 				let checkbox = completion_bounds(label).1;
 				assert_eq!(
 					canvas.completion_at(checkbox.center(), 600.0),
-					Some(("standup", completion))
+					(!has_record).then_some(("standup", completion))
 				);
 				assert!(canvas.record_at(checkbox.center(), 600.0).is_none());
 				let element: Element<'_, Message> =
@@ -3032,6 +3034,12 @@ fn calendar_checkboxes_toggle_without_opening_or_dragging_the_event() {
 				]);
 				let messages: Vec<_> = ui.into_messages().collect();
 				assert_eq!(messages.len(), 1, "{messages:?}");
+				if has_record {
+					assert!(
+						matches!(&messages[0], Message::Event(EventMessage::EventOpened(id)) if id == "standup")
+					);
+					continue;
+				}
 				match completion {
 					Completion::Habit(_) => assert!(
 						matches!(&messages[0], Message::Habits(crate::habits::Action::ToggleCompleted(id)) if id == "standup")

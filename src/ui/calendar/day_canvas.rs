@@ -30,6 +30,13 @@ pub(super) struct Block {
 	pub(super) sleep_timer: Option<calendar::sleep::Timer>,
 }
 
+impl Block {
+	/// The Record action replaces the completion checkbox on linked habits.
+	fn completion(&self) -> Option<Completion> {
+		self.completion.filter(|_| self.habit.is_none())
+	}
+}
+
 /// An alarm's needle on the day in view.
 #[derive(Debug, Clone)]
 pub(super) struct AlarmMark {
@@ -815,7 +822,7 @@ impl DayCanvas {
 			} else if block.sleep_timer.is_some() {
 				label_bounds = sleep_actions(block_bounds).0;
 			}
-			if let Some(completion) = block.completion {
+			if let Some(completion) = block.completion() {
 				let (label, checkbox) = completion_bounds(label_bounds);
 				label_bounds = label;
 				draw_completion_checkbox(frame, checkbox, completion.completed(), ink, false);
@@ -1149,7 +1156,7 @@ impl DayCanvas {
 				);
 			}
 			HoverPart::Checkbox(bounds) => {
-				if let Some(completion) = block.completion {
+				if let Some(completion) = block.completion() {
 					draw_completion_checkbox(frame, bounds, completion.completed(), ink, true);
 				}
 			}
@@ -1211,14 +1218,9 @@ impl DayCanvas {
 
 	pub(super) fn completion_at(&self, point: Point, width: f32) -> Option<(&str, Completion)> {
 		let block = self.blocks.get(self.hit(Some(point), width)?)?;
-		let completion = block.completion?;
+		let completion = block.completion()?;
 		let bounds = self.block_rect(block, width);
-		let label = if block.habit.is_some() {
-			habit_actions(bounds).0
-		} else {
-			bounds
-		};
-		completion_bounds(label)
+		completion_bounds(bounds)
 			.1
 			.contains(point)
 			.then_some((block.id.as_str(), completion))
@@ -1451,7 +1453,7 @@ impl DayCanvas {
 				return Some((index, HoverPart::Action(action)));
 			}
 		}
-		if block.completion.is_some() {
+		if block.completion().is_some() {
 			let checkbox = completion_bounds(label).1;
 			if checkbox.contains(point) {
 				return Some((index, HoverPart::Checkbox(checkbox)));
@@ -1643,7 +1645,7 @@ pub(super) fn lighten(color: Color) -> Color {
 	}
 }
 
-/// Reserve a compact lane next to the title, before the optional Record action.
+/// Reserve a compact lane next to the title for the completion checkbox.
 pub(super) fn completion_bounds(bounds: Rectangle) -> (Rectangle, Rectangle) {
 	let width = 24.0_f32.min(bounds.width * 0.4);
 	let label = Rectangle {
