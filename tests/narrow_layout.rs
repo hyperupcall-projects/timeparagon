@@ -1185,7 +1185,7 @@ fn the_settings_pane_includes_calendar_sync_controls() {
 		"Google Calendar",
 		"OAuth client ID",
 		"Resync calendar and tasks data",
-		"Day ends at midnight",
+		"End of day",
 	] {
 		assert!(ui.find(label).is_ok(), "{label:?} is missing from settings");
 	}

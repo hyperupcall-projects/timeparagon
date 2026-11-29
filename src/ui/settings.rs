@@ -378,10 +378,7 @@ fn preferences<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> 
 			),
 			days_shown(state, metrics),
 			field(
-				day_end_label(
-					settings.day_start_hour(),
-					state.config.appearance.time_format,
-				),
+				"End of day",
 				number_dropdown(
 					0..=config::CalendarSettings::MAX_DAY_END_HOUR,
 					settings.day_start_hour(),
@@ -1330,17 +1327,6 @@ fn integrations<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message>
 	indent(section.into(), metrics)
 }
 
-fn day_end_label(hour: u32, time_format: TimeFormat) -> String {
-	if hour == 0 {
-		"Day ends at midnight".to_owned()
-	} else {
-		format!(
-			"Day ends at {}",
-			calendar::time_format::hour(hour, time_format)
-		)
-	}
-}
-
 pub(super) fn switch<'a>(
 	label: &'a str,
 	value: bool,
@@ -1486,10 +1472,10 @@ mod tests {
 		// Neither is in Google Calendar, and the day end control moved out.
 		let mut ui = Simulator::with_size(Settings::default(), size, calendar(&state, &metrics));
 		assert!(ui.find("Google Tasks list for backlog tasks").is_err());
-		assert!(ui.find("Day ends at midnight").is_err());
+		assert!(ui.find("End of day").is_err());
 
 		let mut ui = Simulator::with_size(Settings::default(), size, preferences(&state, &metrics));
-		assert!(ui.find("Day ends at midnight").is_ok());
+		assert!(ui.find("End of day").is_ok());
 	}
 
 	#[test]
@@ -2086,15 +2072,5 @@ mod tests {
 		assert_eq!(repeat_label(0), "Repeat until dismissed");
 		assert_eq!(repeat_label(1), "Play once");
 		assert_eq!(repeat_label(3), "Play 3 times");
-	}
-
-	#[test]
-	fn day_end_labels_read_naturally() {
-		assert_eq!(
-			day_end_label(0, TimeFormat::TwelveHour),
-			"Day ends at midnight"
-		);
-		assert_eq!(day_end_label(3, TimeFormat::TwelveHour), "Day ends at 3 AM");
-		assert_eq!(day_end_label(5, TimeFormat::TwelveHour), "Day ends at 5 AM");
 	}
 }

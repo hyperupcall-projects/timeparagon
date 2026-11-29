@@ -342,11 +342,6 @@ fn Preferences(mut config: Signal<Config>) -> Element {
 	let settings = config.read();
 	let time_format = settings.appearance.time_format;
 	let day_end = settings.calendar.day_start_hour();
-	let day_end_label = if day_end == 0 {
-		"Day ends at midnight".to_owned()
-	} else {
-		format!("Day ends at {}", time_format::hour(day_end, time_format))
-	};
 	rsx! {
 		section { class: "settings-section", aria_label: "Preferences",
 			h3 { class: "settings-heading", "Preferences" }
@@ -378,7 +373,7 @@ fn Preferences(mut config: Signal<Config>) -> Element {
 				)
 			}
 			div { class: "settings-field",
-				label { r#for: "settings-day-end", "{day_end_label}" }
+				label { r#for: "settings-day-end", "End of day" }
 				select {
 					id: "settings-day-end",
 					class: "client-input",
@@ -650,7 +645,7 @@ mod tests {
 				previous = position;
 			}
 		}
-		assert!(html.contains("Day ends at midnight"));
+		assert!(html.contains(">End of day</label>"));
 		if let Ok(directory) = std::env::var("TIMEPARAGON_SETTINGS_PREVIEW_DIR") {
 			let page = format!(
 				"<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{}</style></head><body>{html}</body></html>",
@@ -700,7 +695,6 @@ mod tests {
 		let mut dom = VirtualDom::new_with_props(preview, saved);
 		dom.rebuild_in_place();
 		let html = dioxus_ssr::render(&dom);
-		assert!(html.contains("Day ends at 05:00"));
 		assert!(select(&html, "settings-time-format").contains("value=\"24-hour\" selected"));
 		assert!(select(&html, "settings-day-end").contains("value=\"5\" selected"));
 		assert!(select(&html, "settings-distance-unit").contains("value=\"Miles\" selected"));
