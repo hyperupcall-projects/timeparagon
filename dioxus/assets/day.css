@@ -3804,6 +3804,8 @@ textarea {
 .warning-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .warning-item { padding: 12px 0; border-bottom: 1px solid var(--edge); }
 .warning-item h3 { margin: 0; font-size: 14px; }
+.warning-item-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.warning-time { flex-shrink: 0; font-size: 12px; opacity: 0.7; font-variant-numeric: tabular-nums; }
 .warning-item p { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .warning-actions { padding-top: 12px; }
 

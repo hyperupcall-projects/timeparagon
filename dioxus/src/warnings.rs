@@ -1,4 +1,5 @@
 //! Calendar failures and notices stay out of the day grid until opened.
+use chrono::{DateTime, Local};
 use dioxus::prelude::*;
 
 #[derive(Clone, PartialEq)]
@@ -11,6 +12,7 @@ struct Issue {
 struct State {
 	open: bool,
 	dismissed: Vec<Issue>,
+	first_seen: Vec<(Issue, DateTime<Local>)>,
 }
 
 impl State {
@@ -27,10 +29,26 @@ impl State {
 	}
 
 	fn reconcile(&mut self, issues: &[Issue]) {
+		self.reconcile_at(issues, Local::now());
+	}
+
+	fn reconcile_at(&mut self, issues: &[Issue], now: DateTime<Local>) {
+		self.first_seen.retain(|(issue, _)| issues.contains(issue));
+		for issue in issues {
+			if self.observed_at(issue).is_none() {
+				self.first_seen.push((issue.clone(), now));
+			}
+		}
 		self.dismissed.retain(|issue| issues.contains(issue));
 		if self.visible(issues).is_empty() {
 			self.open = false;
 		}
+	}
+
+	fn observed_at(&self, issue: &Issue) -> Option<DateTime<Local>> {
+		self.first_seen
+			.iter()
+			.find_map(|(seen, at)| (seen == issue).then_some(*at))
 	}
 }
 
@@ -44,7 +62,6 @@ pub fn WarningCenter(
 	on_retry: EventHandler,
 	on_connect: EventHandler,
 ) -> Element {
-	let mut state = use_signal(State::default);
 	let issues: Vec<_> = [
 		("Sync failed", sync_error),
 		("Google connection failed", connect_error),
@@ -53,6 +70,11 @@ pub fn WarningCenter(
 	.into_iter()
 	.filter_map(|(title, message)| message.map(|message| Issue { title, message }))
 	.collect();
+	let mut state = use_signal(|| {
+		let mut state = State::default();
+		state.reconcile(&issues);
+		state
+	});
 	use_effect(use_reactive((&issues,), move |(issues,)| {
 		state.write().reconcile(&issues);
 	}));
@@ -99,7 +121,16 @@ pub fn WarningCenter(
 				div { class: "warning-list",
 					for issue in visible {
 						article { key: "{issue.title}", class: "warning-item",
-							h3 { "{issue.title}" }
+							div { class: "warning-item-heading",
+								h3 { "{issue.title}" }
+								if let Some(at) = state.read().observed_at(&issue) {
+									time {
+										class: "warning-time",
+										datetime: at.to_rfc3339(),
+										{at.format("%H:%M").to_string()}
+									}
+								}
+							}
 							p { "{issue.message}" }
 							button {
 								class: "btn small",
@@ -173,6 +204,32 @@ mod tests {
 	}
 
 	#[test]
+	fn timestamps_stay_fixed_until_an_issue_changes_or_returns() {
+		let mut state = State::default();
+		let first = DateTime::parse_from_rfc3339("2026-11-29T09:05:00-08:00")
+			.unwrap()
+			.with_timezone(&Local);
+		let later = first + chrono::Duration::minutes(10);
+		let failure = issue("Failure");
+		let warning = Issue {
+			title: "Calendar warning",
+			message: "Notice".into(),
+		};
+		state.reconcile_at(&[failure.clone(), warning.clone()], first);
+		state.dismiss(failure.clone());
+		state.reconcile_at(&[failure.clone(), warning.clone()], later);
+		assert_eq!(state.observed_at(&failure), Some(first));
+		assert_eq!(state.observed_at(&warning), Some(first));
+		let changed = issue("Changed failure");
+		state.reconcile_at(&[changed.clone(), warning.clone()], later);
+		assert_eq!(state.observed_at(&changed), Some(later));
+		assert_eq!(state.observed_at(&warning), Some(first));
+		state.reconcile_at(&[], later);
+		state.reconcile_at(&[failure.clone()], later);
+		assert_eq!(state.observed_at(&failure), Some(later));
+	}
+
+	#[test]
 	fn warnings_start_collapsed_with_an_accessible_button() {
 		fn app() -> Element {
 			rsx! { WarningCenter {
@@ -228,6 +285,20 @@ mod tests {
 		let controls = clicks(click(&mut dom, button));
 		let html = dioxus_ssr::render(&dom);
 		assert!(html.contains("Empty calendar failed"));
+		assert!(html.contains("class=\"warning-time\""));
+		let time_start = html.find("<time ").expect("Issue has a timestamp");
+		let time = &html[time_start..];
+		let time = time
+			.split_once('>')
+			.unwrap()
+			.1
+			.split_once("</time>")
+			.unwrap()
+			.0;
+		assert!(
+			chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok(),
+			"{time}"
+		);
 		assert!(html.contains("role=\"dialog\""));
 		assert!(html.contains("Retry"));
 		assert!(html.contains("Connect Google"));
