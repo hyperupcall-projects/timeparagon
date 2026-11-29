@@ -84,6 +84,12 @@ pub(super) fn SettingsPage() -> Element {
 		..
 	} = use_context::<SyncState>();
 	let setup::Finished(mut setup_finished) = use_context::<setup::Finished>();
+	let Auth {
+		connect_google,
+		connecting,
+		connect_error,
+		signed_in,
+	} = use_context::<Auth>();
 	let mut settings_id = use_signal(|| config.peek().calendar.client_id.clone());
 	let mut settings_secret = use_signal(String::new);
 	let mut settings_error = use_signal(|| None::<String>);
@@ -217,6 +223,31 @@ pub(super) fn SettingsPage() -> Element {
 						}
 						div { class: "state-actions",
 							button { class: "btn primary", r#type: "submit", "Save" }
+						}
+					}
+					// Always offered: a token on disk may still have been
+					// expired or revoked by Google, and this is the way back.
+					p { class: "hint",
+						if signed_in() {
+							"Connect again if Google says the sign-in expired or was revoked."
+						} else {
+							"Not signed in to Google on this device."
+						}
+					}
+					if let Some(message) = connect_error() {
+						p { class: "error-text", role: "alert", "{message}" }
+					}
+					div { class: "state-actions",
+						button {
+							class: "btn",
+							r#type: "button",
+							disabled: connecting(),
+							onclick: move |_| connect_google.call(config.peek().calendar.clone()),
+							if connecting() {
+								"Waiting for Google…"
+							} else {
+								"Connect Google"
+							}
 						}
 					}
 				}
@@ -458,7 +489,27 @@ pub(super) fn SettingsProvider(children: Element) -> Element {
 mod tests {
 	use super::*;
 
+	#[derive(Clone)]
+	struct Preview {
+		config: Config,
+		signed_in: bool,
+		connect_error: Option<String>,
+	}
+
 	fn preview(initial: Config) -> Element {
+		preview_with(Preview {
+			config: initial,
+			signed_in: false,
+			connect_error: None,
+		})
+	}
+
+	fn preview_with(props: Preview) -> Element {
+		let Preview {
+			config: initial,
+			signed_in,
+			connect_error,
+		} = props;
 		let config = use_signal(move || initial);
 		let revision = use_signal(|| 0);
 		use_context_provider(|| Session { config, revision });
@@ -476,7 +527,50 @@ mod tests {
 		let theme = use_signal(|| Theme::System);
 		use_context_provider(|| ThemePreferenceState(theme));
 		provide_full_sync();
+		let connecting = use_signal(|| false);
+		let connect_error = use_signal(move || connect_error);
+		let signed_in = use_signal(move || signed_in);
+		let connect_google = use_callback(|_: CalendarSettings| {});
+		use_context_provider(|| Auth {
+			connecting,
+			connect_error,
+			signed_in,
+			connect_google,
+		});
 		rsx! { div { class: "app", navigation::Topbar {} calendar_view::PageContent {} } }
+	}
+
+	fn google_section(html: &str) -> &str {
+		html.split_once("aria-label=\"Google Calendar\"")
+			.unwrap()
+			.1
+			.split_once("</section>")
+			.unwrap()
+			.0
+	}
+
+	#[test]
+	fn google_connect_is_offered_whether_or_not_a_sign_in_is_saved() {
+		let revoked = "Google sign-in failed: Token has been expired or revoked.";
+		for (signed_in, connect_error) in [(false, None), (true, Some(revoked.to_owned()))] {
+			let mut dom = VirtualDom::new_with_props(
+				preview_with,
+				Preview {
+					config: Config::default(),
+					signed_in,
+					connect_error: connect_error.clone(),
+				},
+			);
+			dom.rebuild_in_place();
+			let html = dioxus_ssr::render(&dom);
+			let section = google_section(&html);
+			assert!(section.contains(">Connect Google</button>"), "{section}");
+			assert_eq!(
+				section.contains(revoked),
+				connect_error.is_some(),
+				"{section}"
+			);
+		}
 	}
 
 	fn select<'a>(html: &'a str, id: &str) -> &'a str {
