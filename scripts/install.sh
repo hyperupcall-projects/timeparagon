@@ -105,7 +105,10 @@ fi
 # Locate the complete Chromium runtime (resources, locales and shared libraries).
 cef_runtime=${TIMEPARAGON_CEF_DIR:-${CEF_PATH:-}}
 if [ -z "$cef_runtime" ]; then
-    for candidate in "$repo_root"/target/debug/build/cef-dll-sys-*/out/cef_linux_*; do
+    # Cargo supports both the legacy crate-hash and the newer crate/hash layout.
+    for candidate in \
+        "$repo_root"/target/debug/build/cef-dll-sys/*/out/cef_linux_* \
+        "$repo_root"/target/debug/build/cef-dll-sys-*/out/cef_linux_*; do
         if [ -f "$candidate/libcef.so" ]; then
             cef_runtime=$candidate
             break
