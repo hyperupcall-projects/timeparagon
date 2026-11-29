@@ -96,12 +96,15 @@ pub(super) fn LoadingStatus() -> Element {
 	let SyncState { google_sending, .. } = use_context::<SyncState>();
 	let DayData { loaded: data, .. } = use_context::<DayData>();
 	let pending = matches!(*data.state().read(), UseResourceState::Pending);
+	let status = match (google_sending() > 0, pending) {
+		(true, true) => "Saving… Loading...",
+		(true, false) => "Saving…",
+		(false, true) => "Loading...",
+		(false, false) => "",
+	};
 
 	rsx! {
-		if google_sending() > 0 {span { class: "hint", role: "status", "Saving…" }}
-		if pending {
-			p { class: "day-loading", "Loading..." }
-		}
+		span { class: "day-status", role: "status", "{status}" }
 	}
 }
 #[component]
@@ -152,8 +155,8 @@ pub(super) fn DayHeader() -> Element {
 					Pick::Day(day_nav),
 				)}
 				HeaderActions {}
+				LoadingStatus {}
 			}
-			LoadingStatus {}
 		}
 	}
 }
@@ -328,8 +331,10 @@ pub(super) fn DayScreen() -> Element {
 	let range_page = (page() == Page::Plan).then(|| {
 		rsx! {
 			div { class: "day-header",
-				div { class: "day-controls", HeaderActions {} }
-				LoadingStatus {}
+				div { class: "day-controls",
+					HeaderActions {}
+					LoadingStatus {}
+				}
 			}
 			schedule::Planner {
 				config,

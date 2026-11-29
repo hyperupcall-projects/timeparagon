@@ -309,8 +309,13 @@ textarea {
     gap: 6px;
 }
 
-.day-loading {
-    margin: 0;
+.day-status {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: right;
     font-size: 13px;
     color: var(--muted);
 }
