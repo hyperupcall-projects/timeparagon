@@ -1008,7 +1008,7 @@ fn actual_sleep<'a>(
 			calendar::time_format::clock(start, format),
 			calendar::sleep::minutes_label((crate::clock::now() - start).num_minutes())
 		),
-		_ => "Not recorded yet. Use Start sleep at bedtime, or enter the times.".to_owned(),
+		_ => "Not recorded yet. Use Go to bed at bedtime, or enter the times.".to_owned(),
 	};
 	let field = |label: &'static str, value: &'a str, change: fn(String) -> SettingsMessage| {
 		let mut controls = row![crate::ui::controls::time(

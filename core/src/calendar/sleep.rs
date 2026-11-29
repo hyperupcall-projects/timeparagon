@@ -21,7 +21,7 @@ pub struct Record {
 	pub automatic: bool,
 	pub estimated_start: bool,
 	pub estimated_end: bool,
-	/// When sleep actually began, as started from the Start sleep button or
+	/// When sleep actually began, as started from the Go to bed button or
 	/// entered by hand. The event's own times stay the plan.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub actual_start: Option<DateTime<Local>>,
@@ -104,13 +104,13 @@ pub enum Timer {
 impl Timer {
 	pub fn label(self) -> &'static str {
 		match self {
-			Self::Start => "Start sleep",
-			Self::Finish => "Finish sleep",
+			Self::Start => "Go to bed",
+			Self::Finish => "Wake up",
 		}
 	}
 }
 
-/// How far ahead of a planned bedtime the Start sleep button is offered.
+/// How far ahead of a planned bedtime the Go to bed button is offered.
 const START_WINDOW_HOURS: i64 = 12;
 
 /// Which timer button a night offers. A running night can always be

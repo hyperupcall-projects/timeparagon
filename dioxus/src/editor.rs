@@ -1668,7 +1668,7 @@ fn SleepEditor(
 			calendar::time_format::clock(start, time_format),
 			calendar::sleep::minutes_label((now - start).num_minutes())
 		),
-		_ => "Not recorded yet. Use Start sleep at bedtime, or enter the times.".to_owned(),
+		_ => "Not recorded yet. Use Go to bed at bedtime, or enter the times.".to_owned(),
 	};
 	preview.details.sleep = Some(record.clone());
 	let predictions: Vec<(String, String)> = calendar::sleep::wake_predictions(&preview)
@@ -3233,7 +3233,7 @@ mod tests {
 				"9h",
 				"Target 8h",
 				"Counted from the planned bedtime.",
-				">Start sleep<",
+				">Go to bed<",
 			],
 		);
 
@@ -3242,12 +3242,12 @@ mod tests {
 		assert_offers(
 			&html,
 			&[
-				">Finish sleep<",
+				">Wake up<",
 				"Sleeping since",
 				"Counted from when sleep actually started.",
 			],
 		);
-		assert!(!html.contains(">Start sleep<"));
+		assert!(!html.contains(">Go to bed<"));
 	}
 
 	#[test]
@@ -3260,7 +3260,7 @@ mod tests {
 			(at(1) - chrono::Duration::days(2)).with_timezone(&chrono::Utc),
 		);
 		let html = render(night);
-		assert!(!html.contains(">Start sleep<") && !html.contains(">Finish sleep<"));
+		assert!(!html.contains(">Go to bed<") && !html.contains(">Wake up<"));
 	}
 
 	#[test]

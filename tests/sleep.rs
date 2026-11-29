@@ -500,11 +500,11 @@ fn actual_sleep_is_timed_shown_and_editable_beside_the_plan() {
 		"6h",
 		"9h",
 		"Target 8h",
-		"Start sleep",
+		"Go to bed",
 	] {
 		assert!(view.find(label).is_ok(), "missing {label}");
 	}
-	view.click("Start sleep").unwrap();
+	view.click("Go to bed").unwrap();
 	assert!(view.into_messages().any(|m| matches!(
 		m,
 		Message::Settings(SettingsMessage::SleepTimerPressed(ref id)) if id == "sleep"
@@ -540,7 +540,7 @@ fn actual_sleep_is_timed_shown_and_editable_beside_the_plan() {
 			metrics.size,
 			ui::calendar::details_pane(&state, &metrics),
 		);
-		assert!(view.find("Finish sleep").is_ok());
+		assert!(view.find("Wake up").is_ok());
 	}
 
 	// Typed times land on the night: 23:40 is the evening before.
