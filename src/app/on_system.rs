@@ -93,7 +93,7 @@ pub(super) fn update(state: &mut State, message: SystemMessage) -> Task<Message>
 			}
 			if previous.views != state.config.views {
 				state.view_layout_input = None;
-				state.panel_border_input = None;
+				state.border_color_input = None;
 			}
 			// An external edit wins over a save that has not started yet.
 			state.save_queued = false;

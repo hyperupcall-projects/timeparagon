@@ -38,18 +38,12 @@ pub struct DockConfig {
 	pub left_margin: u32,
 	#[serde(skip)]
 	pub right_margin: u32,
-	/// Thickness of the outermost border, in logical pixels. Zero hides it.
+	/// Border thickness, in logical pixels. Zero hides it.
 	#[serde(skip)]
-	pub border_outer_width: f32,
-	/// Colour of the outermost border.
+	pub border_width: f32,
+	/// Border colour.
 	#[serde(skip)]
-	pub border_outer_color: HexColor,
-	/// Thickness of the border just inside the outermost one. Zero hides it.
-	#[serde(skip)]
-	pub border_inner_width: f32,
-	/// Colour of the border just inside the outermost one.
-	#[serde(skip)]
-	pub border_inner_color: HexColor,
+	pub border_color: HexColor,
 	/// How the strip appears, from the app's "Windowing" settings.
 	#[serde(skip)]
 	pub animation: WindowAnimation,
@@ -79,10 +73,8 @@ impl Default for DockConfig {
 			screen_margin: 8,
 			left_margin: 0,
 			right_margin: 0,
-			border_outer_width: 1.0,
-			border_outer_color: HexColor(iced::Color::WHITE),
-			border_inner_width: 1.0,
-			border_inner_color: HexColor(iced::Color::BLACK),
+			border_width: 1.0,
+			border_color: HexColor(iced::Color::BLACK),
 			animation: WindowAnimation::DesktopDefault,
 			fade_duration_ms: 150,
 			hour_lines: true,
@@ -110,10 +102,8 @@ impl DockConfig {
 		config.left_margin = views.dock_left_margin().round() as u32;
 		config.right_margin = views.dock_right_margin().round() as u32;
 		config.side = views.dock_side;
-		config.border_outer_width = views.panel_border_outer_width();
-		config.border_outer_color = views.panel_border_outer_color;
-		config.border_inner_width = views.panel_border_inner_width();
-		config.border_inner_color = views.panel_border_inner_color;
+		config.border_width = views.border_width();
+		config.border_color = views.border_color;
 		config.animation = views.window_animation;
 		config.fade_duration_ms = views.fade_duration_ms();
 		config.hour_lines = views.dock_hour_lines;
@@ -143,8 +133,7 @@ impl DockConfig {
 
 	fn sanitized(mut self) -> Self {
 		self.width = self.width.clamp(2, 200);
-		self.border_outer_width = Self::border_width(self.border_outer_width);
-		self.border_inner_width = Self::border_width(self.border_inner_width);
+		self.border_width = Self::border_width(self.border_width);
 		self.popup_width = self.popup_width.clamp(120, 1000);
 		self.popup_gap = self.popup_gap.min(100);
 		self
@@ -158,10 +147,10 @@ impl DockConfig {
 		}
 	}
 
-	/// How much of the strip the two borders take up, leaving at least one
+	/// How much of the strip the border takes up, leaving at least one
 	/// pixel for events even when the strip is at its thinnest.
 	pub fn border_inset(&self) -> f32 {
-		let wanted = self.border_outer_width + self.border_inner_width;
+		let wanted = self.border_width;
 		wanted.min(((self.width as f32 - 1.0) / 2.0).max(0.0))
 	}
 
@@ -243,7 +232,7 @@ mod tests {
 		assert_eq!(config.side, DockSide::Left);
 		assert_eq!(config.width, 10);
 		assert_eq!(config.surface_width(), 10 + 6 + 300);
-		assert_eq!(config.border_outer_width + config.border_inner_width, 2.0);
+		assert_eq!(config.border_width, 1.0);
 	}
 
 	#[test]
@@ -262,10 +251,8 @@ mod tests {
 			dock_right_margin: Some(12.0),
 			margin: 20.0,
 			dock_side: DockSide::Top,
-			panel_border_outer_width: 2.0,
-			panel_border_outer_color: crate::hex::HexColor(iced::Color::WHITE),
-			panel_border_inner_width: 3.0,
-			panel_border_inner_color: crate::hex::HexColor(iced::Color::BLACK),
+			border_width: 3.0,
+			border_color: crate::hex::HexColor(iced::Color::BLACK),
 			..ViewSettings::default()
 		};
 		let config = DockConfig::load(&views);
@@ -275,8 +262,7 @@ mod tests {
 		assert_eq!(config.right_margin, 12);
 		assert_eq!(config.screen_margin, 20);
 		assert_eq!(config.side, DockSide::Top);
-		assert_eq!(config.border_outer_width, 2.0);
-		assert_eq!(config.border_inner_width, 3.0);
+		assert_eq!(config.border_width, 3.0);
 	}
 
 	#[test]

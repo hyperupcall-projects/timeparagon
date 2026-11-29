@@ -240,65 +240,29 @@ pub(super) fn update(state: &mut State, message: SettingsMessage) -> Task<Messag
 			state.config.views.dock_side = side;
 			queue_save(state)
 		}
-		SettingsMessage::DockBorderOuterWidthChanged(width) => super::update(
-			state,
-			Message::Settings(SettingsMessage::PanelBorderOuterWidthChanged(width)),
-		),
-		SettingsMessage::DockBorderInnerWidthChanged(width) => super::update(
-			state,
-			Message::Settings(SettingsMessage::PanelBorderInnerWidthChanged(width)),
-		),
-		SettingsMessage::DockBorderColorInput(layer, input) => super::update(
-			state,
-			Message::Settings(SettingsMessage::PanelBorderColorInput(layer, input)),
-		),
-		SettingsMessage::DockBorderColorSubmitted(layer) => super::update(
-			state,
-			Message::Settings(SettingsMessage::PanelBorderColorSubmitted(layer)),
-		),
-		SettingsMessage::PanelBorderOuterWidthChanged(width) => {
+		SettingsMessage::BorderWidthChanged(width) => {
 			state.view_layout_input = None;
 			if !width.is_finite() {
 				return Task::none();
 			}
-			state.config.views.panel_border_outer_width =
+			state.config.views.border_width =
 				width.clamp(0.0, config::ViewSettings::MAX_BORDER_WIDTH);
-			state.config.views.dock_border_outer_width =
-				state.config.views.panel_border_outer_width;
 			queue_save(state)
 		}
-		SettingsMessage::PanelBorderInnerWidthChanged(width) => {
-			state.view_layout_input = None;
-			if !width.is_finite() {
-				return Task::none();
-			}
-			state.config.views.panel_border_inner_width =
-				width.clamp(0.0, config::ViewSettings::MAX_BORDER_WIDTH);
-			state.config.views.dock_border_inner_width =
-				state.config.views.panel_border_inner_width;
-			queue_save(state)
-		}
-		SettingsMessage::PanelBorderColorInput(layer, input) => {
+		SettingsMessage::BorderColorInput(input) => {
 			let digits = input.trim().trim_start_matches('#');
 			if digits.len() > 8 || !digits.chars().all(|c| c.is_ascii_hexdigit()) {
 				return Task::none();
 			}
-			state.panel_border_input = Some((layer, input.clone()));
+			state.border_color_input = Some(input.clone());
 			let Ok(color) = crate::hex::parse(&input) else {
 				return Task::none();
 			};
-			match layer {
-				BorderLayer::Outer => state.config.views.panel_border_outer_color = color.into(),
-				BorderLayer::Inner => state.config.views.panel_border_inner_color = color.into(),
-			}
-			state.config.views.dock_border_outer_color =
-				state.config.views.panel_border_outer_color;
-			state.config.views.dock_border_inner_color =
-				state.config.views.panel_border_inner_color;
+			state.config.views.border_color = color.into();
 			queue_save(state)
 		}
-		SettingsMessage::PanelBorderColorSubmitted(_) => {
-			state.panel_border_input = None;
+		SettingsMessage::BorderColorSubmitted => {
+			state.border_color_input = None;
 			Task::none()
 		}
 		SettingsMessage::FadeDurationChanged(duration) => {

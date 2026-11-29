@@ -85,13 +85,6 @@ pub enum MonthPicker {
 	Overview,
 }
 
-/// The boxes in the shared border settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BorderLayer {
-	Outer,
-	Inner,
-}
-
 /// The multi-line text fields of the event and habit forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormField {
@@ -168,10 +161,7 @@ pub enum LayoutField {
 	DockWidth,
 	DockLeftMargin,
 	DockRightMargin,
-	DockBorderOuterWidth,
-	DockBorderInnerWidth,
-	PanelBorderOuterWidth,
-	PanelBorderInnerWidth,
+	BorderWidth,
 	FadeDuration,
 }
 
@@ -193,10 +183,7 @@ impl LayoutField {
 			Self::DockWidth => state.config.views.dock_width(),
 			Self::DockLeftMargin => state.config.views.dock_left_margin(),
 			Self::DockRightMargin => state.config.views.dock_right_margin(),
-			Self::DockBorderOuterWidth => state.config.views.panel_border_outer_width(),
-			Self::DockBorderInnerWidth => state.config.views.panel_border_inner_width(),
-			Self::PanelBorderOuterWidth => state.config.views.panel_border_outer_width(),
-			Self::PanelBorderInnerWidth => state.config.views.panel_border_inner_width(),
+			Self::BorderWidth => state.config.views.border_width(),
 			Self::FadeDuration => state.config.views.fade_duration_ms() as f32,
 		}
 	}
@@ -214,10 +201,7 @@ impl LayoutField {
 			Self::DockLeftMargin | Self::DockRightMargin => {
 				(0.0, config::ViewSettings::MAX_DOCK_MARGIN)
 			}
-			Self::DockBorderOuterWidth
-			| Self::DockBorderInnerWidth
-			| Self::PanelBorderOuterWidth
-			| Self::PanelBorderInnerWidth => (0.0, config::ViewSettings::MAX_BORDER_WIDTH),
+			Self::BorderWidth => (0.0, config::ViewSettings::MAX_BORDER_WIDTH),
 			Self::FadeDuration => (0.0, config::ViewSettings::MAX_FADE_DURATION_MS as f32),
 			_ => (
 				config::ViewSettings::MIN_WIDTH,
@@ -254,18 +238,7 @@ impl LayoutField {
 			Self::DockRightMargin => {
 				Message::Settings(SettingsMessage::DockRightMarginChanged(value))
 			}
-			Self::DockBorderOuterWidth => {
-				Message::Settings(SettingsMessage::DockBorderOuterWidthChanged(value))
-			}
-			Self::DockBorderInnerWidth => {
-				Message::Settings(SettingsMessage::DockBorderInnerWidthChanged(value))
-			}
-			Self::PanelBorderOuterWidth => {
-				Message::Settings(SettingsMessage::PanelBorderOuterWidthChanged(value))
-			}
-			Self::PanelBorderInnerWidth => {
-				Message::Settings(SettingsMessage::PanelBorderInnerWidthChanged(value))
-			}
+			Self::BorderWidth => Message::Settings(SettingsMessage::BorderWidthChanged(value)),
 			Self::FadeDuration => Message::Settings(SettingsMessage::FadeDurationChanged(value)),
 		}
 	}
@@ -448,9 +421,9 @@ pub struct State {
 	pub panel_day_window: Arc<std::sync::Mutex<Option<crate::dock::model::DayWindow>>>,
 	/// Keep empty or incomplete numbers editable until they are submitted.
 	pub view_layout_input: Option<(LayoutField, String)>,
-	/// The panel border colour box being typed into, and the text as it
+	/// The border colour box being typed into, and the text as it
 	/// currently reads.
-	pub panel_border_input: Option<(BorderLayer, String)>,
+	pub border_color_input: Option<String>,
 	/// Whether the shared details editor is visible.
 	pub details_pane_open: bool,
 	/// Floating range view or details editor, independent of the day panel.
@@ -595,14 +568,9 @@ pub enum SettingsMessage {
 	DockLeftMarginChanged(f32),
 	DockRightMarginChanged(f32),
 	DockSideSelected(config::DockSide),
-	DockBorderOuterWidthChanged(f32),
-	DockBorderInnerWidthChanged(f32),
-	DockBorderColorInput(BorderLayer, String),
-	DockBorderColorSubmitted(BorderLayer),
-	PanelBorderOuterWidthChanged(f32),
-	PanelBorderInnerWidthChanged(f32),
-	PanelBorderColorInput(BorderLayer, String),
-	PanelBorderColorSubmitted(BorderLayer),
+	BorderWidthChanged(f32),
+	BorderColorInput(String),
+	BorderColorSubmitted,
 	FadeDurationChanged(f32),
 	WindowAnimationSelected(config::WindowAnimation),
 	DockHourLinesToggled(bool),
@@ -1001,7 +969,7 @@ impl State {
 			panel_visible: Arc::new(AtomicBool::new(true)),
 			panel_day_window: Arc::default(),
 			view_layout_input: None,
-			panel_border_input: None,
+			border_color_input: None,
 			details_pane_open: false,
 			editor_window: None,
 			editor_window_size: Size::ZERO,

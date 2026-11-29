@@ -369,9 +369,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		if state.sidebar.is_some() {
 			// The add-task bar belongs to the main panel; floating editors
 			// never participate in its layout.
-			let borders = 2.0
-				* (state.config.views.panel_border_outer_width()
-					+ state.config.views.panel_border_inner_width());
+			let borders = 2.0 * state.config.views.border_width();
 			let footer_width = (state.calendar_width() - borders).max(1.0).min(size.width);
 			let add = container(
 				tooltip(
@@ -498,7 +496,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 	}
 }
 
-/// Shared nested borders keep the panel and every floating editor in sync.
+/// The shared border keeps the panel and every floating editor in sync.
 fn window_frame<'a>(
 	state: &State,
 	content: Element<'a, Message>,
@@ -511,12 +509,9 @@ fn window_frame<'a>(
 	};
 	let content = container(content).width(Fill).height(Fill).clip(true);
 	let body: Element<'_, Message> = {
-		let outer_width = state.config.views.panel_border_outer_width();
-		let inner_width = state.config.views.panel_border_inner_width();
-		let outer_color = state.config.views.panel_border_outer_color.0;
-		let inner_color = state.config.views.panel_border_inner_color.0;
-		let body_radius = (radius - outer_width - inner_width).max(0.0);
-		let inner_radius = (radius - outer_width).max(0.0);
+		let border_width = state.config.views.border_width();
+		let border_color = state.config.views.border_color.0;
+		let body_radius = (radius - border_width).max(0.0);
 
 		let body = container(rounded_clip::rounded_clip(content, body_radius))
 			.width(Fill)
@@ -530,28 +525,14 @@ fn window_frame<'a>(
 				},
 				..Default::default()
 			});
-		let inner = container(body)
-			.width(Fill)
-			.height(Fill)
-			.clip(true)
-			.padding(inner_width)
-			.style(move |_: &iced::Theme| container::Style {
-				background: Some(inner_color.into()),
-				border: iced::Border {
-					radius: inner_radius.into(),
-					..Default::default()
-				},
-				..Default::default()
-			});
-
-		container(inner)
+		container(body)
 			.id(id)
 			.width(Fill)
 			.height(Fill)
 			.clip(true)
-			.padding(outer_width)
+			.padding(border_width)
 			.style(move |_: &iced::Theme| container::Style {
-				background: Some(outer_color.into()),
+				background: Some(border_color.into()),
 				border: iced::Border {
 					radius: radius.into(),
 					..Default::default()

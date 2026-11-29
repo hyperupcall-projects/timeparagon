@@ -5,8 +5,8 @@ use crate::calendar::time_format::TimeFormat;
 use iced::widget::{button, column, container, row, text};
 use iced::{Center, Element, Fill, Length};
 
-use crate::app::{BorderLayer, LayoutField, Message, State};
 use crate::app::{CalendarMessage, SettingsMessage};
+use crate::app::{LayoutField, Message, State};
 use crate::calendar;
 use crate::config;
 use crate::integrations::accounts;
@@ -512,31 +512,12 @@ fn borders<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let views = &state.config.views;
 	column![
 		layout_number(
-			"Outer border depth (px, 0–5)",
-			LayoutField::PanelBorderOuterWidth,
+			"Border depth (px, 0–5)",
+			LayoutField::BorderWidth,
 			state,
 			metrics
 		),
-		panel_color_input(
-			"Outer border color",
-			BorderLayer::Outer,
-			views.panel_border_outer_color,
-			state,
-			metrics
-		),
-		layout_number(
-			"Inner border depth (px, 0–5)",
-			LayoutField::PanelBorderInnerWidth,
-			state,
-			metrics
-		),
-		panel_color_input(
-			"Inner border color",
-			BorderLayer::Inner,
-			views.panel_border_inner_color,
-			state,
-			metrics
-		),
+		border_color_input("Border color", views.border_color, state, metrics),
 	]
 	.spacing(metrics.spacing)
 	.into()
@@ -611,54 +592,22 @@ fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	.into()
 }
 
-fn panel_color_input<'a>(
+fn border_color_input<'a>(
 	label: &str,
-	layer: BorderLayer,
 	current: crate::hex::HexColor,
 	state: &'a State,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
-	let input = state.panel_border_input.as_ref();
-	border_color_input(
-		label,
-		"panel-border-color",
-		layer,
-		current,
-		input,
-		|v0, v1| Message::Settings(SettingsMessage::PanelBorderColorInput(v0, v1)),
-		|v0| Message::Settings(SettingsMessage::PanelBorderColorSubmitted(v0)),
-		metrics,
-	)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn border_color_input<'a>(
-	label: &str,
-	id_prefix: &str,
-	layer: BorderLayer,
-	current: crate::hex::HexColor,
-	edited: Option<&(BorderLayer, String)>,
-	on_input: impl Fn(BorderLayer, String) -> Message + 'a,
-	on_submit: impl Fn(BorderLayer) -> Message + 'a,
-	metrics: &Metrics,
-) -> Element<'a, Message> {
-	let shown = edited
-		.filter(|(edited, _)| *edited == layer)
-		.map_or_else(|| current.to_string(), |(_, input)| input.clone());
-	let submitted = on_submit(layer);
+	let shown = state
+		.border_color_input
+		.clone()
+		.unwrap_or_else(|| current.to_string());
 	let input = crate::ui::controls::text_input("#RRGGBB", &shown)
-		.id(format!(
-			"{id_prefix}-{}",
-			match layer {
-				BorderLayer::Outer => 0,
-				BorderLayer::Inner => 1,
-			}
-		))
+		.id("border-color")
 		.size(metrics.label())
 		.width(Fill)
-		.on_input(move |input| on_input(layer, input))
-		.on_submit(submitted);
-
+		.on_input(|input| Message::Settings(SettingsMessage::BorderColorInput(input)))
+		.on_submit(Message::Settings(SettingsMessage::BorderColorSubmitted));
 	field(label, input.into(), metrics)
 }
 
@@ -731,10 +680,7 @@ fn layout_number<'a>(
 		| LayoutField::DockWidth
 		| LayoutField::DockLeftMargin
 		| LayoutField::DockRightMargin
-		| LayoutField::DockBorderOuterWidth
-		| LayoutField::DockBorderInnerWidth
-		| LayoutField::PanelBorderOuterWidth
-		| LayoutField::PanelBorderInnerWidth => 1.0,
+		| LayoutField::BorderWidth => 1.0,
 		LayoutField::FadeDuration => 10.0,
 	};
 	let (min, max) = kind.bounds();
@@ -1772,10 +1718,8 @@ mod tests {
 		}
 		for label in [
 			"When the window appears",
-			"Outer border depth (px, 0–5)",
-			"Outer border color",
-			"Inner border depth (px, 0–5)",
-			"Inner border color",
+			"Border depth (px, 0–5)",
+			"Border color",
 			"Screen edge",
 			"Corner radius (px, 0–30)",
 			"Dock width (px, 2–40)",
@@ -1805,10 +1749,7 @@ mod tests {
 			(LayoutField::DockWidth, 1.0),
 			(LayoutField::DockLeftMargin, 1.0),
 			(LayoutField::DockRightMargin, 1.0),
-			(LayoutField::DockBorderOuterWidth, 1.0),
-			(LayoutField::DockBorderInnerWidth, 1.0),
-			(LayoutField::PanelBorderOuterWidth, 1.0),
-			(LayoutField::PanelBorderInnerWidth, 1.0),
+			(LayoutField::BorderWidth, 1.0),
 		] {
 			for width in [180.0, 420.0] {
 				let size = iced::Size::new(width, 100.0);
@@ -2008,43 +1949,15 @@ mod tests {
 		let mut state = State::blank();
 		let _ = app::update(
 			&mut state,
-			Message::Settings(SettingsMessage::PanelBorderOuterWidthChanged(3.0)),
+			Message::Settings(SettingsMessage::BorderWidthChanged(2.0)),
 		);
 		let _ = app::update(
 			&mut state,
-			Message::Settings(SettingsMessage::PanelBorderInnerWidthChanged(2.0)),
-		);
-		let _ = app::update(
-			&mut state,
-			Message::Settings(SettingsMessage::PanelBorderColorInput(
-				BorderLayer::Outer,
-				"#123456".into(),
-			)),
-		);
-		let _ = app::update(
-			&mut state,
-			Message::Settings(SettingsMessage::PanelBorderColorInput(
-				BorderLayer::Inner,
-				"#ABCDEF".into(),
-			)),
+			Message::Settings(SettingsMessage::BorderColorInput("#ABCDEF".into())),
 		);
 		let dock = crate::dock::config::DockConfig::load(&state.config.views);
-		assert_eq!(
-			dock.border_outer_width,
-			state.config.views.panel_border_outer_width()
-		);
-		assert_eq!(
-			dock.border_inner_width,
-			state.config.views.panel_border_inner_width()
-		);
-		assert_eq!(
-			dock.border_outer_color,
-			state.config.views.panel_border_outer_color
-		);
-		assert_eq!(
-			dock.border_inner_color,
-			state.config.views.panel_border_inner_color
-		);
+		assert_eq!(dock.border_width, 2.0);
+		assert_eq!(dock.border_color.to_string(), "#ABCDEF");
 	}
 
 	#[test]

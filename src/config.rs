@@ -221,22 +221,13 @@ pub struct ViewSettings {
 	pub dock_right_margin: Option<f32>,
 	/// Which screen edge the dock hugs.
 	pub dock_side: DockSide,
-	/// Thickness of the dock's outer border, in logical pixels. Zero hides it.
-	pub dock_border_outer_width: f32,
-	/// Colour of the dock's outer border.
-	pub dock_border_outer_color: HexColor,
-	/// Thickness of the dock's inner border, in logical pixels. Zero hides it.
-	pub dock_border_inner_width: f32,
-	/// Colour of the dock's inner border.
-	pub dock_border_inner_color: HexColor,
-	/// Shared outer border depth for the dock and application windows.
-	pub panel_border_outer_width: f32,
-	/// Shared outer border color.
-	pub panel_border_outer_color: HexColor,
-	/// Shared inner border depth. Zero hides it.
-	pub panel_border_inner_width: f32,
-	/// Shared inner border color.
-	pub panel_border_inner_color: HexColor,
+	/// Shared border depth for the dock and application windows. Zero hides it.
+	// Keep storage keys stable so existing database settings and synced edits survive.
+	#[serde(rename = "panel_border_inner_width")]
+	pub border_width: f32,
+	/// Shared border color.
+	#[serde(rename = "panel_border_inner_color")]
+	pub border_color: HexColor,
 	/// How the dock appears on screen.
 	pub window_animation: WindowAnimation,
 	/// Length of the fade-in, in milliseconds.
@@ -339,14 +330,8 @@ impl Default for ViewSettings {
 			dock_left_margin: None,
 			dock_right_margin: None,
 			dock_side: DockSide::Left,
-			dock_border_outer_width: 1.0,
-			dock_border_outer_color: HexColor(Color::WHITE),
-			dock_border_inner_width: 1.0,
-			dock_border_inner_color: HexColor(Color::BLACK),
-			panel_border_outer_width: 1.0,
-			panel_border_outer_color: HexColor(Color::WHITE),
-			panel_border_inner_width: 1.0,
-			panel_border_inner_color: HexColor(Color::BLACK),
+			border_width: 1.0,
+			border_color: HexColor(Color::BLACK),
 			window_animation: WindowAnimation::DesktopDefault,
 			fade_duration_ms: 150,
 			dock_hour_lines: true,
@@ -455,28 +440,15 @@ impl ViewSettings {
 			.map_or_else(|| 0.0, |v| v.clamp(0.0, Self::MAX_DOCK_MARGIN))
 	}
 
-	/// A border thickness, clamped to the range the settings offer.
-	pub fn dock_border_outer_width(&self) -> f32 {
-		Self::border_width(self.dock_border_outer_width)
+	pub fn border_width(&self) -> f32 {
+		Self::clamp_border_width(self.border_width)
 	}
 
-	pub fn dock_border_inner_width(&self) -> f32 {
-		Self::border_width(self.dock_border_inner_width)
-	}
-
-	pub fn panel_border_outer_width(&self) -> f32 {
-		Self::border_width(self.panel_border_outer_width)
-	}
-
-	pub fn panel_border_inner_width(&self) -> f32 {
-		Self::border_width(self.panel_border_inner_width)
-	}
-
-	fn border_width(value: f32) -> f32 {
+	fn clamp_border_width(value: f32) -> f32 {
 		if value.is_finite() {
 			value.clamp(0.0, Self::MAX_BORDER_WIDTH)
 		} else {
-			Self::default().dock_border_outer_width
+			Self::default().border_width
 		}
 	}
 
@@ -1004,61 +976,44 @@ mod tests {
 	}
 
 	#[test]
-	fn the_dock_edge_and_borders_round_trip() {
-		let views = ViewSettings::default();
-		assert_eq!(views.dock_side, DockSide::Left);
-		assert_eq!(views.dock_border_outer_width(), 1.0);
-		assert_eq!(views.dock_border_inner_width(), 1.0);
-
+	fn the_dock_edge_and_margins_round_trip() {
 		let views: ViewSettings = toml::from_str(
-            "dock_side = \"bottom\"\ndock_left_margin = 18.0\ndock_right_margin = 18.0\ndock_border_outer_width = 2.0\ndock_border_outer_color = \"#FFFFFF\"\ndock_border_inner_width = 4.0\ndock_border_inner_color = \"#000000\"",
-        )
-        .unwrap();
+			"dock_side = \"bottom\"\ndock_left_margin = 18.0\ndock_right_margin = 18.0",
+		)
+		.unwrap();
 		assert_eq!(views.dock_side, DockSide::Bottom);
-		assert_eq!(views.dock_border_outer_width(), 2.0);
-		assert_eq!(views.dock_border_inner_width(), 4.0);
-		assert_eq!(views.dock_border_outer_color.to_string(), "#FFFFFF");
-		assert_eq!(views.dock_border_inner_color.to_string(), "#000000");
-
+		assert_eq!(views.dock_left_margin(), 18.0);
+		assert_eq!(views.dock_right_margin(), 18.0);
 		let back: ViewSettings = toml::from_str(&toml::to_string(&views).unwrap()).unwrap();
 		assert_eq!(back, views);
-
-		let views: ViewSettings =
-			toml::from_str("dock_border_outer_width = 99.0\ndock_border_inner_width = nan")
-				.unwrap();
-		assert_eq!(
-			views.dock_border_outer_width(),
-			ViewSettings::MAX_BORDER_WIDTH
-		);
-		assert_eq!(views.dock_border_inner_width(), 1.0);
 	}
 
 	#[test]
-	fn the_panel_borders_round_trip() {
+	fn the_shared_border_round_trips_and_clamps() {
 		let views = ViewSettings::default();
-		assert_eq!(views.panel_border_outer_width(), 1.0);
-		assert_eq!(views.panel_border_inner_width(), 1.0);
-
+		assert_eq!(views.border_width(), 1.0);
 		let views: ViewSettings = toml::from_str(
-            "panel_border_outer_width = 2.0\npanel_border_outer_color = \"#112233\"\npanel_border_inner_width = 4.0\npanel_border_inner_color = \"#445566\"",
-        )
-        .unwrap();
-		assert_eq!(views.panel_border_outer_width(), 2.0);
-		assert_eq!(views.panel_border_inner_width(), 4.0);
-		assert_eq!(views.panel_border_outer_color.to_string(), "#112233");
-		assert_eq!(views.panel_border_inner_color.to_string(), "#445566");
-
+			"panel_border_inner_width = 4.0\npanel_border_inner_color = \"#445566\"",
+		)
+		.unwrap();
+		assert_eq!(views.border_width(), 4.0);
+		assert_eq!(views.border_color.to_string(), "#445566");
 		let back: ViewSettings = toml::from_str(&toml::to_string(&views).unwrap()).unwrap();
 		assert_eq!(back, views);
+		let views: ViewSettings = toml::from_str("panel_border_inner_width = 99.0").unwrap();
+		assert_eq!(views.border_width(), ViewSettings::MAX_BORDER_WIDTH);
+		let views: ViewSettings = toml::from_str("panel_border_inner_width = nan").unwrap();
+		assert_eq!(views.border_width(), 1.0);
+	}
 
-		let views: ViewSettings =
-			toml::from_str("panel_border_outer_width = 99.0\npanel_border_inner_width = nan")
-				.unwrap();
-		assert_eq!(
-			views.panel_border_outer_width(),
-			ViewSettings::MAX_BORDER_WIDTH
-		);
-		assert_eq!(views.panel_border_inner_width(), 1.0);
+	#[test]
+	fn legacy_inner_border_settings_are_preserved_without_the_outer_border() {
+		let views: ViewSettings = toml::from_str("panel_border_inner_width = 4.0\npanel_border_inner_color = \"#445566\"\npanel_border_outer_width = 2.0\npanel_border_outer_color = \"#112233\"").unwrap();
+		assert_eq!(views.border_width(), 4.0);
+		assert_eq!(views.border_color.to_string(), "#445566");
+		let saved = toml::to_string(&views).unwrap();
+		assert!(saved.contains("panel_border_inner_width"));
+		assert!(!saved.contains("border_outer"));
 	}
 
 	#[test]

@@ -108,10 +108,8 @@ pub struct Layout {
 	/// vertical edge, its height beside a horizontal one.
 	pub card_size: f32,
 	pub border_radius: f32,
-	pub border_outer: f32,
-	pub border_inner: f32,
-	pub border_outer_color: Color,
-	pub border_inner_color: Color,
+	pub border_width: f32,
+	pub border_color: Color,
 	pub scale: f32,
 	/// The stretch of the day laid out between the two buttons.
 	pub window: DayWindow,
@@ -131,13 +129,10 @@ impl Layout {
 			DockSide::Bottom => (0.0, height - thickness, width, thickness),
 		};
 
-		// Keep at least one pixel of event area, however thick the borders
-		// are for the chosen strip width.
+		// Keep at least one pixel of event area, however thick the border
+		// is for the chosen strip width.
 		let inset = config.border_inset();
-		let border_outer = config.border_outer_width.min(inset);
-		let border_inner = config
-			.border_inner_width
-			.min((inset - border_outer).max(0.0));
+		let border_width = inset;
 
 		let content_x = strip_x + inset;
 		let content_y = strip_y + inset;
@@ -160,10 +155,8 @@ impl Layout {
 			gap,
 			card_size: config.popup_width as f32,
 			border_radius: config.border_radius.min(thickness / 2.0),
-			border_outer,
-			border_inner,
-			border_outer_color: config.border_outer_color.0,
-			border_inner_color: config.border_inner_color.0,
+			border_width,
+			border_color: config.border_color.0,
 			scale: scale.max(1) as f32,
 			window: DayWindow::WHOLE_DAY,
 		}
@@ -590,28 +583,15 @@ impl Renderer {
 		}
 
 		let palette = &scene.palette;
-		// The two borders sit inside the strip, outermost first. Filling the
-		// whole strip with one colour and then the inset rectangles with the
-		// next leaves each ring visible on its own.
+		// Fill the strip with the border colour, then inset the background.
 		let (x, y, w, h) = layout.strip_rect();
-		if layout.border_outer > 0.0 {
+		if layout.border_width > 0.0 {
 			fill_rounded(
 				pixmap,
 				layout,
 				(x, y, w, h),
 				layout.border_radius,
-				layout.border_outer_color,
-				1.0,
-			);
-		}
-		if layout.border_inner > 0.0 {
-			let inset = layout.border_outer;
-			fill_rounded(
-				pixmap,
-				layout,
-				(x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset),
-				(layout.border_radius - inset).max(0.0),
-				layout.border_inner_color,
+				layout.border_color,
 				1.0,
 			);
 		}
@@ -624,13 +604,13 @@ impl Renderer {
 				layout.content_width,
 				layout.content_height,
 			),
-			(layout.border_radius - layout.border_outer - layout.border_inner).max(0.0),
+			(layout.border_radius - layout.border_width).max(0.0),
 			palette.background,
 			1.0,
 		);
 
 		// Keep controls and event marks on their own layer so their square
-		// bounds cannot cover either rounded border ring.
+		// bounds cannot cover the rounded border.
 		let target = pixmap;
 		let mut content = Pixmap::new(surface_width, surface_height).expect("dock content pixmap");
 		let pixmap = &mut content;
@@ -714,8 +694,7 @@ impl Renderer {
 		paint_button(pixmap, layout, scene);
 
 		paint_add(pixmap, layout, scene);
-		let content_radius =
-			(layout.border_radius - layout.border_outer - layout.border_inner).max(0.0);
+		let content_radius = (layout.border_radius - layout.border_width).max(0.0);
 		if let Some(path) = rounded_path(
 			layout,
 			(
@@ -1341,8 +1320,7 @@ mod tests {
 					side,
 					width: 30,
 					border_radius: 15.0,
-					border_outer_width: 2.0,
-					border_inner_width: 2.0,
+					border_width: 4.0,
 					..DockConfig::default()
 				};
 				let layout = Layout::new(&config, 300, 300, scale);
@@ -1382,15 +1360,7 @@ mod tests {
 					&layout,
 					(x, y, w, h),
 					15.0,
-					layout.border_outer_color,
-					1.0,
-				);
-				fill_rounded(
-					&mut border,
-					&layout,
-					(x + 2.0, y + 2.0, w - 4.0, h - 4.0),
-					13.0,
-					layout.border_inner_color,
+					layout.border_color,
 					1.0,
 				);
 				for (cx, cy) in [(x + 15.0, y + 15.0), (x + w - 15.0, y + h - 15.0)] {
@@ -1544,14 +1514,13 @@ mod tests {
 	}
 
 	#[test]
-	fn both_borders_sit_inside_the_strip() {
+	fn the_border_sits_inside_the_strip() {
 		let config = DockConfig::default();
 		let layout = Layout::new(&config, 316, 1000, 1);
 
-		assert_eq!(layout.border_outer, 1.0);
-		assert_eq!(layout.border_inner, 1.0);
-		assert_eq!((layout.content_x, layout.content_y), (2.0, 2.0));
-		assert_eq!(layout.content_width, 6.0);
+		assert_eq!(layout.border_width, 1.0);
+		assert_eq!((layout.content_x, layout.content_y), (1.0, 1.0));
+		assert_eq!(layout.content_width, 8.0);
 	}
 
 	#[test]
@@ -1566,10 +1535,9 @@ mod tests {
 	}
 
 	#[test]
-	fn the_two_borders_paint_outermost_first() {
+	fn the_border_paints_around_the_background() {
 		let config = DockConfig {
-			border_outer_color: crate::hex::HexColor(Color::from_rgb(1.0, 0.0, 0.0)),
-			border_inner_color: crate::hex::HexColor(Color::from_rgb(0.0, 1.0, 0.0)),
+			border_color: crate::hex::HexColor(Color::from_rgb(0.0, 1.0, 0.0)),
 			..DockConfig::default()
 		};
 		let layout = Layout::new(&config, 316, 1000, 1);
@@ -1593,15 +1561,11 @@ mod tests {
 
 		Renderer::default().paint(&layout, &scene, &mut pixmap);
 
-		// The left edge is the outer border, then the inner one, then the
-		// strip's own background.
-		let outer = pixmap.pixel(0, 300).unwrap();
-		assert_eq!((outer.blue(), outer.green()), (255, 0));
-		let inner = pixmap.pixel(1, 300).unwrap();
-		assert_eq!((inner.blue(), inner.green()), (0, 255));
-		let background = pixmap.pixel(2, 300).unwrap();
+		let border = pixmap.pixel(0, 300).unwrap();
+		assert_eq!((border.blue(), border.green()), (0, 255));
+		let background = pixmap.pixel(1, 300).unwrap();
 		assert_eq!(background.alpha(), 255);
-		assert_ne!((background.blue(), background.green()), (255, 0));
+		assert_ne!((background.blue(), background.green()), (0, 255));
 	}
 
 	#[test]
@@ -1800,7 +1764,7 @@ mod tests {
 		let layout = Layout::new(&DockConfig::default(), 316, 1440, 1);
 		let (x, y, w, h) = layout.button_rect();
 
-		assert_eq!((x, y, w, h), (2.0, 2.0, 6.0, 6.0));
+		assert_eq!((x, y, w, h), (1.0, 1.0, 8.0, 8.0));
 		assert!(layout.hit_button(5.0, 5.0));
 		assert!(!layout.hit_button(5.0, 11.0));
 		assert!(!layout.hit_button(50.0, 5.0));
