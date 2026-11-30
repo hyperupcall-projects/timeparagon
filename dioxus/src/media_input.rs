@@ -2,7 +2,10 @@
 use serde_json::{Value, json};
 #[cfg(target_os = "android")]
 use {
-	jni::objects::{JClass, JObject, JString, JValue},
+	jni::{
+		JValue, jni_sig, jni_str,
+		objects::{JClass, JObject, JString},
+	},
 	std::io,
 };
 
@@ -23,15 +26,16 @@ pub fn cancel(id: &str) {
 #[cfg(target_os = "android")]
 fn android_request(request: Value) -> io::Result<Value> {
 	let context = ndk_context::android_context();
-	let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.map_err(io::Error::other)?;
-	let mut env = vm.attach_current_thread().map_err(io::Error::other)?;
-	let result = env.with_local_frame(32, |env| -> jni::errors::Result<String> {
-		let activity = unsafe { JObject::from_raw(context.context().cast()) };
+	let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+	let result = vm.attach_current_thread(|env| -> jni::errors::Result<String> {
+		// Borrow the runtime-owned global context without taking ownership.
+		let raw_activity = context.context().cast();
+		let activity = unsafe { env.as_cast_raw::<JObject>(&raw_activity) }?;
 		let loader = env
 			.call_method(
 				&activity,
-				"getClassLoader",
-				"()Ljava/lang/ClassLoader;",
+				jni_str!("getClassLoader"),
+				jni_sig!("()Ljava/lang/ClassLoader;"),
 				&[],
 			)?
 			.l()?;
@@ -39,45 +43,27 @@ fn android_request(request: Value) -> io::Result<Value> {
 		let class = env
 			.call_method(
 				loader,
-				"loadClass",
-				"(Ljava/lang/String;)Ljava/lang/Class;",
+				jni_str!("loadClass"),
+				jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
 				&[JValue::Object(&name)],
 			)?
 			.l()?;
+		let class = JClass::cast_local(env, class)?;
 		let input = env.new_string(request.to_string())?;
 		let output = env
 			.call_static_method(
-				JClass::from(class),
-				"run",
-				"(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;",
+				class,
+				jni_str!("run"),
+				jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
 				&[JValue::Object(&activity), JValue::Object(&input)],
 			)?
 			.l()?;
-		Ok(env.get_string(&JString::from(output))?.into())
+		JString::cast_local(env, output)?.try_to_string(env)
 	});
-	if let Err(error) = result {
-		// JNI's generic JavaException hides useful errors (including a missing
-		// bridge class). Clear the pending exception before calling toString.
-		let exception = env.exception_occurred().ok();
-		let _ = env.exception_clear();
-		let detail = exception.filter(|e| !e.is_null()).and_then(|exception| {
-			let message = env
-				.call_method(exception, "toString", "()Ljava/lang/String;", &[])
-				.ok()?
-				.l()
-				.ok()?;
-			env.get_string(&JString::from(message))
-				.ok()
-				.map(String::from)
-		});
-		let _ = env.exception_clear();
-		return Err(io::Error::other(format!(
-			"Android media input: {}",
-			detail.unwrap_or_else(|| error.to_string())
-		)));
-	}
-	let value: Value =
-		serde_json::from_str(&result.map_err(io::Error::other)?).map_err(io::Error::other)?;
+	// Thread attachment catches Java exceptions, preserving their message and
+	// stack trace while clearing them before the next request on this thread.
+	let text = result.map_err(|error| io::Error::other(format!("Android media input: {error}")))?;
+	let value: Value = serde_json::from_str(&text).map_err(io::Error::other)?;
 	if let Some(error) = value.get("error").and_then(Value::as_str) {
 		return Err(io::Error::other(error.to_owned()));
 	}

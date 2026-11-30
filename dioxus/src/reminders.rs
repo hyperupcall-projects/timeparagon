@@ -12,6 +12,9 @@
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
 use dioxus::prelude::*;
+// Dioxus's prelude re-exports an older JNI; use our direct dependency.
+#[cfg(target_os = "android")]
+use ::jni;
 use serde::{Deserialize, Serialize};
 use timeparagon_core::config::Config;
 use timeparagon_core::reminders::{Category, LEAD_CHOICES, ReminderSettings, Sound, lead_label};
@@ -240,80 +243,76 @@ const PERMISSION_ACTIVITY: &str = "dev.kofler.timeparagon.reminders.PermissionAc
 /// threads whose class loader cannot see the app's.
 #[cfg(target_os = "android")]
 fn send(action: Option<&str>, extras: &[(&str, &str)], activity_class: Option<&str>) {
-	use jni::objects::{JObject, JValue};
+	use jni::{JValue, jni_sig, jni_str, objects::JObject};
 
-	let result = (|| -> jni::errors::Result<()> {
-		let context = ndk_context::android_context();
-		let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }?;
-		let mut env = vm.attach_current_thread()?;
+	let context = ndk_context::android_context();
+	let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+	// Attachment bounds local references and clears Java exceptions on return.
+	let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
 		// Borrow the runtime-owned context; do not delete its global reference.
-		let activity = unsafe { JObject::from_raw(context.context().cast()) };
-		env.with_local_frame(16, |env| -> jni::errors::Result<()> {
-			let intent = env.new_object("android/content/Intent", "()V", &[])?;
-			let package = env
-				.call_method(&activity, "getPackageName", "()Ljava/lang/String;", &[])?
-				.l()?;
-			if let Some(action) = action {
-				let action = env.new_string(action)?;
+		let raw_activity = context.context().cast();
+		let activity = unsafe { env.as_cast_raw::<JObject>(&raw_activity) }?;
+		let intent = env.new_object(jni_str!("android/content/Intent"), jni_sig!("()V"), &[])?;
+		let package = env
+			.call_method(
+				&activity,
+				jni_str!("getPackageName"),
+				jni_sig!("()Ljava/lang/String;"),
+				&[],
+			)?
+			.l()?;
+		if let Some(action) = action {
+			let action = env.new_string(action)?;
+			env.call_method(
+				&intent,
+				jni_str!("setAction"),
+				jni_sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
+				&[JValue::Object(&action)],
+			)?;
+		}
+		for (name, value) in extras {
+			let name = env.new_string(name)?;
+			let value = env.new_string(value)?;
+			env.call_method(
+				&intent,
+				jni_str!("putExtra"),
+				jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
+				&[JValue::Object(&name), JValue::Object(&value)],
+			)?;
+		}
+		match activity_class {
+			Some(class) => {
+				let class = env.new_string(class)?;
 				env.call_method(
 					&intent,
-					"setAction",
-					"(Ljava/lang/String;)Landroid/content/Intent;",
-					&[JValue::Object(&action)],
+					jni_str!("setClassName"),
+					jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
+					&[JValue::Object(&package), JValue::Object(&class)],
+				)?;
+				env.call_method(
+					&activity,
+					jni_str!("startActivity"),
+					jni_sig!("(Landroid/content/Intent;)V"),
+					&[JValue::Object(&intent)],
 				)?;
 			}
-			for (name, value) in extras {
-				let name = env.new_string(name)?;
-				let value = env.new_string(value)?;
+			None => {
 				env.call_method(
 					&intent,
-					"putExtra",
-					"(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-					&[JValue::Object(&name), JValue::Object(&value)],
+					jni_str!("setPackage"),
+					jni_sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
+					&[JValue::Object(&package)],
+				)?;
+				env.call_method(
+					&activity,
+					jni_str!("sendBroadcast"),
+					jni_sig!("(Landroid/content/Intent;)V"),
+					&[JValue::Object(&intent)],
 				)?;
 			}
-			match activity_class {
-				Some(class) => {
-					let class = env.new_string(class)?;
-					env.call_method(
-						&intent,
-						"setClassName",
-						"(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
-						&[JValue::Object(&package), JValue::Object(&class)],
-					)?;
-					env.call_method(
-						&activity,
-						"startActivity",
-						"(Landroid/content/Intent;)V",
-						&[JValue::Object(&intent)],
-					)?;
-				}
-				None => {
-					env.call_method(
-						&intent,
-						"setPackage",
-						"(Ljava/lang/String;)Landroid/content/Intent;",
-						&[JValue::Object(&package)],
-					)?;
-					env.call_method(
-						&activity,
-						"sendBroadcast",
-						"(Landroid/content/Intent;)V",
-						&[JValue::Object(&intent)],
-					)?;
-				}
-			}
-			Ok(())
-		})
-	})();
-	if result.is_err()
-		&& let Ok(context) = std::panic::catch_unwind(ndk_context::android_context)
-		&& let Ok(vm) = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }
-		&& let Ok(env) = vm.attach_current_thread()
-	{
-		// A Java exception must not poison later calls on this thread.
-		let _ = env.exception_clear();
-	}
+		}
+		Ok(())
+	});
 }
 
 #[cfg(target_os = "android")]

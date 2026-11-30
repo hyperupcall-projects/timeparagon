@@ -37,6 +37,9 @@ mod widget;
 
 use chrono::{Datelike, Months, NaiveDate};
 use dioxus::prelude::*;
+// Dioxus's prelude re-exports an older JNI; use our direct dependency.
+#[cfg(target_os = "android")]
+use ::jni;
 use timeparagon_core::calendar::first_day::FirstDayOfWeek;
 use timeparagon_core::calendar::search::Search;
 use timeparagon_core::calendar::time_format::{self, TimeFormat};
@@ -156,42 +159,53 @@ fn prepare_android_storage() {
 
 #[cfg(target_os = "android")]
 fn android_storage_dirs() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
-	use jni::objects::JObject;
+	use jni::{jni_sig, jni_str, objects::JObject};
 
 	let context = std::panic::catch_unwind(|| ndk_context::android_context()).ok()?;
-	let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }.ok()?;
-	let mut env = vm.attach_current_thread().ok()?;
-	let activity = unsafe { JObject::from_raw(context.context().cast()) };
-	let files = env
-		.call_method(&activity, "getFilesDir", "()Ljava/io/File;", &[])
-		.ok()?
-		.l()
-		.ok()?;
-	let cache = env
-		.call_method(&activity, "getCacheDir", "()Ljava/io/File;", &[])
-		.ok()?
-		.l()
-		.ok()?;
-	let files = java_file_path(&mut env, &files)?;
-	let cache = java_file_path(&mut env, &cache)?;
-	Some((files, cache))
+	let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+	vm.attach_current_thread(|env| -> jni::errors::Result<_> {
+		let raw_activity = context.context().cast();
+		let activity = unsafe { env.as_cast_raw::<JObject>(&raw_activity) }?;
+		let files = env
+			.call_method(
+				&activity,
+				jni_str!("getFilesDir"),
+				jni_sig!("()Ljava/io/File;"),
+				&[],
+			)?
+			.l()?;
+		let cache = env
+			.call_method(
+				&activity,
+				jni_str!("getCacheDir"),
+				jni_sig!("()Ljava/io/File;"),
+				&[],
+			)?
+			.l()?;
+		let files = java_file_path(env, &files)?;
+		let cache = java_file_path(env, &cache)?;
+		Ok((files, cache))
+	})
+	.ok()
 }
 
 #[cfg(target_os = "android")]
 fn java_file_path(
-	env: &mut jni::JNIEnv<'_>,
+	env: &mut jni::Env<'_>,
 	file: &jni::objects::JObject<'_>,
-) -> Option<std::path::PathBuf> {
-	use jni::objects::JString;
+) -> jni::errors::Result<std::path::PathBuf> {
+	use jni::{jni_sig, jni_str, objects::JString};
 
 	let path = env
-		.call_method(file, "getAbsolutePath", "()Ljava/lang/String;", &[])
-		.ok()?
-		.l()
-		.ok()?;
-	let path = JString::from(path);
-	let path: String = env.get_string(&path).ok()?.into();
-	Some(std::path::PathBuf::from(path))
+		.call_method(
+			file,
+			jni_str!("getAbsolutePath"),
+			jni_sig!("()Ljava/lang/String;"),
+			&[],
+		)?
+		.l()?;
+	let path = JString::cast_local(env, path)?;
+	Ok(std::path::PathBuf::from(path.try_to_string(env)?))
 }
 
 /// Setup until it is finished, then the app itself.

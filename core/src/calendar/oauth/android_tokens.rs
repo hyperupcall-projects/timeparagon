@@ -6,8 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use jni::objects::{JByteArray, JObject, JString, JValue};
-use jni::{JNIEnv, JavaVM};
+use jni::objects::{JByteArray, JObject, JString};
+use jni::{Env, JValue, JavaVM, jni_sig, jni_str};
 
 use super::Tokens;
 
@@ -21,17 +21,12 @@ static STORAGE: Mutex<()> = Mutex::new(());
 
 // Local frames matter here: the sync worker remains attached to the VM and
 // loads tokens repeatedly. Never retain JNI local references between calls.
-fn with_jni<T>(f: impl FnOnce(&mut JNIEnv<'_>) -> jni::errors::Result<T>) -> io::Result<T> {
+fn with_jni<T>(f: impl FnOnce(&mut Env<'_>) -> jni::errors::Result<T>) -> io::Result<T> {
 	// Dioxus initializes ndk-context before invoking the application's main.
 	let context = ndk_context::android_context();
-	let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }.map_err(jni_error)?;
-	let mut env = vm.attach_current_thread().map_err(jni_error)?;
-	let result = env.with_local_frame(64, f);
-	if result.is_err() {
-		// A Java exception must not poison subsequent calls on this thread.
-		let _ = env.exception_clear();
-	}
-	result.map_err(jni_error)
+	let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
+	// Attachment catches and clears Java exceptions before returning.
+	vm.attach_current_thread(f).map_err(jni_error)
 }
 
 fn jni_error(error: jni::errors::Error) -> io::Error {
@@ -42,45 +37,56 @@ fn path() -> io::Result<PathBuf> {
 	with_jni(|env| {
 		let context = ndk_context::android_context();
 		// Borrow the runtime-owned context; do not delete its global reference.
-		let activity = unsafe { JObject::from_raw(context.context().cast()) };
+		let raw_activity = context.context().cast();
+		let activity = unsafe { env.as_cast_raw::<JObject>(&raw_activity) }?;
 		let directory = env
-			.call_method(&activity, "getNoBackupFilesDir", "()Ljava/io/File;", &[])?
+			.call_method(
+				&activity,
+				jni_str!("getNoBackupFilesDir"),
+				jni_sig!("()Ljava/io/File;"),
+				&[],
+			)?
 			.l()?;
 		let name = env
-			.call_method(directory, "getAbsolutePath", "()Ljava/lang/String;", &[])?
+			.call_method(
+				directory,
+				jni_str!("getAbsolutePath"),
+				jni_sig!("()Ljava/lang/String;"),
+				&[],
+			)?
 			.l()?;
-		let name: String = env.get_string(&JString::from(name))?.into();
+		let name = JString::cast_local(env, name)?.try_to_string(env)?;
 		Ok(PathBuf::from(name).join("google-tokens.v1.enc"))
 	})
 }
 
-fn key_store<'a>(env: &mut JNIEnv<'a>) -> jni::errors::Result<JObject<'a>> {
+fn key_store<'a>(env: &mut Env<'a>) -> jni::errors::Result<JObject<'a>> {
 	let provider = env.new_string("AndroidKeyStore")?;
 	let store = env
 		.call_static_method(
-			"java/security/KeyStore",
-			"getInstance",
-			"(Ljava/lang/String;)Ljava/security/KeyStore;",
+			jni_str!("java/security/KeyStore"),
+			jni_str!("getInstance"),
+			jni_sig!("(Ljava/lang/String;)Ljava/security/KeyStore;"),
 			&[JValue::Object(&provider)],
 		)?
 		.l()?;
 	env.call_method(
 		&store,
-		"load",
-		"(Ljava/security/KeyStore$LoadStoreParameter;)V",
+		jni_str!("load"),
+		jni_sig!("(Ljava/security/KeyStore$LoadStoreParameter;)V"),
 		&[JValue::Object(&JObject::null())],
 	)?;
 	Ok(store)
 }
 
-fn key<'a>(env: &mut JNIEnv<'a>, create: bool) -> jni::errors::Result<JObject<'a>> {
+fn key<'a>(env: &mut Env<'a>, create: bool) -> jni::errors::Result<JObject<'a>> {
 	let store = key_store(env)?;
 	let alias = env.new_string(ALIAS)?;
 	let existing = env
 		.call_method(
 			&store,
-			"getKey",
-			"(Ljava/lang/String;[C)Ljava/security/Key;",
+			jni_str!("getKey"),
+			jni_sig!("(Ljava/lang/String;[C)Ljava/security/Key;"),
 			&[JValue::Object(&alias), JValue::Object(&JObject::null())],
 		)?
 		.l()?;
@@ -97,53 +103,60 @@ fn key<'a>(env: &mut JNIEnv<'a>, create: bool) -> jni::errors::Result<JObject<'a
 	let provider = env.new_string("AndroidKeyStore")?;
 	let generator = env
 		.call_static_method(
-			"javax/crypto/KeyGenerator",
-			"getInstance",
-			"(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;",
+			jni_str!("javax/crypto/KeyGenerator"),
+			jni_str!("getInstance"),
+			jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;"),
 			&[JValue::Object(&aes), JValue::Object(&provider)],
 		)?
 		.l()?;
 	// PURPOSE_ENCRYPT | PURPOSE_DECRYPT = 1 | 2.
 	let builder = env.new_object(
-		"android/security/keystore/KeyGenParameterSpec$Builder",
-		"(Ljava/lang/String;I)V",
+		jni_str!("android/security/keystore/KeyGenParameterSpec$Builder"),
+		jni_sig!("(Ljava/lang/String;I)V"),
 		&[JValue::Object(&alias), JValue::Int(3)],
 	)?;
 	env.call_method(
 		&builder,
-		"setKeySize",
-		"(I)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+		jni_str!("setKeySize"),
+		jni_sig!("(I)Landroid/security/keystore/KeyGenParameterSpec$Builder;"),
 		&[JValue::Int(256)],
 	)?;
 	for (method, value) in [
-		("setBlockModes", "GCM"),
-		("setEncryptionPaddings", "NoPadding"),
+		(jni_str!("setBlockModes"), "GCM"),
+		(jni_str!("setEncryptionPaddings"), "NoPadding"),
 	] {
 		let value = env.new_string(value)?;
-		let values = env.new_object_array(1, "java/lang/String", &value)?;
+		let values = env.new_object_array(1, jni_str!("java/lang/String"), &value)?;
 		env.call_method(
 			&builder,
 			method,
-			"([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;",
+			jni_sig!(
+				"([Ljava/lang/String;)Landroid/security/keystore/KeyGenParameterSpec$Builder;"
+			),
 			&[JValue::Object(&values)],
 		)?;
 	}
 	let spec = env
 		.call_method(
 			builder,
-			"build",
-			"()Landroid/security/keystore/KeyGenParameterSpec;",
+			jni_str!("build"),
+			jni_sig!("()Landroid/security/keystore/KeyGenParameterSpec;"),
 			&[],
 		)?
 		.l()?;
 	env.call_method(
 		&generator,
-		"init",
-		"(Ljava/security/spec/AlgorithmParameterSpec;)V",
+		jni_str!("init"),
+		jni_sig!("(Ljava/security/spec/AlgorithmParameterSpec;)V"),
 		&[JValue::Object(&spec)],
 	)?;
-	env.call_method(generator, "generateKey", "()Ljavax/crypto/SecretKey;", &[])?
-		.l()
+	env.call_method(
+		generator,
+		jni_str!("generateKey"),
+		jni_sig!("()Ljavax/crypto/SecretKey;"),
+		&[],
+	)?
+	.l()
 }
 
 fn crypt(input: &[u8], iv: Option<&[u8]>) -> io::Result<(Vec<u8>, Vec<u8>)> {
@@ -152,45 +165,56 @@ fn crypt(input: &[u8], iv: Option<&[u8]>) -> io::Result<(Vec<u8>, Vec<u8>)> {
 		let transformation = env.new_string("AES/GCM/NoPadding")?;
 		let cipher = env
 			.call_static_method(
-				"javax/crypto/Cipher",
-				"getInstance",
-				"(Ljava/lang/String;)Ljavax/crypto/Cipher;",
+				jni_str!("javax/crypto/Cipher"),
+				jni_str!("getInstance"),
+				jni_sig!("(Ljava/lang/String;)Ljavax/crypto/Cipher;"),
 				&[JValue::Object(&transformation)],
 			)?
 			.l()?;
 		if let Some(iv) = iv {
 			let iv = env.byte_array_from_slice(iv)?;
 			let spec = env.new_object(
-				"javax/crypto/spec/GCMParameterSpec",
-				"(I[B)V",
+				jni_str!("javax/crypto/spec/GCMParameterSpec"),
+				jni_sig!("(I[B)V"),
 				&[JValue::Int(128), JValue::Object(&iv)],
 			)?;
 			env.call_method(
 				&cipher,
-				"init",
-				"(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V",
+				jni_str!("init"),
+				jni_sig!("(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V"),
 				&[JValue::Int(2), JValue::Object(&key), JValue::Object(&spec)],
 			)?;
 		} else {
 			// Let the provider generate a fresh random IV for every encryption.
 			env.call_method(
 				&cipher,
-				"init",
-				"(ILjava/security/Key;)V",
+				jni_str!("init"),
+				jni_sig!("(ILjava/security/Key;)V"),
 				&[JValue::Int(1), JValue::Object(&key)],
 			)?;
 		}
 		let aad = env.byte_array_from_slice(AAD)?;
-		env.call_method(&cipher, "updateAAD", "([B)V", &[JValue::Object(&aad)])?;
+		env.call_method(
+			&cipher,
+			jni_str!("updateAAD"),
+			jni_sig!("([B)V"),
+			&[JValue::Object(&aad)],
+		)?;
 		let input = env.byte_array_from_slice(input)?;
 		let output = env
-			.call_method(&cipher, "doFinal", "([B)[B", &[JValue::Object(&input)])?
+			.call_method(
+				&cipher,
+				jni_str!("doFinal"),
+				jni_sig!("([B)[B"),
+				&[JValue::Object(&input)],
+			)?
 			.l()?;
-		let iv = env.call_method(&cipher, "getIV", "()[B", &[])?.l()?;
-		Ok((
-			env.convert_byte_array(JByteArray::from(output))?,
-			env.convert_byte_array(JByteArray::from(iv))?,
-		))
+		let iv = env
+			.call_method(&cipher, jni_str!("getIV"), jni_sig!("()[B"), &[])?
+			.l()?;
+		let output = JByteArray::cast_local(env, output)?;
+		let iv = JByteArray::cast_local(env, iv)?;
+		Ok((env.convert_byte_array(output)?, env.convert_byte_array(iv)?))
 	})
 }
 
@@ -312,8 +336,8 @@ pub(super) fn clear() -> io::Result<()> {
 		let alias = env.new_string(ALIAS)?;
 		env.call_method(
 			store,
-			"deleteEntry",
-			"(Ljava/lang/String;)V",
+			jni_str!("deleteEntry"),
+			jni_sig!("(Ljava/lang/String;)V"),
 			&[JValue::Object(&alias)],
 		)?;
 		Ok(())

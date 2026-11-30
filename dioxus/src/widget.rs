@@ -224,47 +224,43 @@ pub fn publish(
 /// because this runs on threads whose class loader cannot see the app's.
 #[cfg(target_os = "android")]
 pub fn notify() {
-	use jni::objects::{JObject, JValue};
+	use jni::{JValue, jni_sig, jni_str, objects::JObject};
 
-	let result = (|| -> jni::errors::Result<()> {
-		let context = ndk_context::android_context();
-		let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }?;
-		let mut env = vm.attach_current_thread()?;
+	let context = ndk_context::android_context();
+	let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+	// Attachment bounds local references and clears Java exceptions on return.
+	let _ = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
 		// Borrow the runtime-owned context; do not delete its global reference.
-		let activity = unsafe { JObject::from_raw(context.context().cast()) };
-		env.with_local_frame(16, |env| -> jni::errors::Result<()> {
-			let action = env.new_string("dev.kofler.timeparagon.widget.DATA_CHANGED")?;
-			let intent = env.new_object(
-				"android/content/Intent",
-				"(Ljava/lang/String;)V",
-				&[JValue::Object(&action)],
-			)?;
-			let package = env
-				.call_method(&activity, "getPackageName", "()Ljava/lang/String;", &[])?
-				.l()?;
-			env.call_method(
-				&intent,
-				"setPackage",
-				"(Ljava/lang/String;)Landroid/content/Intent;",
-				&[JValue::Object(&package)],
-			)?;
-			env.call_method(
+		let raw_activity = context.context().cast();
+		let activity = unsafe { env.as_cast_raw::<JObject>(&raw_activity) }?;
+		let action = env.new_string("dev.kofler.timeparagon.widget.DATA_CHANGED")?;
+		let intent = env.new_object(
+			jni_str!("android/content/Intent"),
+			jni_sig!("(Ljava/lang/String;)V"),
+			&[JValue::Object(&action)],
+		)?;
+		let package = env
+			.call_method(
 				&activity,
-				"sendBroadcast",
-				"(Landroid/content/Intent;)V",
-				&[JValue::Object(&intent)],
-			)?;
-			Ok(())
-		})
-	})();
-	if result.is_err()
-		&& let Ok(context) = std::panic::catch_unwind(ndk_context::android_context)
-		&& let Ok(vm) = unsafe { jni::JavaVM::from_raw(context.vm().cast()) }
-		&& let Ok(env) = vm.attach_current_thread()
-	{
-		// A Java exception must not poison later calls on this thread.
-		let _ = env.exception_clear();
-	}
+				jni_str!("getPackageName"),
+				jni_sig!("()Ljava/lang/String;"),
+				&[],
+			)?
+			.l()?;
+		env.call_method(
+			&intent,
+			jni_str!("setPackage"),
+			jni_sig!("(Ljava/lang/String;)Landroid/content/Intent;"),
+			&[JValue::Object(&package)],
+		)?;
+		env.call_method(
+			&activity,
+			jni_str!("sendBroadcast"),
+			jni_sig!("(Landroid/content/Intent;)V"),
+			&[JValue::Object(&intent)],
+		)?;
+		Ok(())
+	});
 }
 
 /// Syncs today and saves it for the widget. Blocking; returns false to retry.
@@ -313,31 +309,32 @@ fn refresh_reminders(config: &timeparagon_core::config::Config, today: NaiveDate
 /// paths, and this cannot collide with the WebView activity doing the same.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_dev_kofler_timeparagon_widget_WidgetRefreshService_nativeRefresh(
-	env: jni::JNIEnv<'_>,
-	_service: jni::objects::JObject<'_>,
-	context: jni::objects::JObject<'_>,
+pub extern "system" fn Java_dev_kofler_timeparagon_widget_WidgetRefreshService_nativeRefresh<
+	'local,
+>(
+	mut env: jni::EnvUnowned<'local>,
+	_service: jni::objects::JObject<'local>,
+	context: jni::objects::JObject<'local>,
 ) -> jni::sys::jboolean {
 	static PREPARED: std::sync::Once = std::sync::Once::new();
 
-	let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+	env.with_env(|env| -> jni::errors::Result<jni::sys::jboolean> {
 		PREPARED.call_once(|| {
 			let vm = env.get_java_vm().expect("the JVM called us");
 			let context = env.new_global_ref(context).expect("a valid context");
 			// SAFETY: both stay valid for the process; the reference is leaked.
 			unsafe {
 				ndk_context::initialize_android_context(
-					vm.get_java_vm_pointer().cast(),
-					context.as_raw().cast(),
+					vm.get_raw().cast(),
+					context.into_raw().cast(),
 				);
 			}
-			std::mem::forget(context);
 			crate::prepare_android_storage();
 			timeparagon_core::database_sync::start();
 		});
-		refresh()
-	}));
-	u8::from(result.unwrap_or(false))
+		Ok(refresh())
+	})
+	.resolve::<jni::errors::LogErrorAndDefault>()
 }
 
 #[cfg(test)]
