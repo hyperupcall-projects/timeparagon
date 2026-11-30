@@ -736,12 +736,28 @@ fn an_open_event_is_edited_in_the_pane_without_an_edit_popup() {
 		Size::new(300.0, 800.0),
 		details_pane(&state, &metrics),
 	);
-	let minute = &start[3..];
-	let _ = ui.click("21").unwrap();
+	// Night moves the morning start to the same time in the evening.
+	assert!(start.as_str() < "12:00", "{start}");
+	let evening = format!(
+		"{}:{}",
+		start[..2].parse::<u32>().unwrap() + 12,
+		&start[3..]
+	);
+	let _ = ui.click("Night").unwrap();
 	assert!(ui.into_messages().any(|message| matches!(
 		message,
-		Message::EventEdit(EventEditMessage::EventEditStartChanged(value))
-			if value == format!("21:{minute}")
+		Message::EventEdit(EventEditMessage::EventEditStartChanged(value)) if value == evening
+	)));
+	// The minute readout turns the dial over to minutes.
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(300.0, 800.0),
+		details_pane(&state, &metrics),
+	);
+	let _ = ui.click(&start[3..]).unwrap();
+	assert!(ui.into_messages().any(|message| matches!(
+		message,
+		Message::Picker(crate::ui::controls::Action::ClockMinutes(true))
 	)));
 	state.clock_open = None;
 	let mut ui = iced_test::Simulator::with_size(

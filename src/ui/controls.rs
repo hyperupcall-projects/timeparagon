@@ -122,6 +122,8 @@ pub enum Action {
 	ToggleTime,
 	/// Open the clock popover of the time field with this key, or close it.
 	Clock(Option<String>),
+	/// Switch the open clock popover's dial to minutes, or back to hours.
+	ClockMinutes(bool),
 }
 
 pub fn update(state: &mut State, action: Action) -> iced::Task<Message> {
@@ -162,7 +164,11 @@ pub fn update(state: &mut State, action: Action) -> iced::Task<Message> {
 				p.focus = day;
 			}
 		}
-		Action::Clock(key) => state.clock_open = key,
+		Action::Clock(key) => {
+			state.clock_open = key;
+			state.clock_minutes = false;
+		}
+		Action::ClockMinutes(minutes) => state.clock_minutes = minutes,
 		Action::ToggleTime => {
 			if let Some(p) = &mut state.picker {
 				p.time = if p.time.is_some() {
@@ -249,7 +255,7 @@ pub fn date<'a>(
 		.unwrap_or_else(|| "Choose date".into());
 	let trigger = button(
 		row![
-			text("▦").size(size),
+			calendar_icon(size + 3.0),
 			text(caption).size(size).width(Fill),
 			text("⌄").size(size)
 		]
@@ -260,6 +266,63 @@ pub fn date<'a>(
 	.width(Fill)
 	.style(secondary);
 	trigger.on_press_maybe(enabled.then(|| open_picker(value, optional, with_time, change)))
+}
+
+/// An outlined calendar page, `size` square, in the secondary text color.
+pub fn calendar_icon<'a>(size: f32) -> Element<'a, Message> {
+	iced::widget::canvas(CalendarIcon)
+		.width(size)
+		.height(size)
+		.into()
+}
+
+struct CalendarIcon;
+
+impl iced::widget::canvas::Program<Message> for CalendarIcon {
+	type State = ();
+
+	fn draw(
+		&self,
+		_state: &(),
+		renderer: &Renderer,
+		theme: &Theme,
+		bounds: iced::Rectangle,
+		_cursor: mouse::Cursor,
+	) -> Vec<iced::widget::canvas::Geometry> {
+		use iced::widget::canvas::{Frame, LineCap, LineJoin, Path, Stroke};
+		let mut frame = Frame::new(renderer, bounds.size());
+		// Drawn on a 24-unit grid.
+		let s = bounds.width.min(bounds.height) / 24.0;
+		let p = |x: f32, y: f32| iced::Point::new(x * s, y * s);
+		let stroke = Stroke::default()
+			.with_color(
+				theme
+					.extended_palette()
+					.background
+					.base
+					.text
+					.scale_alpha(0.7),
+			)
+			.with_width((2.0 * s).max(1.2))
+			.with_line_cap(LineCap::Round)
+			.with_line_join(LineJoin::Round);
+		frame.stroke(
+			&Path::rounded_rectangle(
+				p(3.0, 4.0),
+				iced::Size::new(18.0 * s, 18.0 * s),
+				(2.5 * s).into(),
+			),
+			stroke,
+		);
+		for (from, to) in [
+			((8.0, 2.0), (8.0, 6.0)),
+			((16.0, 2.0), (16.0, 6.0)),
+			((3.0, 10.0), (21.0, 10.0)),
+		] {
+			frame.stroke(&Path::line(p(from.0, from.1), p(to.0, to.1)), stroke);
+		}
+		vec![frame.into_geometry()]
+	}
 }
 
 /// "Nov. 30", with the year only when it is not this one.
@@ -287,7 +350,7 @@ pub fn date_chip<'a>(
 		.unwrap_or_else(|| "Choose date".into());
 	button(
 		row![
-			text("▦").size(size).style(text::secondary),
+			calendar_icon(size + 5.0),
 			text(caption).size(size).font(iced::Font {
 				weight: iced::font::Weight::Semibold,
 				..iced::Font::DEFAULT
@@ -414,178 +477,49 @@ pub fn clock_caption(time: NaiveTime, time_format: TimeFormat) -> String {
 	)
 }
 
-/// How wide a [`clock`] chip is, so every one in a column is the same width.
-fn clock_width(time_format: TimeFormat, size: f32) -> f32 {
-	let longest = clock_caption(NaiveTime::from_hms_opt(12, 0, 0).unwrap(), time_format);
-	longest.chars().count() as f32 * size * 0.62 + 24.0
+/// Whether the clock popover of the time field `key` is open, and if so
+/// whether its dial is picking minutes.
+pub fn clock_state(state: &State, key: &str) -> Option<bool> {
+	(state.clock_open.as_deref() == Some(key)).then_some(state.clock_minutes)
 }
 
-/// One field for a clock time, as `value` (`HH:MM`). Pressing it opens a
-/// popover of hours, minutes and, on a 12-hour clock, AM and PM. `key`
-/// names the field so only its own popover opens; `open` says whether it is.
+/// One field for a clock time, as `value` (`HH:MM`). Pressing it opens the
+/// [`super::clock_dial`] popover. `key` names the field so only its own
+/// popover opens; `open` is its [`clock_state`].
 pub fn clock<'a>(
 	time_format: TimeFormat,
 	value: &str,
 	key: String,
-	open: bool,
+	open: Option<bool>,
 	enabled: bool,
 	size: f32,
-	change: impl Fn(String) -> Message + 'a,
+	change: impl Fn(String) -> Message + Clone + 'a,
 ) -> Element<'a, Message> {
 	let parsed = NaiveTime::parse_from_str(value, "%H:%M").ok();
 	let caption = parsed.map_or_else(|| "Set time".to_owned(), |t| clock_caption(t, time_format));
-	let mut chip = button(
-		text(caption)
-			.size(size)
-			.font(iced::Font {
-				weight: iced::font::Weight::Semibold,
-				..iced::Font::DEFAULT
-			})
-			.center()
-			.width(Fill),
-	)
-	.padding([7, 10])
-	.width(clock_width(time_format, size))
-	.style(if open { subtle_primary } else { secondary });
-	if enabled {
-		chip = chip.on_press(msg(Action::Clock((!open).then_some(key))));
-	}
-	let popover: Element<'a, Message> = if open && enabled {
-		clock_popover(time_format, parsed, size, change)
+	let showing = open.filter(|_| enabled);
+	let chip = button(text(caption).size(size).font(iced::Font {
+		weight: iced::font::Weight::Semibold,
+		..iced::Font::DEFAULT
+	}))
+	.padding([7, 9])
+	.style(if showing.is_some() {
+		subtle_primary
 	} else {
-		Space::new().into()
+		secondary
+	})
+	.on_press_maybe(enabled.then(|| msg(Action::Clock(open.is_none().then_some(key)))));
+	let popover: Element<'a, Message> = match showing {
+		Some(minutes) => super::clock_dial::popover(time_format, parsed, minutes, change),
+		None => Space::new().into(),
 	};
 	super::anchored_menu::anchored_popover(
 		chip,
 		popover,
-		open && enabled,
+		showing.is_some(),
 		msg(Action::Clock(None)),
-		CLOCK_POPOVER_WIDTH,
+		super::clock_dial::WIDTH,
 	)
-}
-
-const CLOCK_POPOVER_WIDTH: f32 = 248.0;
-
-/// Hours, minutes in fives and the period, each applied as it is pressed.
-fn clock_popover<'a>(
-	time_format: TimeFormat,
-	time: Option<NaiveTime>,
-	size: f32,
-	change: impl Fn(String) -> Message + 'a,
-) -> Element<'a, Message> {
-	let (h, m) = time.map_or((9, 0), |t| (t.hour(), t.minute()));
-	let at = |hour: u32, minute: u32| change(format!("{hour:02}:{minute:02}"));
-	let cell = |label: String, chosen: bool, message: Message| {
-		button(text(label).size(size).center().width(Fill))
-			.padding([5, 0])
-			.width(Fill)
-			.style(if chosen { segment_chosen } else { ghost })
-			.on_press(message)
-	};
-	let grid = |cells: Vec<iced::widget::Button<'a, Message>>| {
-		let mut rows = column![].spacing(2);
-		let mut cells = cells.into_iter().peekable();
-		while cells.peek().is_some() {
-			rows = rows.push(
-				row(cells.by_ref().take(6).map(Element::from))
-					.spacing(2)
-					.width(Fill),
-			);
-		}
-		rows
-	};
-	let caption = |label: &'static str| text(label).size(size - 1.0).style(text::secondary);
-	let twelve = !time_format.is_24_hour();
-	let hours: Vec<_> = if twelve {
-		(1..=12)
-			.map(|shown| {
-				let hour = shown % 12 + if h >= 12 { 12 } else { 0 };
-				cell(shown.to_string(), time.is_some() && hour == h, at(hour, m))
-			})
-			.collect()
-	} else {
-		(0..24)
-			.map(|hour| {
-				cell(
-					format!("{hour:02}"),
-					time.is_some() && hour == h,
-					at(hour, m),
-				)
-			})
-			.collect()
-	};
-	let minutes: Vec<_> = (0..60)
-		.step_by(5)
-		.map(|minute| {
-			cell(
-				format!(":{minute:02}"),
-				time.is_some() && minute == m,
-				at(h, minute),
-			)
-		})
-		.collect();
-	let mut body = column![caption("Hour"), grid(hours)].spacing(6);
-	body = body.push(caption("Minute")).push(grid(minutes));
-	if twelve {
-		// Spelled out even for the a/p style, which reads too thin as a toggle.
-		let names = periods(TimeFormat::TwelveHour);
-		let selected = time.map(|t| names[usize::from(t.hour() >= 12)]);
-		body = body.push(segmented(&names, selected, true, size, move |period| {
-			at(h % 12 + if period == names[1] { 12 } else { 0 }, m)
-		}));
-	}
-	container(body)
-		.padding(10)
-		.width(Fill)
-		.style(surface)
-		.into()
-}
-
-/// A row of mutually exclusive choices inside one field outline, the chosen
-/// one filled with the accent.
-pub fn segmented<'a, M: Clone + 'a>(
-	choices: &[&'a str],
-	selected: Option<&str>,
-	enabled: bool,
-	size: f32,
-	on_select: impl Fn(&'a str) -> M,
-) -> Element<'a, M> {
-	let mut options = row![].spacing(2).width(Fill);
-	for &choice in choices {
-		let chosen = selected == Some(choice);
-		options = options.push(
-			button(
-				text(choice)
-					.size(size)
-					.font(iced::Font {
-						weight: iced::font::Weight::Semibold,
-						..iced::Font::DEFAULT
-					})
-					.center()
-					.width(Fill),
-			)
-			.padding([5, 7])
-			.width(Fill)
-			.style(if chosen { segment_chosen } else { ghost })
-			.on_press_maybe((enabled && !chosen).then(|| on_select(choice))),
-		);
-	}
-	container(options)
-		.padding(2)
-		.style(|theme: &Theme| container::Style {
-			background: Some(card_color(theme).color.into()),
-			border: field_border(theme, false),
-			..Default::default()
-		})
-		.into()
-}
-
-/// The chosen segment stays filled even though pressing it again does nothing.
-fn segment_chosen(t: &Theme, _: button::Status) -> button::Style {
-	let mut style = primary(t, button::Status::Active);
-	style.shadow = Shadow::default();
-	style.border.radius = (RADIUS_CONTROL - 2.0).max(0.0).into();
-	style
 }
 
 pub fn overlay<'a>(

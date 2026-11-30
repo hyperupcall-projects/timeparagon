@@ -208,17 +208,17 @@ pub fn event_editor<'a>(
 	let format = state.config.appearance.time_format;
 	let size = metrics.label();
 	let mut scheduling = column![].spacing(metrics.spacing).width(Fill);
-	if can_be_all_day {
-		scheduling = scheduling.push(
-			crate::ui::controls::checkbox(draft.all_day)
-				.label("All day")
-				.text_size(size)
-				.on_toggle(|v0| Message::EventEdit(EventEditMessage::EventEditAllDayToggled(v0))),
-		);
-	}
+	let all_day = can_be_all_day.then(|| {
+		crate::ui::time_span::all_day(
+			draft.all_day,
+			size,
+			(!draft.saving)
+				.then_some(|v0| Message::EventEdit(EventEditMessage::EventEditAllDayToggled(v0))),
+		)
+	});
 	let clock = |end: &str, value: &str, change: fn(String) -> EventEditMessage| {
 		let key = format!("{}:{end}", draft.id);
-		let open = state.clock_open.as_deref() == Some(key.as_str());
+		let open = crate::ui::controls::clock_state(state, &key);
 		(!draft.all_day).then(|| {
 			crate::ui::controls::clock(format, value, key, open, !draft.saving, size, move |v| {
 				Message::EventEdit(change(v))
@@ -264,7 +264,9 @@ pub fn event_editor<'a>(
 			|minutes| Message::EventEdit(EventEditMessage::EventEditLengthChanged(minutes)),
 		)
 	});
-	scheduling = scheduling.push(crate::ui::time_span::view(start, length, end, metrics));
+	scheduling = scheduling.push(crate::ui::time_span::view(
+		start, length, end, all_day, metrics,
+	));
 	scheduling = scheduling.push(super::super::recurrence::editor(
 		&draft.rule,
 		draft.start.date_naive(),
@@ -888,7 +890,7 @@ pub(super) fn sleep_editor<'a>(
 	           value: &'a str,
 	           change: fn(String) -> EventEditMessage| {
 		let key = format!("{}:{label}", draft.id);
-		let open = state.clock_open.as_deref() == Some(key.as_str());
+		let open = crate::ui::controls::clock_state(state, &key);
 		crate::ui::time_span::Endpoint {
 			label,
 			date: Some(
@@ -929,6 +931,7 @@ pub(super) fn sleep_editor<'a>(
 			&draft.end_text,
 			EventEditMessage::EventEditEndChanged,
 		)),
+		None,
 		metrics,
 	);
 	let mut body = column![

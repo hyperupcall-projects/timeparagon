@@ -333,6 +333,8 @@ pub struct State {
 	pub picker: Option<crate::ui::controls::Picker>,
 	/// The time field whose hour and minute popover is open, by its key.
 	pub clock_open: Option<String>,
+	/// Whether the open clock popover's dial is picking minutes, not hours.
+	pub clock_minutes: bool,
 	/// The popup on show, if any.
 	pub popup: Option<Popup>,
 	/// Background work under way, and the log of what it has done.
@@ -943,6 +945,7 @@ impl State {
 		Self {
 			picker: None,
 			clock_open: None,
+			clock_minutes: false,
 			activity: crate::activity::Activity::default(),
 			database_unsent: 0,
 			draft_kind_focus: None,

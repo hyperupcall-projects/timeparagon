@@ -229,12 +229,18 @@ impl iced::advanced::Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_> {
 		} else {
 			(self.anchor.y - size.height - 4.0).max(0.0)
 		};
+		// A popover stays clear of the pane's scrollbar, with a little room.
+		let right_margin = if self.left {
+			crate::ui::controls::SCROLLBAR_GUTTER + 6.0
+		} else {
+			0.0
+		};
 		let x = if self.width.is_some() && !self.left {
 			self.anchor.x + self.anchor.width - size.width
 		} else {
 			self.anchor.x
 		}
-		.clamp(0.0, (bounds.width - size.width).max(0.0));
+		.clamp(0.0, (bounds.width - size.width - right_margin).max(0.0));
 		node.move_to(iced::Point::new(x, y))
 	}
 

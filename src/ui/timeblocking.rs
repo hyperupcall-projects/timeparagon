@@ -640,41 +640,25 @@ fn due_fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 	let time_format = state.config.appearance.time_format;
 	let size = metrics.label();
 	let dated = !schedule.date.trim().is_empty();
-	let mut body = column![field_label("Due Date", metrics)]
-		.spacing(6)
-		.width(Fill);
-	if dated {
-		let mut all_day = crate::ui::controls::checkbox(task.all_day)
-			.label("All day")
-			.text_size(size);
-		if !busy {
-			let id = task.id.clone();
-			all_day = all_day.on_toggle(move |value| {
+	let all_day = dated.then(|| {
+		let id = task.id.clone();
+		super::time_span::all_day(
+			task.all_day,
+			size,
+			(!busy).then_some(move |value| {
 				msg(crate::task_editor::Action::DueAllDay(id.clone(), value))
-			});
-		}
-		body = body.push(all_day);
-	}
+			}),
+		)
+	});
 	let id = task.id.clone();
 	let change_date = move |value| msg(crate::task_editor::Action::DueDate(id.clone(), value));
-	if !dated || task.all_day {
-		return body
-			.push(super::controls::date(
-				time_format,
-				&schedule.date,
-				true,
-				false,
-				!busy,
-				size,
-				change_date,
-			))
-			.into();
-	}
+	// Without a day, or for all of it, a task has no clock times.
+	let timed = dated && !task.all_day;
 	let clock =
 		|end: &str, value: &str, change: fn(String, String) -> crate::task_editor::Action| {
 			let id = task.id.clone();
 			let key = format!("{id}:{end}");
-			let open = state.clock_open.as_deref() == Some(key.as_str());
+			let open = crate::ui::controls::clock_state(state, &key);
 			super::controls::clock(time_format, value, key, open, !busy, size, move |value| {
 				msg(change(id.clone(), value))
 			})
@@ -685,7 +669,7 @@ fn due_fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 	// A task starts and ends on its one day.
 	let length = minutes(&schedule.start_time)
 		.zip(minutes(&schedule.end_time))
-		.filter(|(start, end)| end > start)
+		.filter(|(start, end)| timed && end > start)
 		.map(|(start, end)| {
 			let id = task.id.clone();
 			super::time_span::length(
@@ -702,30 +686,39 @@ fn due_fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 				},
 			)
 		});
-	body.push(super::time_span::view(
-		super::time_span::Endpoint {
-			label: "Start",
-			date: Some(
-				super::controls::date_chip(&schedule.date, true, !busy, size, change_date).into(),
-			),
-			time: Some(clock(
-				"start",
-				&schedule.start_time,
-				crate::task_editor::Action::DueStart,
-			)),
-		},
-		length,
-		Some(super::time_span::Endpoint {
-			label: "End",
-			date: None,
-			time: Some(clock(
-				"end",
-				&schedule.end_time,
-				crate::task_editor::Action::DueEnd,
-			)),
-		}),
-		metrics,
-	))
+	column![
+		field_label("Due Date", metrics),
+		super::time_span::view(
+			super::time_span::Endpoint {
+				label: "Start",
+				date: Some(
+					super::controls::date_chip(&schedule.date, true, !busy, size, change_date)
+						.into(),
+				),
+				time: timed.then(|| {
+					clock(
+						"start",
+						&schedule.start_time,
+						crate::task_editor::Action::DueStart,
+					)
+				}),
+			},
+			length,
+			timed.then(|| super::time_span::Endpoint {
+				label: "End",
+				date: None,
+				time: Some(clock(
+					"end",
+					&schedule.end_time,
+					crate::task_editor::Action::DueEnd,
+				)),
+			}),
+			all_day,
+			metrics,
+		),
+	]
+	.spacing(6)
+	.width(Fill)
 	.into()
 }
 
@@ -2400,7 +2393,11 @@ mod tests {
 			Size::new(450.0, 900.0),
 			due_fields(&state, task, &metrics),
 		);
-		assert!(ui.find("Start").is_err());
+		// Only its day is left.
+		assert!(ui.find("Start").is_ok());
+		for gone in ["End", "09:00", "09:30", "30 min"] {
+			assert!(ui.find(gone).is_err(), "{gone}");
+		}
 		drop(ui);
 
 		// Nor does one without a day.

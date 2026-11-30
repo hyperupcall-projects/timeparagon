@@ -33,10 +33,12 @@ const DOT: f32 = 9.0;
 const GAP: f32 = 4.0;
 
 /// `start` and, when the span has one, its `length` stepper and `end`.
+/// `all_day`, from [`all_day`], sits above them, in line with the fields.
 pub fn view<'a>(
 	start: Endpoint<'a>,
 	length: Option<Element<'a, Message>>,
 	end: Option<Endpoint<'a>>,
+	all_day: Option<Element<'a, Message>>,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
 	let size = metrics.label();
@@ -81,10 +83,14 @@ pub fn view<'a>(
 			lines.push((if below { through() } else { blank() }, fields.into()));
 		}
 	};
+	// What is not an end lines up with the days, beside the labels when the
+	// ends are one line each.
+	let indent = if inline { label_width + 8.0 } else { 0.0 };
+	if let Some(all_day) = all_day {
+		lines.push((blank(), row![Space::new().width(indent), all_day].into()));
+	}
 	endpoint(&mut lines, start, false);
 	if let Some(length) = length {
-		// Under the days, beside the labels, when the ends are one line each.
-		let indent = if inline { label_width + 8.0 } else { 0.0 };
 		lines.push((through(), row![Space::new().width(indent), length].into()));
 	}
 	if let Some(end) = end {
@@ -102,6 +108,40 @@ pub fn view<'a>(
 		.into()
 	}))
 	.width(Fill)
+	.into()
+}
+
+/// The "All day" switch. Without `on_toggle` it cannot be changed.
+pub fn all_day<'a>(
+	on: bool,
+	size: f32,
+	on_toggle: Option<impl Fn(bool) -> Message + 'a>,
+) -> Element<'a, Message> {
+	// The label is its own text, so the whole control can be found and
+	// pressed by it. The switch only shows the state.
+	let enabled = on_toggle.is_some();
+	button(
+		row![
+			super::controls::toggler(on).size(size + 5.0),
+			text("All day").size(size),
+		]
+		.spacing(8)
+		.align_y(Alignment::Center),
+	)
+	.padding(0)
+	.style(move |theme: &Theme, _| {
+		let palette = theme.extended_palette();
+		button::Style {
+			background: None,
+			text_color: if enabled {
+				palette.background.base.text
+			} else {
+				palette.secondary.base.color
+			},
+			..Default::default()
+		}
+	})
+	.on_press_maybe(on_toggle.map(|toggle| toggle(!on)))
 	.into()
 }
 
