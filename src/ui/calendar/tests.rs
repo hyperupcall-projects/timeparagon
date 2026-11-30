@@ -1209,6 +1209,7 @@ fn canvas_with_one_block() -> DayCanvas {
 			habit: None,
 			completion: None,
 			sleep_timer: None,
+			joined: layout::Joined::default(),
 		}],
 		travel: Vec::new(),
 		needle: None,
@@ -1267,6 +1268,7 @@ fn trip_before_standup(minutes: u32) -> TravelBox {
 		column: 0,
 		columns: 1,
 		column_span: 1,
+		joined: layout::Joined::default(),
 	}
 }
 
@@ -1372,6 +1374,7 @@ fn the_trips_of_a_day_become_boxes_on_the_events_they_lead_to() {
 		habit: None,
 		completion: None,
 		sleep_timer: None,
+		joined: layout::Joined::default(),
 	};
 	let blocks = [at("standup", 540, 570), at("review", 840, 900)];
 
@@ -1560,6 +1563,7 @@ fn the_cache_key_holds_until_a_traced_detail_changes() {
 		habit: None,
 		completion: None,
 		sleep_timer: None,
+		joined: layout::Joined::default(),
 	};
 
 	let key = cache_key(

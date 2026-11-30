@@ -627,12 +627,15 @@ fn timeline(
 			}
 		})
 		.collect();
+	let (event_joins, trip_joins) = day::joined_corners(&model.timed, travel);
 	let events: Vec<Element> = model
 		.timed
 		.iter()
-		.map(|timed| {
+		.zip(event_joins)
+		.map(|(timed, joined)| {
 			timed_event_view(
 				timed,
+				joined,
 				time_format,
 				open_block,
 				editing,
@@ -644,8 +647,9 @@ fn timeline(
 		.collect();
 	let trips: Vec<Element> = travel
 		.iter()
-		.map(|trip| {
-			let style = travel_style(trip);
+		.zip(trip_joins)
+		.map(|(trip, joined)| {
+			let style = travel_style(trip, joined);
 			rsx! {
 				div { key: "travel-{trip.event_id}", class: "grid-travel", style: "{style}", "{trip.label}" }
 			}
@@ -788,8 +792,10 @@ struct SleepTimer {
 	press: Callback<Event>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn timed_event_view(
 	timed: &TimedEvent,
+	joined: calendar::layout::Joined,
 	time_format: TimeFormat,
 	open_block: Signal<Option<String>>,
 	editing: Signal<Option<Event>>,
@@ -800,7 +806,7 @@ fn timed_event_view(
 	let mut editing = editing;
 	let opened = timed.event.clone();
 	let id = timed.event.id.clone();
-	let style = event_style(timed, search);
+	let style = event_style(timed, joined, search);
 	let height = event_height(timed, zoom);
 	let tooltip = format!(
 		"{}\n{}\n{}",
@@ -1077,7 +1083,7 @@ fn column_width(span: f32) -> String {
 	format!("calc({span:.4}% - {}px)", look::EVENT_GAP)
 }
 
-fn event_style(timed: &TimedEvent, search: &Search) -> String {
+fn event_style(timed: &TimedEvent, joined: calendar::layout::Joined, search: &Search) -> String {
 	let top = scaled_px(timed.start_min as f32 * HOUR_HEIGHT / 60.0);
 	let duration = scaled_px((timed.end_min - timed.start_min) as f32 * HOUR_HEIGHT / 60.0);
 	let height = format!("max({EVENT_MIN_HEIGHT}px, {duration})");
@@ -1091,7 +1097,26 @@ fn event_style(timed: &TimedEvent, search: &Search) -> String {
 	};
 	let colors = event_colors(color);
 
-	format!("top:{top};height:{height};left:calc({left:.4}% + {inset}px);width:{width};{colors}")
+	let corners = joined_corners(joined);
+
+	format!(
+		"top:{top};height:{height};left:calc({left:.4}% + {inset}px);width:{width};{corners}{colors}"
+	)
+}
+
+/// Squares the corners where an event meets a neighbour above or below it,
+/// so back-to-back events read as one continuous strip.
+fn joined_corners(joined: calendar::layout::Joined) -> String {
+	[
+		(joined.top_left, "top-left"),
+		(joined.top_right, "top-right"),
+		(joined.bottom_right, "bottom-right"),
+		(joined.bottom_left, "bottom-left"),
+	]
+	.into_iter()
+	.filter(|(joined, _)| *joined)
+	.map(|(_, corner)| format!("border-{corner}-radius:0;"))
+	.collect()
 }
 
 /// An event's color and ink, and what the desktop lays over them: its edge,
@@ -1116,7 +1141,7 @@ fn event_colors(fill: timeparagon_core::Color) -> String {
 
 /// Where a trip's box sits: ending at the start of the event it leads to, in
 /// that event's column.
-fn travel_style(trip: &day::TravelBox) -> String {
+fn travel_style(trip: &day::TravelBox, joined: calendar::layout::Joined) -> String {
 	let duration = scaled_px(trip.minutes as f32 * HOUR_HEIGHT / 60.0);
 	let height = format!("max({}px, {duration})", look::TRAVEL_MIN_HEIGHT);
 	let anchor = scaled_px(trip.anchor_min as f32 * HOUR_HEIGHT / 60.0);
@@ -1126,9 +1151,10 @@ fn travel_style(trip: &day::TravelBox) -> String {
 	let inset = look::EVENT_GAP / 2.0;
 	let background = css_color(calendar::colors::TRAVEL);
 	let ink = css_color(calendar::colors::on_color(calendar::colors::TRAVEL));
+	let corners = joined_corners(joined);
 
 	format!(
-		"top:{top};height:{height};left:calc({left:.4}% + {inset}px);width:{width};background:{background};color:{ink};"
+		"top:{top};height:{height};left:calc({left:.4}% + {inset}px);width:{width};{corners}background:{background};color:{ink};"
 	)
 }
 
@@ -1622,7 +1648,7 @@ mod sheet_tests {
 			};
 			rsx! {
 				for timed in &model.timed {
-					{timed_event_view(timed, TimeFormat::TwelveHour, open, editing, timer, 1.0, &Search::default())}
+					{timed_event_view(timed, Default::default(), TimeFormat::TwelveHour, open, editing, timer, 1.0, &Search::default())}
 				}
 			}
 		}

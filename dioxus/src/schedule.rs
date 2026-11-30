@@ -321,6 +321,21 @@ fn schedule_grid(
 			day::build_model(&snapshot, settings)
 		})
 		.collect();
+	// Each day's trips, and the corners where its events and trips meet.
+	let days: Vec<_> = models
+		.iter()
+		.map(|model| {
+			let trips = travel_config.map_or_else(Vec::new, |config| {
+				day::travel_boxes(model, &config.travel, config.appearance.distance_unit)
+			});
+			let (event_joins, trip_joins) = day::joined_corners(&model.timed, &trips);
+			(
+				model,
+				event_joins,
+				trips.into_iter().zip(trip_joins).collect::<Vec<_>>(),
+			)
+		})
+		.collect();
 	let height = crate::scaled_px(24.0 * HOUR_HEIGHT);
 	let hour_start = settings.day_start_hour();
 	rsx! {
@@ -354,7 +369,7 @@ fn schedule_grid(
 							}
 						}
 					}
-					for (index, model) in models.iter().enumerate() {
+					for (index, (model, event_joins, trips)) in days.iter().enumerate() {
 						div { key: "{model.day}", class: "grid planner-day-grid", aria_label: model.day.to_string(),
 							"data-calendar-day": model.day.to_string(),
 							"data-hour-start": model.hour_start,
@@ -363,7 +378,7 @@ fn schedule_grid(
 								div { class: if row % 2 == 0 { "hour-line" } else { "hour-line half-hour" }, style: "top:{crate::scaled_px(row as f32 * HOUR_HEIGHT / 2.0)};" }
 							}
 							crate::alarms::AlarmLines { day: model.day, hour_start: model.hour_start }
-							for timed in &model.timed {
+							for (timed, joined) in model.timed.iter().zip(event_joins) {
 								{
 									let opened = timed.event.clone();
 									let is_block = timed.time_block;
@@ -371,7 +386,7 @@ fn schedule_grid(
 									let edit_habit = timed.event.clone();
 									rsx! {
 										button { key: "{timed.event.id}", class: if is_block { "grid-event block" } else if is_habit { "grid-event habit" } else { "grid-event" }, "data-sending": timed.event.details.sending, disabled: timed.event.details.sending,
-											style: "{crate::event_style(timed, search)}",
+											style: "{crate::event_style(timed, *joined, search)}",
 											"data-calendar-event": timed.event.id.clone(),
 											"data-event-calendar": timed.event.calendar_id.clone(),
 											"data-draggable": crate::calendar_gestures::can_drag(&timed.event).to_string(),
@@ -399,10 +414,8 @@ fn schedule_grid(
 									}
 								}
 							}
-							if let Some(config) = travel_config {
-								for trip in day::travel_boxes(model, &config.travel, config.appearance.distance_unit) {
-									div { class: "grid-travel", style: "{crate::travel_style(&trip)}", "{trip.label}" }
-								}
+							for (trip, joined) in trips {
+								div { class: "grid-travel", style: "{crate::travel_style(trip, *joined)}", "{trip.label}" }
 							}
 							if let Some(minutes) = model.now_min {
 								div { id: "now-line", class: "now-line", style: "top:{crate::scaled_px(minutes as f32 * HOUR_HEIGHT / 60.0)};", span { class: "now-dot" } }

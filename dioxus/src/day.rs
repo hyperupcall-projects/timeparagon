@@ -1122,6 +1122,38 @@ pub fn travel_boxes(
 		.collect()
 }
 
+/// The corners where the grid's events and trip boxes meet each other, which
+/// are drawn square so a run of back-to-back events, or an event, the walk to
+/// the next and the next, reads as one continuous strip. The first list is
+/// parallel to `timed`, the second to `travel`.
+pub fn joined_corners(
+	timed: &[TimedEvent],
+	travel: &[TravelBox],
+) -> (Vec<layout::Joined>, Vec<layout::Joined>) {
+	let slot = |column, columns, column_span| layout::Packed {
+		column,
+		columns,
+		column_span,
+	};
+	let (spans, slots): (Vec<_>, Vec<_>) = timed
+		.iter()
+		.map(|timed| {
+			let span = Span {
+				start_min: timed.start_min,
+				end_min: timed.end_min,
+			};
+			(span, slot(timed.column, timed.columns, timed.column_span))
+		})
+		.chain(travel.iter().map(|trip| {
+			let span = layout::travel_span(trip.anchor_min, trip.minutes, false);
+			(span, slot(trip.column, trip.columns, trip.column_span))
+		}))
+		.unzip();
+	let mut joined = layout::joined_corners(&spans, &slots);
+	let trips = joined.split_off(timed.len());
+	(joined, trips)
+}
+
 /// Shows or hides travel and returns the config as it now reads.
 pub fn set_travel_shown(show: bool) -> Result<Config, String> {
 	timeparagon_core::config::save_travel_show(show)
@@ -2646,6 +2678,34 @@ mod tests {
 		assert_eq!(miles[0].label, "Bike · 20 min · 3.3 mi");
 		assert_eq!(miles[0].minutes, boxes[0].minutes);
 		assert_eq!(miles[0].anchor_min, boxes[0].anchor_min);
+	}
+
+	#[test]
+	fn trips_join_the_events_they_run_between() {
+		// A ride to a 9:00 lecture, then a trip from it to the gym at 10:00
+		// with no time yet, drawn over the lecture's end so not joined to it.
+		let snapshot = snapshot(vec![
+			located("lecture", "Campus", 9),
+			located("gym", "Gym", 10),
+		]);
+		let model = build_model(&snapshot, &settings());
+		let trips = travel_boxes(&model, &travel_settings(), places::DistanceUnit::Kilometers);
+		let (events, trip_joins) = joined_corners(&model.timed, &trips);
+		let joined = |list: &[layout::Joined], index: usize| {
+			let joined = list[index];
+			(
+				joined.top_left && joined.top_right,
+				joined.bottom_left && joined.bottom_right,
+			)
+		};
+		let event = |id: &str| model.timed.iter().position(|t| t.event.id == id).unwrap();
+		let trip = |id: &str| trips.iter().position(|t| t.event_id == id).unwrap();
+
+		assert_eq!(joined(&events, event("lecture")), (true, true));
+		assert_eq!(joined(&events, event("gym")), (true, false));
+		// The first ride has nothing above it.
+		assert_eq!(joined(&trip_joins, trip("lecture")), (false, true));
+		assert_eq!(joined(&trip_joins, trip("gym")), (false, true));
 	}
 
 	#[test]

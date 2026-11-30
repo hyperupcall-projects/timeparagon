@@ -28,9 +28,16 @@ pub(super) struct Block {
 	pub(super) completion: Option<Completion>,
 	/// The Start sleep or Finish sleep button a night offers.
 	pub(super) sleep_timer: Option<calendar::sleep::Timer>,
+	/// The corners that meet a neighbour directly above or below.
+	pub(super) joined: layout::Joined,
 }
 
 impl Block {
+	/// Its corners: square where it meets a neighbour, rounded elsewhere.
+	fn radius(&self) -> iced::border::Radius {
+		joined_radius(self.joined)
+	}
+
 	/// The Record action replaces the completion checkbox on linked habits.
 	fn completion(&self) -> Option<Completion> {
 		self.completion.filter(|_| self.habit.is_none())
@@ -65,6 +72,50 @@ pub(super) struct TravelBox {
 	pub(super) column: usize,
 	pub(super) columns: usize,
 	pub(super) column_span: usize,
+	/// The corners that meet an event directly above or below.
+	pub(super) joined: layout::Joined,
+}
+
+/// Its corners: square where they are joined, rounded elsewhere.
+fn joined_radius(joined: layout::Joined) -> iced::border::Radius {
+	let [top_left, top_right, bottom_right, bottom_left] = joined.radii(EVENT_RADIUS);
+	iced::border::Radius {
+		top_left,
+		top_right,
+		bottom_right,
+		bottom_left,
+	}
+}
+
+/// Squares the corners where blocks and trip boxes meet each other, so a run
+/// of back-to-back events, or an event, the walk to the next and the next,
+/// reads as one continuous strip. `spans` are the blocks' packed minutes.
+pub(super) fn join_corners(spans: &[layout::Span], blocks: &mut [Block], travel: &mut [TravelBox]) {
+	let slot = |column, columns, column_span| layout::Packed {
+		column,
+		columns,
+		column_span,
+	};
+	let (mut all_spans, mut slots): (Vec<_>, Vec<_>) = spans
+		.iter()
+		.zip(blocks.iter())
+		.map(|(span, block)| (*span, slot(block.column, block.columns, block.column_span)))
+		.unzip();
+	for trip in travel.iter() {
+		all_spans.push(layout::travel_span(
+			trip.anchor_min,
+			trip.minutes,
+			trip.below,
+		));
+		slots.push(slot(trip.column, trip.columns, trip.column_span));
+	}
+	let mut joined = layout::joined_corners(&all_spans, &slots).into_iter();
+	for (block, joined) in blocks.iter_mut().zip(joined.by_ref()) {
+		block.joined = joined;
+	}
+	for (trip, joined) in travel.iter_mut().zip(joined) {
+		trip.joined = joined;
+	}
 }
 
 pub(super) use timeparagon_core::theme::TRAVEL_MIN_HEIGHT;
@@ -94,6 +145,7 @@ pub(super) fn travel_boxes(state: &State, blocks: &[Block], day: NaiveDate) -> V
 				column: block.column,
 				columns: block.columns,
 				column_span: block.column_span,
+				joined: layout::Joined::default(),
 			})
 		})
 		.collect()
@@ -745,7 +797,7 @@ impl DayCanvas {
 			&Path::rounded_rectangle(
 				Point::new(bounds.x, bounds.y),
 				Size::new(bounds.width, bounds.height),
-				EVENT_RADIUS.into(),
+				block.radius(),
 			),
 			Stroke {
 				style: Style::Solid(color),
@@ -763,7 +815,7 @@ impl DayCanvas {
 			let shape = Path::rounded_rectangle(
 				Point::new(block_bounds.x, block_bounds.y),
 				Size::new(block_bounds.width, block_bounds.height),
-				border.radius,
+				block.radius(),
 			);
 
 			let fill = block.color;
@@ -774,7 +826,7 @@ impl DayCanvas {
 					&Path::rounded_rectangle(
 						Point::new(block_bounds.x, block_bounds.y + drop),
 						Size::new(block_bounds.width, block_bounds.height),
-						EVENT_RADIUS.into(),
+						block.radius(),
 					),
 					Color::BLACK.scale_alpha(alpha),
 				);
@@ -860,7 +912,7 @@ impl DayCanvas {
 			let shape = Path::rounded_rectangle(
 				Point::new(bounds.x, bounds.y),
 				Size::new(bounds.width, bounds.height),
-				EVENT_RADIUS.into(),
+				joined_radius(trip.joined),
 			);
 
 			frame.fill(&shape, colors::TRAVEL);
@@ -1131,7 +1183,7 @@ impl DayCanvas {
 		let border = event_border(true);
 		let bounds = self.block_rect(block, frame.width());
 		frame.stroke(
-			&Path::rounded_rectangle(bounds.position(), bounds.size(), border.radius),
+			&Path::rounded_rectangle(bounds.position(), bounds.size(), block.radius()),
 			Stroke {
 				style: Style::Solid(border.color),
 				width: border.width,

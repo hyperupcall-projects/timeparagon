@@ -91,7 +91,7 @@ pub(super) fn day_canvas<'a>(
 		.collect();
 	let packed = layout::pack_prioritized(&spans, &priorities);
 
-	let blocks: Vec<Block> = timed
+	let mut blocks: Vec<Block> = timed
 		.iter()
 		.zip(packed.iter())
 		.map(|(event, slot)| {
@@ -144,6 +144,7 @@ pub(super) fn day_canvas<'a>(
 				sleep_timer: (!hidden)
 					.then(|| calendar::sleep::timer(event, now))
 					.flatten(),
+				joined: layout::Joined::default(),
 				// Planned capacity is independent of standalone task visibility.
 				tasks: if time_block {
 					crate::timeblocking::tasks_in(
@@ -197,11 +198,12 @@ pub(super) fn day_canvas<'a>(
 	// Trips join up the whole day's events, so they stop making sense once a
 	// search has taken some of those events away, and they name the events
 	// and places that hidden details are meant to keep out of sight.
-	let travel = if state.travel.show && !state.calendar.search.is_modified() {
+	let mut travel = if state.travel.show && !state.calendar.search.is_modified() {
 		travel_boxes(state, &blocks, day)
 	} else {
 		Vec::new()
 	};
+	join_corners(&spans, &mut blocks, &mut travel);
 
 	let height = hour_height * 24.0;
 	let compact = metrics.breakpoint.is_compact();
@@ -254,6 +256,7 @@ pub(super) fn day_canvas<'a>(
 			habit: None,
 			completion: event_completion(state, &event),
 			sleep_timer: None,
+			joined: layout::Joined::default(),
 		})
 	});
 	let drop_block = crate::ui::drop_preview::block_or_row(state).and_then(|target| {
