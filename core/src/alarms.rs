@@ -304,7 +304,14 @@ pub fn parse_time(text: &str) -> Option<NaiveTime> {
 /// The local moment on `date` at `time`, taking the earlier of two when a
 /// clock change makes it ambiguous. `None` when the clock skips it.
 pub fn local_at(date: NaiveDate, time: NaiveTime) -> Option<DateTime<Local>> {
-	Local.from_local_datetime(&date.and_time(time)).earliest()
+	match Local.from_local_datetime(&date.and_time(time)) {
+		chrono::LocalResult::Single(at) => Some(at),
+		// Chrono's Local backend can return the offsets in reverse order.
+		// Compare the instants so a repeated clock minute always means the
+		// first occurrence, even when `earliest()` would return the second.
+		chrono::LocalResult::Ambiguous(a, b) => Some(a.min(b)),
+		chrono::LocalResult::None => None,
+	}
 }
 
 /// The moment a typed time puts an alarm at, on the date it already has, or
@@ -384,6 +391,24 @@ pub fn poll(path: &Path) -> io::Result<Snapshot> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn local_alarm_times_never_round_trip_to_a_later_instant() {
+		// Both occurrences of 01:30 in Los Angeles on the autumn clock change.
+		// CI also runs these tests with TZ=America/Los_Angeles.
+		for timestamp in ["2026-11-01T08:30:00Z", "2026-11-01T09:30:00Z"] {
+			let at = DateTime::parse_from_rfc3339(timestamp)
+				.unwrap()
+				.with_timezone(&Local);
+			let resolved = local_at(at.date_naive(), at.time()).unwrap();
+			assert_eq!(resolved.naive_local(), at.naive_local());
+			assert!(
+				resolved <= at,
+				"{at} resolved to the later instant {resolved}"
+			);
+		}
+	}
+
 	#[test]
 	fn an_unapplied_poll_does_not_replace_the_editors_merge_baseline() {
 		let dir = tempfile::tempdir().unwrap();

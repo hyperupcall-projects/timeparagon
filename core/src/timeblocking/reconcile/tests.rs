@@ -604,7 +604,9 @@ fn reconcile_through_the_api(google: FakeGoogle) -> (FakeGoogle, Vec<Fix>, Vec<F
 
 /// What the calendar holds, by task and time rather than by Google's IDs
 /// (a series made through the API is named differently).
-fn outcome(google: &mut FakeGoogle) -> Vec<(String, Option<i64>, DateTime<Local>, bool, bool)> {
+type EventOutcome = (String, Option<i64>, DateTime<Local>, bool, bool);
+
+fn outcome(google: &mut FakeGoogle) -> Vec<EventOutcome> {
 	let (first, last) = window();
 	let mut seen: Vec<_> = google
 		.listing(CALENDAR, first, last)

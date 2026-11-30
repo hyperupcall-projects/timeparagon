@@ -1466,18 +1466,16 @@ impl Store {
 		for event in self.events.iter_mut().chain(self.detail_event.iter_mut()) {
 			library.name_event(event);
 		}
-		if let Some(draft) = &mut self.edit_draft {
-			if let Some(event) = self
+		if let Some(draft) = &mut self.edit_draft
+			&& let Some(event) = self
 				.events
 				.iter()
 				.chain(self.detail_event.iter())
 				.find(|event| event.id == draft.id)
-			{
-				if let Some(habit) = event.linked_habit_id().and_then(|id| library.habit(id)) {
-					draft.title.clone_from(&habit.name);
-					draft.editing_title = false;
-				}
-			}
+			&& let Some(habit) = event.linked_habit_id().and_then(|id| library.habit(id))
+		{
+			draft.title.clone_from(&habit.name);
+			draft.editing_title = false;
 		}
 	}
 
@@ -4557,9 +4555,11 @@ mod tests {
 		let snapshot = sample_snapshot();
 		let day = snapshot.day;
 		let store = Store::with_snapshot(snapshot);
-		let mut settings = CalendarSettings::default();
 		// Makes the work events time blocks, so the block check runs too.
-		settings.app_calendar = Some("work".into());
+		let settings = CalendarSettings {
+			app_calendar: Some("work".into()),
+			..Default::default()
+		};
 		let days: Vec<NaiveDate> = (-1..=2)
 			.map(|offset| day + chrono::Duration::days(offset))
 			.collect();

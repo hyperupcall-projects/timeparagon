@@ -40,7 +40,7 @@ pub enum Action {
 	/// The task with this ID, which had no TimeParagon ID, has been given one
 	/// to start work under (see [`identify`]). It goes on the loaded task,
 	/// and work on it starts.
-	Identified(String, Result<TaskData, String>),
+	Identified(String, Result<Box<TaskData>, String>),
 }
 
 pub fn update(state: &mut State, action: Action) -> Task<Message> {
@@ -52,7 +52,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			if sync_pomodoro(state, now) {
 				return crate::app::queue_save(state);
 			}
-			return Task::none();
+			Task::none()
 		}
 		Action::SkipBreak => {
 			let now = crate::clock::utc_now();
@@ -65,11 +65,11 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 					eligible.contains(key)
 				});
 			state.work_tracking.work_now = Some(now);
-			return crate::app::queue_save(state);
+			crate::app::queue_save(state)
 		}
 		Action::PomodoroMenu(open) => {
 			state.work_tracking.pomodoro_menu = open;
-			return Task::none();
+			Task::none()
 		}
 		Action::PomodoroReset => {
 			let now = crate::clock::utc_now();
@@ -78,12 +78,12 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			// Work under way carries on, on a fresh interval.
 			sync_pomodoro(state, now);
 			state.work_tracking.pomodoro_menu = false;
-			return crate::app::queue_save(state);
+			crate::app::queue_save(state)
 		}
 		Action::PomodoroMinutes(work, delta) => {
 			advance_pomodoro(state, crate::clock::utc_now());
 			state.config.pomodoro.change_minutes(work, delta);
-			return crate::app::queue_save(state);
+			crate::app::queue_save(state)
 		}
 		Action::EditSession(index) => {
 			let Some(session) = state.config.task_work.sessions.get(index) else {
@@ -98,17 +98,17 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				.unwrap_or_default();
 			state.work_tracking.session_error = None;
 			state.work_tracking.session_edit = Some(index);
-			return iced::widget::operation::focus(iced::widget::Id::new("work-session-start"));
+			iced::widget::operation::focus(iced::widget::Id::new("work-session-start"))
 		}
 		Action::SessionStart(value) => {
 			state.work_tracking.session_start = value;
 			state.work_tracking.session_error = None;
-			return Task::none();
+			Task::none()
 		}
 		Action::SessionEnd(value) => {
 			state.work_tracking.session_end = value;
 			state.work_tracking.session_error = None;
-			return Task::none();
+			Task::none()
 		}
 		Action::SaveSession => {
 			let Some(index) = state.work_tracking.session_edit else {
@@ -170,12 +170,12 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			state.work_tracking.session_edit = None;
 			state.work_tracking.session_error = None;
 			state.work_tracking.work_now = Some(crate::clock::utc_now());
-			return crate::app::queue_save(state);
+			crate::app::queue_save(state)
 		}
 		Action::CloseSession => {
 			state.work_tracking.session_edit = None;
 			state.work_tracking.session_error = None;
-			return Task::none();
+			Task::none()
 		}
 		Action::DeleteSession => {
 			let Some(index) = state.work_tracking.session_edit.take() else {
@@ -187,20 +187,20 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				state.work_tracking.work_now = Some(crate::clock::utc_now());
 				return crate::app::queue_save(state);
 			}
-			return Task::none();
+			Task::none()
 		}
 		Action::OpenDistraction => {
 			state.work_tracking.distraction_open = state.timeblocking.focus.is_some();
 			state.work_tracking.distraction_cause = None;
-			return Task::none();
+			Task::none()
 		}
 		Action::CloseDistraction => {
 			state.work_tracking.distraction_open = false;
-			return Task::none();
+			Task::none()
 		}
 		Action::ChooseDistraction(cause) => {
 			state.work_tracking.distraction_cause = Some(cause);
-			return Task::none();
+			Task::none()
 		}
 		Action::AddDistraction(minutes) => {
 			state.work_tracking.distraction_open = false;
@@ -218,19 +218,19 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 					crate::clock::utc_now(),
 				));
 			let saved = crate::app::queue_save(state);
-			return match cause {
+			match cause {
 				Some(DistractionCause::Habit(id)) => {
 					Task::batch([saved, crate::habits::open_happened_now(state, id)])
 				}
 				_ => saved,
-			};
+			}
 		}
 		Action::UndoDistraction => {
 			let Some(key) = focused_block_key(state) else {
 				return Task::none();
 			};
 			state.config.task_work.undo_distraction(&key);
-			return crate::app::queue_save(state);
+			crate::app::queue_save(state)
 		}
 		Action::StartWork(id) => {
 			let now = crate::clock::utc_now();
@@ -257,7 +257,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			state.config.pomodoro.target = state.config.task_work.active().cloned();
 			sync_pomodoro(state, now);
 			state.work_tracking.work_now = Some(now);
-			return crate::app::queue_save(state);
+			crate::app::queue_save(state)
 		}
 		Action::StopWork(id) => {
 			let now = crate::clock::utc_now();
@@ -278,9 +278,10 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				state.work_tracking.work_now = Some(now);
 				return crate::app::queue_save(state);
 			}
-			return Task::none();
+			Task::none()
 		}
 		Action::Identified(id, Ok(data)) => {
+			let data = *data;
 			let loaded = state
 				.calendar
 				.events
@@ -302,12 +303,12 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			if event(state, &id).is_some_and(|task| task.details.task_data.is_some()) {
 				return update(state, Action::StartWork(id));
 			}
-			return Task::none();
+			Task::none()
 		}
 		Action::Identified(_, Err(error)) => {
 			log::warn!("could not give the task an ID to record work against: {error}");
 			state.calendar.error = Some(error);
-			return Task::none();
+			Task::none()
 		}
 	}
 }
@@ -318,7 +319,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 fn identify(task: Event) -> Task<Message> {
 	let id = task.id.clone();
 	crate::blocking::run(move || crate::task_db::open()?.import(&task))
-		.map(move |result| Action::Identified(id.clone(), result).into())
+		.map(move |result| Action::Identified(id.clone(), result.map(Box::new)).into())
 }
 
 fn focused_block_key(state: &State) -> Option<String> {

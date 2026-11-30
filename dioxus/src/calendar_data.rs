@@ -74,6 +74,7 @@ impl Loader {
 }
 
 pub type CachedView = Signal<Option<(Vec<NaiveDate>, Snapshot)>>;
+pub type CalendarResource = Resource<Result<(Vec<NaiveDate>, Snapshot), String>>;
 
 /// Publish the disk copy before waiting for the network. Retain it through a
 /// refresh failure, and key it by the requested dates to prevent stale headings.
@@ -82,10 +83,7 @@ pub fn use_calendar(
 	settings: CalendarSettings,
 	revision: Signal<u32>,
 	active: bool,
-) -> (
-	Resource<Result<(Vec<NaiveDate>, Snapshot), String>>,
-	CachedView,
-) {
+) -> (CalendarResource, CachedView) {
 	let loader = use_context::<Loader>();
 	let Changes(mut changes) = use_context::<Changes>();
 	let mut cached = use_signal(|| None);

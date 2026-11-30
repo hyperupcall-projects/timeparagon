@@ -37,27 +37,25 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 	match action {
 		Action::CancelRecurring => {
 			state.timeblocking.pending_recurring = None;
-			return Task::none();
+			Task::none()
 		}
 		Action::OneOff(one_off) => {
 			state.timeblocking.one_off = one_off;
-			return Task::none();
+			Task::none()
 		}
-		Action::StopRepeating(id) => return stop_repeating(state, &id),
-		Action::RepeatWithBlock(task, block) => {
-			return repeat_with_block(state, &task, &block, false);
-		}
+		Action::StopRepeating(id) => stop_repeating(state, &id),
+		Action::RepeatWithBlock(task, block) => repeat_with_block(state, &task, &block, false),
 		Action::ConfirmRepeatWithBlock => {
 			let Some(PendingJoin { task, block }) = state.timeblocking.pending_join.take() else {
 				return Task::none();
 			};
-			return repeat_with_block(state, &task, &block, true);
+			repeat_with_block(state, &task, &block, true)
 		}
 		Action::CancelRepeatWithBlock => {
 			state.timeblocking.pending_join = None;
-			return Task::none();
+			Task::none()
 		}
-		Action::MoveRecurring(future) => return move_recurring(state, future),
+		Action::MoveRecurring(future) => move_recurring(state, future),
 	}
 }
 

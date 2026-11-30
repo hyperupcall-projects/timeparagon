@@ -587,10 +587,9 @@ fn write_event_time(
 			.edit_draft
 			.as_ref()
 			.filter(|draft| draft.id == id)
+			&& let Some(record) = &draft.sleep
 		{
-			if let Some(record) = &draft.sleep {
-				event.details.sleep = Some(record.clone());
-			}
+			event.details.sleep = Some(record.clone());
 		}
 		event.details.sleep.as_mut().unwrap().automatic = scope != calendar::SaveScope::Current;
 		// Only a single-night edit becomes an exception to the shared schedule.

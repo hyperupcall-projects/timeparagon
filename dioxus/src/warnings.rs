@@ -225,7 +225,7 @@ mod tests {
 		assert_eq!(state.observed_at(&changed), Some(later));
 		assert_eq!(state.observed_at(&warning), Some(first));
 		state.reconcile_at(&[], later);
-		state.reconcile_at(&[failure.clone()], later);
+		state.reconcile_at(std::slice::from_ref(&failure), later);
 		assert_eq!(state.observed_at(&failure), Some(later));
 	}
 

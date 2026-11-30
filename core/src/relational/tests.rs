@@ -1369,17 +1369,19 @@ fn work_log(path: &Path) -> crate::task_work::WorkLog {
 #[test]
 fn schema_17_work_under_a_google_identity_moves_to_the_task_id() {
 	let (_dir, path) = database();
-	let mut log = crate::task_work::WorkLog::default();
-	log.sessions = vec![
-		worked(TASK, 0, 10),
-		// Before the task had its ID.
-		worked(GOOGLE, 20, 50),
-		// Moved by another device, which sent it here.
-		worked(GOOGLE, 60, 65),
-		worked(TASK, 60, 65),
-		// No task has this identity.
-		worked("tasks:one/task:other", 70, 80),
-	];
+	let log = crate::task_work::WorkLog {
+		sessions: vec![
+			worked(TASK, 0, 10),
+			// Before the task had its ID.
+			worked(GOOGLE, 20, 50),
+			// Moved by another device, which sent it here.
+			worked(GOOGLE, 60, 65),
+			worked(TASK, 60, 65),
+			// No task has this identity.
+			worked("tasks:one/task:other", 70, 80),
+		],
+		..Default::default()
+	};
 	task_db::write_document(&path, "shared.task_work", &log).unwrap();
 	let raw = db(&path);
 	sync::acknowledge(&raw, &sync::pending(&raw).unwrap()).unwrap();
@@ -1427,8 +1429,10 @@ fn devices_that_move_the_same_work_agree_and_others_receive_the_move() {
 		let (_b_dir, b) = database();
 		let (_c_dir, c) = database();
 		let (_server, conn) = server(&dir.path().join("remote.db")).await;
-		let mut log = crate::task_work::WorkLog::default();
-		log.sessions = vec![worked(GOOGLE, 0, 30)];
+		let log = crate::task_work::WorkLog {
+			sessions: vec![worked(GOOGLE, 0, 30)],
+			..Default::default()
+		};
 		task_db::write_document(&a, "shared.task_work", &log).unwrap();
 		send(&conn, &a).await;
 		pull(&conn, &b).await;

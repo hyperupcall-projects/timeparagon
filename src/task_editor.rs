@@ -531,7 +531,7 @@ pub(crate) fn edit_draft(state: &mut State, change: Change) -> Task<Message> {
 		}
 		_ => {}
 	}
-	return Task::none();
+	Task::none()
 }
 
 #[derive(Default)]

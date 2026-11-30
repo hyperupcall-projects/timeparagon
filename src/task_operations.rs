@@ -10,13 +10,13 @@ use timeparagon_core::timeblocking::{is_block, metadata, task_key};
 
 #[derive(Debug, Clone)]
 pub enum Action {
-	Saved(BusyKey, Result<Event, String>),
+	Saved(BusyKey, Result<Box<Event>, String>),
 	SavedMany(BusyKey, Result<Vec<Event>, String>),
 }
 
 pub fn update(state: &mut State, action: Action) -> Task<Message> {
 	match action {
-		Action::Saved(key, result) => saved(state, key, result),
+		Action::Saved(key, result) => saved(state, key, result.map(|event| *event)),
 		Action::SavedMany(key, result) => saved_many(state, key, result),
 	}
 }

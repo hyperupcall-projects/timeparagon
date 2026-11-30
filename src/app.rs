@@ -895,7 +895,7 @@ pub enum EventEditMessage {
 	/// Google's answer to updating the event.
 	EventEditSaved(Result<calendar::api::Saved, String>),
 	/// The answer to creating the event being filled in.
-	EventEditCreated(Result<calendar::Event, String>),
+	EventEditCreated(Result<Box<calendar::Event>, String>),
 	EventEditMeeting(calendar::meeting::Action),
 }
 

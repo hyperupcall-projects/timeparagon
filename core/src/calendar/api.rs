@@ -264,15 +264,13 @@ fn finish(
 		.connection()
 		.transaction()
 		.map_err(|e| e.to_string())?;
-	if !tasks_loaded {
-		if let Some(previous) = super::repository::state(&tx)? {
-			calendars.extend(
-				previous
-					.calendars
-					.into_iter()
-					.filter(Calendar::is_task_list),
-			);
-		}
+	if !tasks_loaded && let Some(previous) = super::repository::state(&tx)? {
+		calendars.extend(
+			previous
+				.calendars
+				.into_iter()
+				.filter(Calendar::is_task_list),
+		);
 	}
 	super::repository::save_state(
 		&tx,
@@ -295,7 +293,7 @@ fn finish(
 /// be sent directly to Google by this reconciliation pass.
 fn reconcile_task_metadata(
 	path: &std::path::Path,
-	events: &mut Vec<Event>,
+	events: &mut [Event],
 	mut publish: impl FnMut(&Event, &crate::task_db::TaskData) -> Result<(), String>,
 ) -> Result<(), String> {
 	let mut database = crate::task_db::Database::open(path)?;

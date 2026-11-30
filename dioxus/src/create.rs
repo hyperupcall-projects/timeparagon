@@ -544,10 +544,10 @@ struct Review {
 }
 impl Review {
 	fn stash(&mut self) {
-		if let Some(index) = (self.selected)() {
-			if let Some(slot) = self.proposals.write().get_mut(index) {
-				*slot = self.form.get();
-			}
+		if let Some(index) = (self.selected)()
+			&& let Some(slot) = self.proposals.write().get_mut(index)
+		{
+			*slot = self.form.get();
 		}
 	}
 	fn select(&mut self, index: usize) {
@@ -618,10 +618,10 @@ fn found_draft(
 				));
 			}
 		}
-		if let (Some(start), Some(end)) = (start, end) {
-			if end_date.unwrap_or(date).and_time(end) <= date.and_time(start) {
-				return Err("The model returned an event ending before it starts".into());
-			}
+		if let (Some(start), Some(end)) = (start, end)
+			&& end_date.unwrap_or(date).and_time(end) <= date.and_time(start)
+		{
+			return Err("The model returned an event ending before it starts".into());
 		}
 	}
 	let mut description = found.description.unwrap_or_default();
@@ -647,16 +647,16 @@ fn found_draft(
 		all_day: start.is_none(),
 		color_input: String::new(),
 	};
-	if let Some(start) = start {
-		if end.is_none() {
-			let (end, rollover) = start.overflowing_add_signed(chrono::Duration::hours(1));
-			draft.end = end.format("%H:%M").to_string();
-			if rollover > 0 {
-				draft.end_date = end_date
-					.and_then(|v| v.succ_opt())
-					.map(|v| v.to_string())
-					.unwrap_or_default();
-			}
+	if let Some(start) = start
+		&& end.is_none()
+	{
+		let (end, rollover) = start.overflowing_add_signed(chrono::Duration::hours(1));
+		draft.end = end.format("%H:%M").to_string();
+		if rollover > 0 {
+			draft.end_date = end_date
+				.and_then(|v| v.succ_opt())
+				.map(|v| v.to_string())
+				.unwrap_or_default();
 		}
 	}
 	if date.is_some() {

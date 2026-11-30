@@ -991,8 +991,8 @@ fn record_tx(
             "INSERT INTO google_entities(calendar_id,event_id,event,acknowledged_at,observed_at,sending_since) VALUES(?1,?2,?3,NULL,NULL,?4) ON CONFLICT(calendar_id,event_id) DO UPDATE SET event=excluded.event,acknowledged_at=NULL,observed_at=NULL,sending_since=excluded.sending_since",
             params![columns(&entity).0, columns(&entity).1, saved, crate::clock::utc_now().to_rfc3339()],
         )?;
-        if let Some(event) = event {
-            if let Some(data) = &event.details.task_data {
+        if let Some(event) = event
+            && let Some(data) = &event.details.task_data {
                 tx.execute(
                     "INSERT INTO tasks(id,metadata) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata",
                     params![data.id, serde_json::to_string(&data.metadata).unwrap()],
@@ -1002,7 +1002,6 @@ fn record_tx(
                     params![event.calendar_id, event.id, data.id],
                 )?;
             }
-        }
         Ok(())
     })()
     .map_err(|e| e.to_string())?;
@@ -1416,7 +1415,7 @@ fn finish(
 			if last {
 				tx.execute(
 					"UPDATE google_entities SET acknowledged_at=?3,sending_since=NULL WHERE calendar_id=?1 AND event_id=?2",
-					params![columns(&entity).0, columns(&entity).1, crate::clock::utc_now().to_rfc3339()],
+					params![columns(entity).0, columns(entity).1, crate::clock::utc_now().to_rfc3339()],
 				)
 				.map_err(|e| e.to_string())?;
 			}
@@ -1424,7 +1423,7 @@ fn finish(
 		Err(_) if last => {
 			tx.execute(
 				"DELETE FROM google_entities WHERE calendar_id=?1 AND event_id=?2",
-				[columns(&entity).0, columns(&entity).1],
+				[columns(entity).0, columns(entity).1],
 			)
 			.map_err(|e| e.to_string())?;
 		}

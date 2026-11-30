@@ -525,7 +525,7 @@ pub fn ModelSettings(mut config: Signal<Config>) -> Element {
 					busy.set(true);
 					status.set(String::new());
 					let options = draft();
-					let credential = token_changed().then(|| token());
+					let credential = token_changed().then(&*token);
 					spawn(async move {
 						let result = worker(move || {
 							let path = timeparagon_core::task_db::path()

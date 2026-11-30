@@ -58,7 +58,7 @@ pub fn extract(
 		),
 	);
 	let started = Instant::now();
-	let response = match agent().post(&endpoint).send_json(request) {
+	let response = match agent().post(endpoint).send_json(request) {
 		Ok(response) => response,
 		Err(ureq::Error::Status(code, response)) => {
 			log(

@@ -874,80 +874,6 @@ fn dates_in(line: &str, kind: &str) -> Option<Vec<NaiveDate>> {
 	if dates.is_empty() { None } else { Some(dates) }
 }
 
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	fn anchor() -> NaiveDate {
-		NaiveDate::from_ymd_opt(2026, 11, 8).unwrap()
-	}
-
-	#[test]
-	fn editing_imported_exceptions_preserves_instants_zones_and_date_values() {
-		let exceptions = [
-			"RDATE:20261109T200000Z,20261109T210000Z",
-			"EXDATE;TZID=Europe/London:20261111T090000",
-			"EXDATE:20261112T080000Z",
-			"RDATE;VALUE=DATE:20261113,20261114",
-		];
-		let mut input = vec!["RRULE:FREQ=DAILY".to_owned()];
-		input.extend(exceptions.iter().map(|s| s.to_string()));
-		let mut rule = Rule::from_recurrence(anchor(), &Recurrence::from_lines(&input));
-		assert_eq!(rule.repeat, RepeatMode::Daily);
-		rule.apply_action(Action::Interval("2".into()), anchor());
-		// Queued drafts survive serialization before being sent.
-		let rule: Rule = serde_json::from_str(&serde_json::to_string(&rule).unwrap()).unwrap();
-		let output = rule
-			.lines_at(anchor(), NaiveTime::from_hms_opt(9, 0, 0).unwrap())
-			.unwrap();
-		assert_eq!(output[0], "RRULE:FREQ=DAILY;INTERVAL=2");
-		assert_eq!(&output[1..], exceptions);
-	}
-
-	#[test]
-	fn new_timed_exceptions_include_the_datetime_separator() {
-		let mut rule = Rule::weekly(anchor());
-		rule.extra.push(anchor());
-		rule.skips.push(anchor().succ_opt().unwrap());
-		let output = rule
-			.lines_at(anchor(), NaiveTime::from_hms_opt(9, 30, 0).unwrap())
-			.unwrap();
-		assert_eq!(output[1], "RDATE:20261108T093000");
-		assert_eq!(output[2], "EXDATE:20261109T093000");
-		let all_day = rule.all_day_lines_at(anchor()).unwrap();
-		assert_eq!(all_day[1], "RDATE;VALUE=DATE:20261108");
-		assert_eq!(all_day[2], "EXDATE;VALUE=DATE:20261109");
-	}
-
-	#[test]
-	fn changing_a_biweekly_rule_keeps_its_imported_week_boundary() {
-		let recurrence =
-			Recurrence::from_lines(&["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU".into()]);
-		let mut rule = Rule::from_recurrence(anchor(), &recurrence);
-		rule.apply_action(Action::Ends(EndKind::After), anchor());
-		rule.apply_action(Action::Count("10".into()), anchor());
-		let output = rule
-			.lines_at(anchor(), NaiveTime::from_hms_opt(9, 0, 0).unwrap())
-			.unwrap();
-		assert_eq!(
-			output,
-			["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU;WKST=SU;COUNT=10"]
-		);
-		let restored = Rule::from_recurrence(anchor(), &Recurrence::from_lines(&output));
-		assert_eq!(restored.week_start, Some(Weekday::Sun));
-	}
-
-	#[test]
-	fn older_serialized_rules_default_to_monday_and_generated_exceptions() {
-		let mut value = serde_json::to_value(Rule::weekly(anchor())).unwrap();
-		value.as_object_mut().unwrap().remove("week_start");
-		value.as_object_mut().unwrap().remove("exception_lines");
-		let rule: Rule = serde_json::from_value(value).unwrap();
-		assert_eq!(rule.week_start, None);
-		assert!(rule.exception_lines.is_empty());
-	}
-}
-
 fn until_utc(date: NaiveDate) -> String {
 	let naive = date
 		.and_hms_opt(23, 59, 59)
@@ -1055,4 +981,78 @@ fn validate_rrule(rrule: &str) -> Result<(), String> {
 		return Err("The repeat needs a frequency".to_owned());
 	}
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn anchor() -> NaiveDate {
+		NaiveDate::from_ymd_opt(2026, 11, 8).unwrap()
+	}
+
+	#[test]
+	fn editing_imported_exceptions_preserves_instants_zones_and_date_values() {
+		let exceptions = [
+			"RDATE:20261109T200000Z,20261109T210000Z",
+			"EXDATE;TZID=Europe/London:20261111T090000",
+			"EXDATE:20261112T080000Z",
+			"RDATE;VALUE=DATE:20261113,20261114",
+		];
+		let mut input = vec!["RRULE:FREQ=DAILY".to_owned()];
+		input.extend(exceptions.iter().map(|s| s.to_string()));
+		let mut rule = Rule::from_recurrence(anchor(), &Recurrence::from_lines(&input));
+		assert_eq!(rule.repeat, RepeatMode::Daily);
+		rule.apply_action(Action::Interval("2".into()), anchor());
+		// Queued drafts survive serialization before being sent.
+		let rule: Rule = serde_json::from_str(&serde_json::to_string(&rule).unwrap()).unwrap();
+		let output = rule
+			.lines_at(anchor(), NaiveTime::from_hms_opt(9, 0, 0).unwrap())
+			.unwrap();
+		assert_eq!(output[0], "RRULE:FREQ=DAILY;INTERVAL=2");
+		assert_eq!(&output[1..], exceptions);
+	}
+
+	#[test]
+	fn new_timed_exceptions_include_the_datetime_separator() {
+		let mut rule = Rule::weekly(anchor());
+		rule.extra.push(anchor());
+		rule.skips.push(anchor().succ_opt().unwrap());
+		let output = rule
+			.lines_at(anchor(), NaiveTime::from_hms_opt(9, 30, 0).unwrap())
+			.unwrap();
+		assert_eq!(output[1], "RDATE:20261108T093000");
+		assert_eq!(output[2], "EXDATE:20261109T093000");
+		let all_day = rule.all_day_lines_at(anchor()).unwrap();
+		assert_eq!(all_day[1], "RDATE;VALUE=DATE:20261108");
+		assert_eq!(all_day[2], "EXDATE;VALUE=DATE:20261109");
+	}
+
+	#[test]
+	fn changing_a_biweekly_rule_keeps_its_imported_week_boundary() {
+		let recurrence =
+			Recurrence::from_lines(&["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU".into()]);
+		let mut rule = Rule::from_recurrence(anchor(), &recurrence);
+		rule.apply_action(Action::Ends(EndKind::After), anchor());
+		rule.apply_action(Action::Count("10".into()), anchor());
+		let output = rule
+			.lines_at(anchor(), NaiveTime::from_hms_opt(9, 0, 0).unwrap())
+			.unwrap();
+		assert_eq!(
+			output,
+			["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,SU;WKST=SU;COUNT=10"]
+		);
+		let restored = Rule::from_recurrence(anchor(), &Recurrence::from_lines(&output));
+		assert_eq!(restored.week_start, Some(Weekday::Sun));
+	}
+
+	#[test]
+	fn older_serialized_rules_default_to_monday_and_generated_exceptions() {
+		let mut value = serde_json::to_value(Rule::weekly(anchor())).unwrap();
+		value.as_object_mut().unwrap().remove("week_start");
+		value.as_object_mut().unwrap().remove("exception_lines");
+		let rule: Rule = serde_json::from_value(value).unwrap();
+		assert_eq!(rule.week_start, None);
+		assert!(rule.exception_lines.is_empty());
+	}
 }

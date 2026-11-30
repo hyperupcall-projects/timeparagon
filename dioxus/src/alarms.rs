@@ -1,5 +1,5 @@
 //! The mobile editor uses the same alarm document and profiles as desktop.
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, TimeZone, Timelike};
+use chrono::{DateTime, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
 use dioxus::prelude::*;
 use timeparagon_core::{
 	alarms::{self, Alarm, Library, SoundChoice, Urgency},
@@ -168,10 +168,8 @@ pub fn placement_time(day: NaiveDate, hour_start: u32, minute: u32) -> Option<Na
 }
 
 fn future_time(at: NaiveDateTime, now: DateTime<Local>) -> Result<DateTime<Local>, String> {
-	let at = Local
-		.from_local_datetime(&at)
-		.earliest()
-		.ok_or("That time does not exist on this day")?;
+	let at =
+		alarms::local_at(at.date(), at.time()).ok_or("That time does not exist on this day")?;
 	if at.timestamp() / 60 <= now.timestamp() / 60 {
 		return Err("Choose a future time".into());
 	}
@@ -268,6 +266,7 @@ pub fn PlacementControls(config: Signal<Config>) -> Element {
 #[cfg(test)]
 mod placement_tests {
 	use super::*;
+	use chrono::TimeZone;
 	use timeparagon_core::calendar::{self, Snapshot};
 
 	#[test]
@@ -285,17 +284,23 @@ mod placement_tests {
 
 	#[test]
 	fn confirmation_requires_at_least_the_next_clock_minute() {
-		let now = Local::now();
-		let minute = now
-			.naive_local()
-			.with_second(0)
-			.unwrap()
-			.with_nanosecond(0)
-			.unwrap();
-		assert!(future_time(minute, now).is_err());
-		assert!(future_time(minute - Duration::minutes(1), now).is_err());
-		let later = now + Duration::hours(24);
-		assert!(future_time(later.naive_local(), now).is_ok());
+		let autumn = ["2026-11-01T08:30:45Z", "2026-11-01T09:30:45Z"].map(|at| {
+			DateTime::parse_from_rfc3339(at)
+				.unwrap()
+				.with_timezone(&Local)
+		});
+		for now in [Local::now(), autumn[0], autumn[1]] {
+			let minute = now
+				.naive_local()
+				.with_second(0)
+				.unwrap()
+				.with_nanosecond(0)
+				.unwrap();
+			assert!(future_time(minute, now).is_err(), "current minute at {now}");
+			assert!(future_time(minute - Duration::minutes(1), now).is_err());
+			let later = now + Duration::hours(24);
+			assert!(future_time(later.naive_local(), now).is_ok());
+		}
 	}
 
 	fn preview() -> Element {
@@ -793,9 +798,8 @@ pub fn AlarmsSheet(
 						input { id: "alarm-time", class: "client-input", r#type: "time", value: "{time}", oninput: move |e| time.set(e.value()) }
 						label { input { r#type: "checkbox", checked: alarm.profile.sound.enabled, onchange: move |e| { if let Some(a) = draft.write().as_mut() { a.profile.sound.enabled = e.checked(); } } } "Sound" }
 						select { class: "client-input", aria_label: "Alarm sound", onchange: move |e| {
-							if let Ok(index) = e.value().parse::<usize>() {
-								if let Some(tone) = Tone::ALL.get(index) { if let Some(a) = draft.write().as_mut() { a.profile.sound.choice = SoundChoice::Builtin(*tone); } }
-							}
+							if let Ok(index) = e.value().parse::<usize>()
+								&& let Some(tone) = Tone::ALL.get(index) && let Some(a) = draft.write().as_mut() { a.profile.sound.choice = SoundChoice::Builtin(*tone); }
 						},
 							if matches!(alarm.profile.sound.choice, SoundChoice::Custom { .. }) {
 								option { value: "custom", selected: true, "Desktop audio file (Android uses default sound)" }
@@ -808,8 +812,7 @@ pub fn AlarmsSheet(
 						button { class: "btn", onclick: move |_| {
 							let result = (|| {
 								let local = NaiveDateTime::parse_from_str(&format!("{} {}", date(), time()), "%Y-%m-%d %H:%M").map_err(|_| "Choose a valid date and time".to_string())?;
-								let at = Local.from_local_datetime(&local).earliest().ok_or("That time does not exist on this day")?;
-								if at.timestamp() / 60 <= Local::now().timestamp() / 60 { return Err("Choose a future time".into()); }
+								let at = future_time(local, Local::now())?;
 								let mut alarm = draft().ok_or("Choose an alarm")?;
 								alarm.at = at;
 								change(alarm.id, Some(alarm), baseline())
@@ -829,7 +832,16 @@ pub fn AlarmsSheet(
 							}
 							button { class: "btn", aria_label: "Delete alarm", onclick: move |_| {
 								match change(alarm.id, None, None) {
-									Ok(()) => { if draft.peek().as_ref().is_some_and(|a| a.id == alarm.id) { draft.set(None); } if let Ok(found) = load() { library.set(found); } shared.reload(); crate::reminders::republish(&config.peek()); }
+									Ok(()) => {
+										if draft.peek().as_ref().is_some_and(|a| a.id == alarm.id) {
+											draft.set(None);
+										}
+										if let Ok(found) = load() {
+											library.set(found);
+										}
+										shared.reload();
+										crate::reminders::republish(&config.peek());
+									}
 									Err(message) => error.set(Some(message)),
 								}
 							}, "Delete" }

@@ -135,7 +135,7 @@ fn a_new_event_from_the_calendar_saves_through_the_edit_form() {
 	};
 	let _ = update(
 		&mut state,
-		Message::EventEdit(EventEditMessage::EventEditCreated(Ok(event))),
+		Message::EventEdit(EventEditMessage::EventEditCreated(Ok(Box::new(event)))),
 	);
 	assert!(state.calendar.open_event.is_none());
 	assert!(state.calendar.edit_draft.is_none());

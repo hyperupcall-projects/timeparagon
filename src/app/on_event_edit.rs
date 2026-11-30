@@ -18,10 +18,10 @@ fn edited_event(state: &State) -> Option<&calendar::Event> {
 pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Message> {
 	match message {
 		EventEditMessage::ColorChanged(value) => {
-			if let Some(draft) = &mut state.calendar.edit_draft {
-				if !draft.saving {
-					draft.color_input = value;
-				}
+			if let Some(draft) = &mut state.calendar.edit_draft
+				&& !draft.saving
+			{
+				draft.color_input = value;
 			}
 			Task::none()
 		}
@@ -236,7 +236,9 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 						color,
 					)
 				})
-				.map(|v0| Message::EventEdit(EventEditMessage::EventEditCreated(v0)));
+				.map(|result| {
+					Message::EventEdit(EventEditMessage::EventEditCreated(result.map(Box::new)))
+				});
 			}
 
 			if draft.id == crate::habits::NEW_HABIT_ID {
@@ -307,7 +309,7 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			if zoom {
 				open_zoom_setup(state, &event.details.link);
 			}
-			state.calendar.add_event(event);
+			state.calendar.add_event(*event);
 			refresh_week_after_write(state)
 		}
 		EventEditMessage::EventEditCreated(Err(error)) => {

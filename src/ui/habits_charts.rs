@@ -1130,7 +1130,7 @@ impl canvas::Program<Message> for FrequencyChart {
 			.checked_sub_months(chrono::Months::new(back))
 			.unwrap_or(this_month);
 
-		for row in 0..=7 {
+		for row in 0..=self.weekday_names.len() {
 			let y = row as f32 * FREQUENCY_CELL;
 			line(
 				&mut frame,
@@ -1139,10 +1139,10 @@ impl canvas::Program<Message> for FrequencyChart {
 				grid,
 				1.0,
 			);
-			if row < 7 {
+			if let Some(&name) = self.weekday_names.get(row) {
 				label(
 					&mut frame,
-					self.weekday_names[row],
+					name,
 					Point::new(
 						columns as f32 * FREQUENCY_CELL + 2.0,
 						y + FREQUENCY_CELL / 2.0,

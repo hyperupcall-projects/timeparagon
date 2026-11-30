@@ -1218,6 +1218,12 @@ fn reflow(
 	task_edit::reflow(block, tasks, settings, false)
 }
 
+impl From<Action> for Message {
+	fn from(action: Action) -> Self {
+		Self::TimeBlocking(action)
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -2100,7 +2106,7 @@ mod tests {
 		};
 		let _ = crate::focus::update(
 			&mut state,
-			crate::focus::Action::Identified("task:deep".into(), Ok(data.clone())),
+			crate::focus::Action::Identified("task:deep".into(), Ok(Box::new(data.clone()))),
 		);
 		let task = state.calendar.event("task:deep").unwrap();
 		assert_eq!(task.details.task_data, Some(data));
@@ -2118,10 +2124,10 @@ mod tests {
 			&mut state,
 			crate::focus::Action::Identified(
 				"task:gone".into(),
-				Ok(crate::task_db::TaskData {
+				Ok(Box::new(crate::task_db::TaskData {
 					id: 2876,
 					metadata: Default::default(),
-				}),
+				})),
 			),
 		);
 		assert!(state.config.task_work.sessions.is_empty());
@@ -2352,11 +2358,5 @@ mod tests {
 			Some("Not connected to Google")
 		);
 		assert!(state.calendar.error.is_none());
-	}
-}
-
-impl From<Action> for Message {
-	fn from(action: Action) -> Self {
-		Self::TimeBlocking(action)
 	}
 }

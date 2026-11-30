@@ -455,10 +455,10 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 	if task.is_habit() {
 		information = information.push(habit_link(state, task, metrics));
 	}
-	if task.id != crate::inbox::DRAFT_ID {
-		if let Some(target) = crate::notes::target_of(state, task) {
-			information = information.push(super::notes::section(state, target, metrics));
-		}
+	if task.id != crate::inbox::DRAFT_ID
+		&& let Some(target) = crate::notes::target_of(state, task)
+	{
+		information = information.push(super::notes::section(state, target, metrics));
 	}
 	let busy =
 		state.task_operations.busy.contains_task(&task.id) || draft.is_some_and(|d| d.saving);
