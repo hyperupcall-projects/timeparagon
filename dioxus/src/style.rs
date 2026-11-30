@@ -199,6 +199,8 @@ fn fixed_variables() -> String {
 	] {
 		let _ = write!(css, "--{name}:{value}px;");
 	}
+	// The desktop's panel footer is 22px; a finger gets a little more.
+	css.push_str("--footer-height:34px;");
 	// What a time block, habit or night leaves to its label beside its button.
 	let _ = write!(
 		css,

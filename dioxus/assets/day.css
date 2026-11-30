@@ -1862,20 +1862,62 @@ textarea {
 
 /* ------------------------------------------------------------- added sheets */
 
-.fab {
-    position: fixed;
-    right: 18px;
-    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-    z-index: 6;
-    width: 54px;
-    height: 54px;
+/* The desktop's panel footer, a little taller for a finger: what is
+   happening in the background (or Logs), and the button that adds. */
+.panel-footer {
+    flex: none;
+    display: flex;
+    height: var(--footer-height);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    box-sizing: content-box;
+    background: var(--card);
+    border-top: 1px solid var(--edge);
+}
+
+.panel-activity,
+.panel-add {
+    appearance: none;
+    height: 100%;
+    margin: 0;
+    padding: 0;
     border: none;
-    border-radius: 50%;
-    background: var(--accent);
-    color: var(--on-accent);
-    font-size: 28px;
-    line-height: 1;
-    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+    border-radius: 0;
+    background: var(--card);
+    color: var(--on-card);
+    cursor: pointer;
+}
+
+.panel-activity {
+    flex: 1;
+    min-width: 0;
+    padding: 0 6px;
+    overflow: hidden;
+    text-align: left;
+    font-size: 12px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--muted);
+    border-right: 1px solid var(--edge);
+}
+
+.panel-activity.busy {
+    color: var(--on-card);
+}
+
+.panel-add {
+    flex: none;
+    width: max(30%, calc(2 * var(--footer-height)));
+    font-size: 16px;
+}
+
+.panel-activity:active,
+.panel-add:enabled:active {
+    background: var(--pressed);
+}
+
+.panel-add:disabled {
+    color: var(--muted);
+    cursor: default;
 }
 
 .sheet-row {
@@ -3775,7 +3817,7 @@ textarea {
 .warning-button {
     position: fixed;
     left: calc(18px + env(safe-area-inset-left, 0px));
-    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--footer-height) + 1px + 12px + env(safe-area-inset-bottom, 0px));
     z-index: 8;
     width: 48px;
     height: 48px;
@@ -3809,10 +3851,10 @@ textarea {
 .warning-panel {
     position: fixed;
     left: calc(18px + env(safe-area-inset-left, 0px));
-    bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--footer-height) + 1px + 72px + env(safe-area-inset-bottom, 0px));
     z-index: 8;
     width: min(380px, calc(100vw - 36px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
-    max-height: calc(100dvh - 110px - env(safe-area-inset-bottom, 0px));
+    max-height: calc(100dvh - 104px - var(--footer-height) - env(safe-area-inset-bottom, 0px));
     display: flex;
     flex-direction: column;
     padding: 14px;

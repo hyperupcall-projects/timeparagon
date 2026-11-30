@@ -471,7 +471,7 @@ pub(super) fn LogSheet() -> Element {
 			if show_log() {
 				div { class: "modal-backdrop", onclick: move |_| show_log.set(false),
 					div { class: "modal", onclick: move |event| event.stop_propagation(),
-						div { class: "modal-head", h2 { class: "modal-title", "Log" }
+						div { class: "modal-head", h2 { class: "modal-title", "Logs" }
 							button { class: "btn", onclick: move |_| show_log.set(false), "Close" }
 						}
 						div { class: "modal-body",

@@ -12,6 +12,7 @@ pub(super) fn Workspace() -> Element {
 		CalendarEffects {}
 		sleep_controls::SleepStatus {}
 		PageContent {}
+		PanelFooter {}
 		sheets::CalendarSheets {}
 		sheets::AuxiliarySheets {}
 		sheets::LogSheet {}
@@ -306,7 +307,6 @@ pub(super) fn DayScreen() -> Element {
 	let Selection {
 		mut selected_block,
 		mut editing,
-		alarm_placement,
 		mut draft_range,
 		search_state,
 		calendar_zoom,
@@ -390,18 +390,80 @@ pub(super) fn DayScreen() -> Element {
 					show_create.set(true);
 				},
 			}
-			if snapshot.is_some()
-				&& page() != Page::Habits
-				&& alarm_placement().is_none()
-				&& draft_range().is_none()
-			{
-				button {
-					class: "fab",
-					title: "Add",
-					aria_label: "Add",
-					onclick: move |_| show_create.set(true),
-					"+"
-				}
+	}
+}
+
+/// What the background work says at the foot of every page: the desktop's
+/// panel footer, with the same labels.
+fn activity_label(sending: usize, loading: bool) -> String {
+	if sending > 0 {
+		format!("Saving to cloud ({sending})")
+	} else if loading {
+		"Loading from cloud".to_owned()
+	} else {
+		"Logs".to_owned()
+	}
+}
+
+/// The foot of every page, as on the desktop: what is happening in the
+/// background, or Logs when nothing is, which opens the log either way, and
+/// the button that creates something new. Choosing a time or an alarm's
+/// minute brings a bar of its own, which takes the footer's place.
+#[component]
+pub(super) fn PanelFooter() -> Element {
+	let SyncState { google_sending, .. } = use_context::<SyncState>();
+	let Panels {
+		mut show_create,
+		mut show_log,
+		..
+	} = use_context::<Panels>();
+	let Selection {
+		alarm_placement,
+		draft_range,
+		..
+	} = use_context::<Selection>();
+	let DayData {
+		snapshot: snapshot_memo,
+		loaded: data,
+		..
+	} = use_context::<DayData>();
+	if alarm_placement().is_some() || draft_range().is_some() {
+		return rsx! {};
+	}
+	let loading = matches!(*data.state().read(), UseResourceState::Pending);
+	let sending = google_sending();
+	let label = activity_label(sending, loading);
+	let busy = sending > 0 || loading;
+	let can_create = snapshot_memo.read().is_some();
+
+	rsx! {
+		footer { id: "panel-footer", class: "panel-footer",
+			button {
+				class: if busy { "panel-activity busy" } else { "panel-activity" },
+				aria_label: "{label}. Open the log",
+				onclick: move |_| show_log.set(true),
+				span { "{label}" }
 			}
+			button {
+				class: "panel-add",
+				title: "Create new item",
+				aria_label: "Create new item",
+				disabled: !can_create,
+				onclick: move |_| show_create.set(true),
+				"+"
+			}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::activity_label;
+
+	#[test]
+	fn the_footer_says_what_the_desktop_footer_says() {
+		assert_eq!(activity_label(0, false), "Logs");
+		assert_eq!(activity_label(0, true), "Loading from cloud");
+		assert_eq!(activity_label(2, true), "Saving to cloud (2)");
 	}
 }
