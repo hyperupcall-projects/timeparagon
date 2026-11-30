@@ -440,54 +440,136 @@ pub fn ModelSettings(mut config: Signal<Config>) -> Element {
 	};
 	let field = |(key, label): (&'static str, &'static str)| {
 		let value = setting(&mut draft(), key).clone();
-		rsx! { label { "{label}" input { class:"client-input",r#type:"text",value:"{value}",autocapitalize:"off",spellcheck:"false",disabled:busy(),oninput:move |event| { *setting(&mut draft.write(),key) = event.value(); status.set(String::new()); } } } }
+		let id = format!("settings-ai-{key}");
+		rsx! {
+			label { r#for: "{id}", "{label}" }
+			input {
+				id: "{id}",
+				class: "client-input",
+				r#type: "text",
+				value: "{value}",
+				autocapitalize: "off",
+				spellcheck: "false",
+				disabled: busy(),
+				oninput: move |event| {
+					*setting(&mut draft.write(), key) = event.value();
+					status.set(String::new());
+				},
+			}
+		}
 	};
+	// Laid out like the desktop's provider tabs: the chosen one is filled.
+	let tab = |selected: bool| if selected { "btn primary" } else { "btn" };
 	rsx! {
-		section { class:"ai-settings",
-			h3 {class:"settings-heading","AI"}
-			h4 {"Voice input"}
-			{field(("whisper_url", "Whisper server URL"))}
-			p {class:"hint","Use the same Whisper model loaded in whisper-server as on desktop. Enter a server address reachable from this phone; localhost refers to the phone. Tap the microphone again to finish; recordings stop after 2 minutes."}
-			h4 {"Image input"}
-			div {class:"sheet-tabs",
-				for provider in ["ollama", "openrouter"] {
-					button {class:"nav-tab",r#type:"button",disabled:busy(),aria_pressed:(draft().image_provider == provider).to_string(),onclick:move |_|draft.write().image_provider = provider.into(),
-						if provider == "ollama" { "Ollama" } else { "OpenRouter" }
-					}
+		h3 { class: "settings-heading", "AI" }
+		h4 { class: "settings-subheading", "Voice input" }
+		{field(("whisper_url", "Whisper server URL"))}
+		p { class: "hint",
+			"Use the same Whisper model loaded in whisper-server as on desktop. Enter a server address reachable from this phone; localhost refers to the phone. Tap the microphone again to finish; recordings stop after 2 minutes."
+		}
+		h4 { class: "settings-subheading", "Image input" }
+		div { class: "settings-choices",
+			for provider in ["ollama", "openrouter"] {
+				button {
+					class: tab(draft().image_provider == provider),
+					r#type: "button",
+					disabled: busy(),
+					aria_pressed: (draft().image_provider == provider).to_string(),
+					onclick: move |_| draft.write().image_provider = provider.into(),
+					if provider == "ollama" { "Ollama" } else { "OpenRouter" }
 				}
 			}
-			{image_fields.into_iter().map(field)}
-			h4 {"Text extraction"}
-			div {class:"sheet-tabs",
-				for provider in ["ollama", "openrouter"] {
-					button {class:"nav-tab",r#type:"button",disabled:busy(),aria_pressed:(draft().extraction_provider == provider).to_string(),onclick:move |_|draft.write().extraction_provider = provider.into(),
-						if provider == "ollama" { "Ollama" } else { "OpenRouter" }
-					}
+		}
+		{image_fields.into_iter().map(field)}
+		h4 { class: "settings-subheading", "Text extraction" }
+		div { class: "settings-choices",
+			for provider in ["ollama", "openrouter"] {
+				button {
+					class: tab(draft().extraction_provider == provider),
+					r#type: "button",
+					disabled: busy(),
+					aria_pressed: (draft().extraction_provider == provider).to_string(),
+					onclick: move |_| draft.write().extraction_provider = provider.into(),
+					if provider == "ollama" { "Ollama" } else { "OpenRouter" }
 				}
 			}
-			{fields.into_iter().map(field)}
-			p {class:"hint","Reads events from typed or pasted text. Voice input always uses the Ollama extraction model."}
-			label {"OpenRouter API token" input {class:"client-input",r#type:"password",value:"{token}",placeholder:"Saved privately on this device",autocomplete:"off",disabled:busy(),oninput:move |event|{token.set(event.value());token_changed.set(true);} } }
-			p {class:"hint","Model names and providers use the desktop settings format. Server addresses and credentials are configured on each device. An edited token is saved privately; clear it to remove it."}
-			button {class:"btn primary",r#type:"button",disabled:busy(),onclick:move |_| {
-				busy.set(true); status.set(String::new());
-				let options = draft(); let credential = token_changed().then(||token());
-				spawn(async move {
-					let result = worker(move || {
-						let path = timeparagon_core::task_db::path().ok_or("Cannot locate settings database")?;
-						timeparagon_core::settings::update(&path, |config: &mut Config| config.voice = options).map_err(|e|e.to_string())?;
-						if let Some(credential) = credential {
-							let path = timeparagon_core::secrets::path().ok_or("No secrets directory")?;
-							if credential.trim().is_empty() { timeparagon_core::secrets::remove(&path,timeparagon_core::secrets::keys::OPENROUTER_TOKEN) }
-							else {timeparagon_core::secrets::write(&path,timeparagon_core::secrets::keys::OPENROUTER_TOKEN,credential.trim())}.map_err(|e|e.to_string())?;
+		}
+		{fields.into_iter().map(field)}
+		p { class: "hint",
+			"Reads events from typed or pasted text. Voice input always uses the Ollama extraction model."
+		}
+		h4 { class: "settings-subheading", "OpenRouter" }
+		label { r#for: "settings-ai-openrouter-token", "API token" }
+		input {
+			id: "settings-ai-openrouter-token",
+			class: "client-input",
+			r#type: "password",
+			value: "{token}",
+			placeholder: "Saved privately on this device",
+			autocomplete: "off",
+			disabled: busy(),
+			oninput: move |event| {
+				token.set(event.value());
+				token_changed.set(true);
+			},
+		}
+		p { class: "hint",
+			"Model names and providers use the desktop settings format. Server addresses and credentials are configured on each device. An edited token is saved privately; clear it to remove it."
+		}
+		div { class: "state-actions",
+			button {
+				class: "btn primary",
+				r#type: "button",
+				disabled: busy(),
+				onclick: move |_| {
+					busy.set(true);
+					status.set(String::new());
+					let options = draft();
+					let credential = token_changed().then(|| token());
+					spawn(async move {
+						let result = worker(move || {
+							let path = timeparagon_core::task_db::path()
+								.ok_or("Cannot locate settings database")?;
+							timeparagon_core::settings::update(&path, |config: &mut Config| {
+									config.voice = options
+								})
+								.map_err(|e| e.to_string())?;
+							if let Some(credential) = credential {
+								let path = timeparagon_core::secrets::path()
+									.ok_or("No secrets directory")?;
+								if credential.trim().is_empty() {
+									timeparagon_core::secrets::remove(
+										&path,
+										timeparagon_core::secrets::keys::OPENROUTER_TOKEN,
+									)
+								} else {
+									timeparagon_core::secrets::write(
+										&path,
+										timeparagon_core::secrets::keys::OPENROUTER_TOKEN,
+										credential.trim(),
+									)
+								}
+								.map_err(|e| e.to_string())?;
+							}
+							Ok(day::load_config())
+						})
+						.await;
+						match result {
+							Ok(saved) => {
+								config.set(saved);
+								token_changed.set(false);
+								status.set("Saved.".into());
+							}
+							Err(error) => status.set(error),
 						}
-						Ok(day::load_config())
-					}).await;
-					match result {Ok(saved)=>{config.set(saved);token_changed.set(false);status.set("Saved.".into());},Err(error)=>status.set(error)}
-					busy.set(false);
-				});
-			}, "Save AI settings" }
-			if !status().is_empty() {p {role:"status","{status}"}}
+						busy.set(false);
+					});
+				},
+				"Save AI settings"
+			}
+		}
+		if !status().is_empty() {
+			p { class: "hint", role: "status", "{status}" }
 		}
 	}
 }
