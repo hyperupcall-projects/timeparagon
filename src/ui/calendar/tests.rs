@@ -184,7 +184,7 @@ fn event_footer_and_delete_menu_keep_their_layout() {
 		let zoom = ui.find("Open in Zoom").unwrap().bounds();
 		let projects = ui.find("Projects").unwrap().bounds();
 		assert!(description.y < projects.y && projects.y < zoom.y);
-		let sections: Vec<_> = ["Scheduling", "Information", "Organization", "Meeting"]
+		let sections: Vec<_> = ["Occurrence", "Information", "Organization", "Meeting"]
 			.into_iter()
 			.map(|label| ui.find(label).unwrap().bounds())
 			.collect();
@@ -1009,9 +1009,9 @@ fn the_new_event_pane_shows_the_shared_repeat_controls() {
 		Size::new(800.0, 2400.0),
 		details_pane(&state, &metrics),
 	);
-	assert!(ui.find("Repeat").is_ok());
-	assert!(ui.find("Does not repeat").is_ok());
-	ui.click("Weekly").unwrap();
+	// A new event does not repeat until the switch is turned on.
+	assert!(ui.find("When").is_err());
+	ui.click("Repeat").unwrap();
 	assert!(ui.into_messages().any(|message| matches!(
 		message,
 		Message::EventEdit(EventEditMessage::EventEditRecurrence(

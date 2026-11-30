@@ -51,7 +51,7 @@ fn sleep_opens_its_editor_with_its_times() {
 		"8h",
 		"Nov. 4, 2030",
 		"Wake-up",
-		"Scheduling",
+		"Occurrence",
 		"Actual sleep",
 		"Wake up at",
 		"Save sleep",

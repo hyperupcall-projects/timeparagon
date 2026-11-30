@@ -534,6 +534,9 @@ pub struct EditDraft {
 	pub end_text: String,
 	/// The shared repeat controls, seeded from the event's own recurrence.
 	pub rule: crate::recurrence::Rule,
+	/// The first month the repeat preview shows, while it is open.
+	#[serde(skip)]
+	pub repeat_preview: Option<NaiveDate>,
 	/// The `HH:MM` text of a night's actual sleep start; empty when unset.
 	#[serde(default)]
 	pub actual_start_text: String,
@@ -678,6 +681,7 @@ impl EditDraft {
 				event.start.date_naive(),
 				&crate::recurrence::Recurrence::from_lines(&event.details.recurrence),
 			),
+			repeat_preview: None,
 			actual_start_text: event
 				.details
 				.sleep

@@ -1,4 +1,5 @@
 use super::layout::Metrics;
+use super::section_icon::Section;
 use crate::app::{EventMessage, TaskMessage};
 use crate::calendar::time_format::TimeFormat;
 use crate::{
@@ -499,8 +500,8 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 	};
 	column![
 		title,
-		super::calendar::form_section(
-			"Scheduling",
+		super::calendar::item_section(
+			Section::Occurrence,
 			scheduled_by_block(
 				state,
 				task,
@@ -513,9 +514,9 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 			),
 			metrics
 		),
-		super::calendar::form_section("Information", information, metrics),
-		super::calendar::form_section(
-			"Organization",
+		super::calendar::item_section(Section::Information, information, metrics),
+		super::calendar::item_section(
+			Section::Organization,
 			column![body, organization_fields(state, task, metrics)].spacing(metrics.spacing),
 			metrics
 		),

@@ -1308,6 +1308,30 @@ pub fn checkbox_style(
 	}
 }
 
+/// A round choice in the accent, matching [`checkbox_style`].
+pub fn radio_style(
+	theme: &Theme,
+	status: iced::widget::radio::Status,
+) -> iced::widget::radio::Style {
+	let palette = theme.extended_palette();
+	let (is_selected, hovered) = match status {
+		iced::widget::radio::Status::Active { is_selected } => (is_selected, false),
+		iced::widget::radio::Status::Hovered { is_selected } => (is_selected, true),
+	};
+	let accent = palette.primary.base.color;
+	iced::widget::radio::Style {
+		background: card_color(theme).color.into(),
+		dot_color: accent,
+		border_width: 1.5,
+		border_color: if is_selected || hovered {
+			accent
+		} else {
+			palette.background.stronger.color
+		},
+		text_color: None,
+	}
+}
+
 pub fn toggler_style(
 	theme: &Theme,
 	status: iced::widget::toggler::Status,

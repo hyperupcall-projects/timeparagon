@@ -905,6 +905,8 @@ pub enum EventEditMessage {
 	EventEditAllDayToggled(bool),
 	/// A change was made in the edited event's shared repeat controls.
 	EventEditRecurrence(crate::recurrence::Action),
+	/// Show the edited event's repeat preview from this month, or close it.
+	EventEditRepeatPreview(Option<chrono::NaiveDate>),
 	/// A calendar was chosen for the edited event, staged until Save.
 	EventEditCalendarSelected(String),
 	/// The edited event's calendar dropdown was opened or dismissed.
@@ -2077,6 +2079,16 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 			Key::Named(Named::Enter) => Some(Message::Picker(Action::Select(picker.focus))),
 			_ => None,
 		};
+	}
+	if state
+		.calendar
+		.edit_draft
+		.as_ref()
+		.is_some_and(|draft| draft.repeat_preview.is_some())
+	{
+		return escape(Message::EventEdit(
+			EventEditMessage::EventEditRepeatPreview(None),
+		));
 	}
 
 	// A task that is in the air is put back where it started before anything

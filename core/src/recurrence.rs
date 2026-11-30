@@ -21,6 +21,9 @@ pub const WEEKDAYS: [Weekday; 7] = [
 	Weekday::Sun,
 ];
 
+/// Monday to Friday, as [`Rule::weekdays`] flags.
+const WORKWEEK: [bool; 7] = [true, true, true, true, true, false, false];
+
 /// The recurrence array exactly as Google stores it. The lines are kept in
 /// order and are never interpreted by the app beyond validating them before a
 /// write, so a rule Google accepts can be round-tripped untouched.
@@ -158,6 +161,9 @@ pub enum Action {
 	MonthlyWeekday(Weekday),
 	Ends(EndKind),
 	Until(String),
+	/// Whether the series stops the day before its until date rather than
+	/// on it.
+	UntilExclusive(bool),
 	Count(String),
 	SimpleRepeat,
 }
@@ -184,6 +190,10 @@ pub struct Rule {
 	pub monthly_weekday: Weekday,
 	pub ends: EndKind,
 	pub until: String,
+	/// The series stops the day before `until` rather than on it. Google only
+	/// knows an inclusive end, so it is written as the day before.
+	#[serde(default)]
+	pub until_exclusive: bool,
 	pub count: String,
 	/// Dates removed from the series. They are not edited here, only kept
 	/// from an imported `EXDATE` and written back, so a deleted occurrence
@@ -214,6 +224,7 @@ impl Rule {
 			monthly_weekday: day.weekday(),
 			ends: EndKind::Never,
 			until: String::new(),
+			until_exclusive: false,
 			count: "10".to_owned(),
 			skips: Vec::new(),
 			extra: Vec::new(),
@@ -252,6 +263,9 @@ impl Rule {
 	pub fn apply_action(&mut self, action: Action, anchor: NaiveDate) {
 		match action {
 			Action::Repeat(mode) => {
+				if mode == RepeatMode::Weekly {
+					self.weekly_from_weekdays();
+				}
 				self.repeat = mode;
 				if mode != RepeatMode::Custom {
 					self.custom = None;
@@ -260,14 +274,25 @@ impl Rule {
 					self.weekdays[weekday_index(anchor.weekday())] = true;
 				}
 			}
-			Action::Interval(value) => self.interval = value,
+			Action::Interval(value) => {
+				self.weekly_from_weekdays();
+				self.interval = value;
+			}
 			Action::ToggleWeekday(index) => {
+				self.weekly_from_weekdays();
+				let chosen = self.weekdays.iter().filter(|selected| **selected).count();
 				if let Some(selected) = self.weekdays.get_mut(index) {
-					*selected = !*selected;
+					// A weekly repeat needs at least one day.
+					if !(*selected && chosen == 1) {
+						*selected = !*selected;
+					}
 				}
 			}
 			Action::MonthlyMode(mode) => self.monthly = mode,
-			Action::MonthlyDay(value) => self.monthly_day = value,
+			Action::MonthlyDay(value) => {
+				self.monthly = MonthlyMode::Day;
+				self.monthly_day = value;
+			}
 			Action::MonthlyNth(nth) => {
 				self.monthly = MonthlyMode::NthWeekday;
 				self.monthly_nth = nth;
@@ -277,8 +302,18 @@ impl Rule {
 				self.monthly_weekday = day;
 			}
 			Action::Ends(kind) => self.ends = kind,
-			Action::Until(value) => self.until = value,
-			Action::Count(value) => self.count = value,
+			Action::Until(value) => {
+				self.ends = EndKind::OnDate;
+				self.until = value;
+			}
+			Action::UntilExclusive(exclusive) => {
+				self.ends = EndKind::OnDate;
+				self.until_exclusive = exclusive;
+			}
+			Action::Count(value) => {
+				self.ends = EndKind::After;
+				self.count = value;
+			}
 			Action::SimpleRepeat => {
 				self.repeat = RepeatMode::Weekly;
 				self.custom = None;
@@ -286,6 +321,128 @@ impl Rule {
 					self.weekdays[weekday_index(anchor.weekday())] = true;
 				}
 			}
+		}
+	}
+
+	/// Turns every weekday into the weekly repeat it is, Monday to Friday
+	/// every week, so its days or interval can be changed.
+	fn weekly_from_weekdays(&mut self) {
+		if self.repeat == RepeatMode::Weekdays {
+			self.repeat = RepeatMode::Weekly;
+			self.weekdays = WORKWEEK;
+			self.interval = "1".to_owned();
+		}
+	}
+
+	/// The last day the series can fall on when it ends on a date, with an
+	/// exclusive end already moved to the day before.
+	pub fn last_day(&self) -> Result<Option<NaiveDate>, String> {
+		if self.ends != EndKind::OnDate {
+			return Ok(None);
+		}
+		let until = deadline::parse_date(self.until.trim())?;
+		if !self.until_exclusive {
+			return Ok(Some(until));
+		}
+		until
+			.pred_opt()
+			.map(Some)
+			.ok_or_else(|| "The repeat end date is out of range".to_owned())
+	}
+
+	/// Every day the series falls on from `anchor`, its first day, through
+	/// `through`: the rule's own days, as many as its count allows, without
+	/// skipped days and with extra ones.
+	///
+	/// A custom schedule is not expanded, and shows only its first day.
+	pub fn occurrences(&self, anchor: NaiveDate, through: NaiveDate) -> Vec<NaiveDate> {
+		let mut days = Vec::new();
+		let simple = !matches!(self.repeat, RepeatMode::Never | RepeatMode::Custom);
+		let interval = self.interval_value().unwrap_or(1).into();
+		let count = match self.ends {
+			EndKind::After => self.count_value().ok(),
+			EndKind::Never | EndKind::OnDate => None,
+		};
+		let last = match self.last_day() {
+			Ok(Some(last)) => last.min(through),
+			Ok(None) => through,
+			// An end the editor cannot read yet does not end anything.
+			Err(_) => through,
+		};
+		let week_start = self.week_start.unwrap_or(Weekday::Mon);
+		let week_of = |day: NaiveDate| {
+			let offset = day.weekday().days_since(week_start);
+			day - chrono::Duration::days(i64::from(offset))
+		};
+		let first_week = week_of(anchor);
+		let mut found = 0u32;
+		let mut day = anchor;
+		while day <= last && count.is_none_or(|count| found < count) {
+			// The first day always belongs to the series, as it does in
+			// Google's.
+			let hit = day == anchor
+				|| (simple && self.falls_on(anchor, day, interval, first_week, &week_of));
+			if hit {
+				found += 1;
+				if !self.skips.contains(&day) {
+					days.push(day);
+				}
+			}
+			if !simple {
+				break;
+			}
+			let Some(next) = day.succ_opt() else {
+				break;
+			};
+			day = next;
+		}
+		for &extra in &self.extra {
+			if extra >= anchor && extra <= through && !days.contains(&extra) {
+				days.push(extra);
+			}
+		}
+		days.sort_unstable();
+		days
+	}
+
+	/// Whether the simple rule picks `day`, ignoring how the series ends.
+	fn falls_on(
+		&self,
+		anchor: NaiveDate,
+		day: NaiveDate,
+		interval: i64,
+		first_week: NaiveDate,
+		week_of: &impl Fn(NaiveDate) -> NaiveDate,
+	) -> bool {
+		let months = i64::from(day.year() - anchor.year()) * 12 + i64::from(day.month())
+			- i64::from(anchor.month());
+		match self.repeat {
+			RepeatMode::Daily => (day - anchor).num_days() % interval == 0,
+			RepeatMode::Weekdays => day.weekday().number_from_monday() <= 5,
+			RepeatMode::Weekly => {
+				let weeks = (week_of(day) - first_week).num_days() / 7;
+				self.weekdays[weekday_index(day.weekday())] && weeks % interval == 0
+			}
+			RepeatMode::Monthly => {
+				months % interval == 0
+					&& match self.monthly {
+						MonthlyMode::Day => self
+							.monthly_day_value()
+							.is_ok_and(|wanted| day.day() == wanted),
+						MonthlyMode::NthWeekday => {
+							day.weekday() == self.monthly_weekday
+								&& match self.monthly_nth {
+									-1 => (day + chrono::Duration::days(7)).month() != day.month(),
+									nth => i64::from((day.day() - 1) / 7 + 1) == i64::from(nth),
+								}
+						}
+						MonthlyMode::LastDay => day
+							.succ_opt()
+							.is_none_or(|next| next.month() != day.month()),
+					}
+			}
+			RepeatMode::Yearly => months % (12 * interval) == 0 && day.day() == anchor.day(),
+			RepeatMode::Never | RepeatMode::Custom => false,
 		}
 	}
 
@@ -501,6 +658,7 @@ impl Rule {
 		self.week_start = week_start;
 		self.ends = ends;
 		self.until = until;
+		self.until_exclusive = false;
 		self.count = count;
 		skips.sort_unstable();
 		skips.dedup();
@@ -578,7 +736,7 @@ impl Rule {
 			match self.ends {
 				EndKind::Never => {}
 				EndKind::OnDate => {
-					let until = deadline::parse_date(self.until.trim())?;
+					let until = self.last_day()?.unwrap_or(anchor);
 					if until < anchor {
 						return Err("The repeat cannot end before it starts".to_owned());
 					}
@@ -726,7 +884,12 @@ impl Rule {
 			EndKind::Never => {}
 			EndKind::OnDate => {
 				if let Ok(day) = deadline::parse_date(self.until.trim()) {
-					summary.push_str(&format!(" until {}", pretty_date(day)));
+					let word = if self.until_exclusive {
+						"before"
+					} else {
+						"until"
+					};
+					summary.push_str(&format!(" {word} {}", pretty_date(day)));
 				}
 			}
 			EndKind::After => {
@@ -1046,12 +1209,107 @@ mod tests {
 		assert_eq!(restored.week_start, Some(Weekday::Sun));
 	}
 
+	fn day(month: u32, day: u32) -> NaiveDate {
+		NaiveDate::from_ymd_opt(2026, month, day).unwrap()
+	}
+
+	#[test]
+	fn occurrences_follow_weekly_days_and_interval_and_stop_at_the_count() {
+		// Sunday the 8th, every other week on Tuesday and Thursday.
+		let mut rule = Rule::weekly(anchor());
+		rule.apply_action(Action::ToggleWeekday(1), anchor());
+		rule.apply_action(Action::ToggleWeekday(3), anchor());
+		rule.apply_action(Action::ToggleWeekday(6), anchor());
+		rule.apply_action(Action::Interval("2".into()), anchor());
+		assert_eq!(
+			rule.occurrences(anchor(), day(11, 30)),
+			[day(11, 8), day(11, 17), day(11, 19)]
+		);
+		rule.apply_action(Action::Count("2".into()), anchor());
+		assert_eq!(rule.ends, EndKind::After);
+		// The first day counts as the first of the two.
+		assert_eq!(
+			rule.occurrences(anchor(), day(11, 30)),
+			[day(11, 8), day(11, 17)]
+		);
+	}
+
+	#[test]
+	fn occurrences_pick_the_nth_or_last_weekday_and_the_last_day_of_the_month() {
+		let mut rule = Rule::weekly(anchor());
+		rule.repeat = RepeatMode::Monthly;
+		rule.apply_action(Action::MonthlyNth(-1), anchor());
+		rule.apply_action(Action::MonthlyWeekday(Weekday::Fri), anchor());
+		assert_eq!(
+			rule.occurrences(anchor(), day(12, 31)),
+			[day(11, 8), day(11, 27), day(12, 25)]
+		);
+		rule.apply_action(Action::MonthlyNth(2), anchor());
+		assert_eq!(
+			rule.occurrences(anchor(), day(12, 31)),
+			[day(11, 8), day(11, 13), day(12, 11)]
+		);
+		rule.apply_action(Action::MonthlyMode(MonthlyMode::LastDay), anchor());
+		assert_eq!(
+			rule.occurrences(anchor(), day(12, 31)),
+			[day(11, 8), day(11, 30), day(12, 31)]
+		);
+		// A day of the month some months lack is skipped in those.
+		rule.apply_action(Action::MonthlyDay("31".into()), anchor());
+		assert_eq!(rule.monthly, MonthlyMode::Day);
+		let next = |month| NaiveDate::from_ymd_opt(2027, month, 31).unwrap();
+		assert_eq!(
+			rule.occurrences(anchor(), next(3)),
+			[day(11, 8), day(12, 31), next(1), next(3)]
+		);
+	}
+
+	#[test]
+	fn an_exclusive_end_stops_the_day_before_and_is_written_inclusive() {
+		let mut rule = Rule::never(anchor());
+		rule.repeat = RepeatMode::Daily;
+		rule.apply_action(Action::Until("2026-11-11".into()), anchor());
+		assert_eq!(rule.ends, EndKind::OnDate);
+		assert_eq!(
+			rule.occurrences(anchor(), day(11, 30)),
+			[day(11, 8), day(11, 9), day(11, 10), day(11, 11)]
+		);
+		rule.apply_action(Action::UntilExclusive(true), anchor());
+		assert_eq!(
+			rule.occurrences(anchor(), day(11, 30)),
+			[day(11, 8), day(11, 9), day(11, 10)]
+		);
+		assert_eq!(
+			rule.all_day_lines_at(anchor()).unwrap(),
+			["RRULE:FREQ=DAILY;INTERVAL=1;UNTIL=20261110"]
+		);
+		assert_eq!(rule.summary(anchor()), "Daily before November 11");
+		rule.apply_action(Action::Until("2026-11-08".into()), anchor());
+		assert!(rule.all_day_lines_at(anchor()).is_err());
+	}
+
+	#[test]
+	fn every_weekday_becomes_weekly_once_its_days_change() {
+		let recurrence = Recurrence::from_lines(&["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR".into()]);
+		let mut rule = Rule::from_recurrence(anchor(), &recurrence);
+		assert_eq!(rule.repeat, RepeatMode::Weekdays);
+		rule.apply_action(Action::ToggleWeekday(4), anchor());
+		assert_eq!(rule.repeat, RepeatMode::Weekly);
+		assert_eq!(rule.weekdays, [true, true, true, true, false, false, false]);
+		// The last day chosen cannot be taken away.
+		let mut single = Rule::weekly(anchor());
+		single.apply_action(Action::ToggleWeekday(6), anchor());
+		assert_eq!(single.weekdays, weekday_flags(&[Weekday::Sun]));
+	}
+
 	#[test]
 	fn older_serialized_rules_default_to_monday_and_generated_exceptions() {
 		let mut value = serde_json::to_value(Rule::weekly(anchor())).unwrap();
 		value.as_object_mut().unwrap().remove("week_start");
 		value.as_object_mut().unwrap().remove("exception_lines");
+		value.as_object_mut().unwrap().remove("until_exclusive");
 		let rule: Rule = serde_json::from_value(value).unwrap();
+		assert!(!rule.until_exclusive);
 		assert_eq!(rule.week_start, None);
 		assert!(rule.exception_lines.is_empty());
 	}

@@ -1,6 +1,7 @@
 //! The panel that edits an event that already exists.
 
 use super::*;
+use crate::ui::section_icon::Section;
 use iced::widget::column;
 
 fn high_contrast(theme: &Theme) -> bool {
@@ -12,21 +13,53 @@ fn high_contrast(theme: &Theme) -> bool {
 	.contains(&theme.palette())
 }
 
+/// The color of a section heading, and of the icon beside it.
+fn heading_color(theme: &Theme) -> Color {
+	if high_contrast(theme) {
+		theme.extended_palette().background.base.text
+	} else {
+		theme.extended_palette().secondary.base.color
+	}
+}
+
+/// One of an item editor's sections, headed by its icon and title.
+pub(crate) fn item_section<'a>(
+	section: Section,
+	fields: impl Into<Element<'a, Message>>,
+	metrics: &Metrics,
+) -> Element<'a, Message> {
+	let heading = row![
+		crate::ui::section_icon::view(section, metrics.label() + 3.0, heading_color),
+		crate::ui::controls::field_label(section.title(), metrics.label()).style(
+			|theme: &Theme| text::Style {
+				color: Some(heading_color(theme)),
+			}
+		),
+	]
+	.spacing(6)
+	.align_y(iced::Center);
+	card(heading.into(), fields.into())
+}
+
 /// A quiet inset card keeps related fields together on light and dark themes.
 pub(crate) fn form_section<'a>(
 	title: &'static str,
 	fields: impl Into<Element<'a, Message>>,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
+	let heading =
+		crate::ui::controls::field_label(title, metrics.label()).style(|theme: &Theme| {
+			text::Style {
+				color: Some(heading_color(theme)),
+			}
+		});
+	card(heading.into(), fields.into())
+}
+
+fn card<'a>(heading: Element<'a, Message>, fields: Element<'a, Message>) -> Element<'a, Message> {
 	container(
 		column![
-			crate::ui::controls::field_label(title, metrics.label()).style(|theme: &Theme| {
-				if high_contrast(theme) {
-					text::default(theme)
-				} else {
-					text::secondary(theme)
-				}
-			}),
+			heading,
 			iced::widget::rule::horizontal(1).style(|theme: &Theme| {
 				let mut style = iced::widget::rule::default(theme);
 				if high_contrast(theme) {
@@ -34,7 +67,7 @@ pub(crate) fn form_section<'a>(
 				}
 				style
 			}),
-			fields.into(),
+			fields,
 		]
 		.spacing(10)
 		.width(Fill),
@@ -269,10 +302,14 @@ pub fn event_editor<'a>(
 	));
 	scheduling = scheduling.push(super::super::recurrence::editor(
 		&draft.rule,
-		draft.start.date_naive(),
 		state.config.calendar.first_day_of_week,
 		metrics,
 		false,
+		Some(Message::EventEdit(
+			EventEditMessage::EventEditRepeatPreview(Some(calendar::first_of_month(
+				draft.start.date_naive(),
+			))),
+		)),
 		|v| Message::EventEdit(EventEditMessage::EventEditRecurrence(v)),
 	));
 	if event.is_calendar_task() && !event.is_habit() {
@@ -333,12 +370,12 @@ pub fn event_editor<'a>(
 	};
 	let mut body = column![
 		title,
-		form_section(
-			"Scheduling",
+		item_section(
+			Section::Occurrence,
 			super::super::timeblocking::scheduled_by_block(state, event, scheduling, metrics),
 			metrics
 		),
-		form_section("Information", information, metrics),
+		item_section(Section::Information, information, metrics),
 	]
 	.spacing(metrics.spacing)
 	.width(Fill);
@@ -404,7 +441,7 @@ pub fn event_editor<'a>(
 					metrics,
 				));
 	}
-	body = body.push(form_section("Organization", organization, metrics));
+	body = body.push(item_section(Section::Organization, organization, metrics));
 	if !event.is_task() && !event.details.habit && !new_habit {
 		let mut meeting = column![].spacing(metrics.spacing).width(Fill);
 		for link in super::super::meetings::links(event) {
@@ -436,7 +473,7 @@ pub fn event_editor<'a>(
 		meeting = meeting.push(event_presence(&draft.options, metrics, |v| {
 			Message::EventEdit(EventEditMessage::EventEditOptions(v))
 		}));
-		body = body.push(form_section("Meeting", meeting, metrics));
+		body = body.push(item_section(Section::Meeting, meeting, metrics));
 	}
 
 	if !creating && state.calendar.open_event.as_deref() != Some(event.id.as_str()) {
@@ -943,8 +980,8 @@ pub(super) fn sleep_editor<'a>(
         text(if record.automatic {
             "Planned from your weekly sleep schedule. Save changes for this night, this and future matching weekdays, or all days of the week from this night onward."
         } else { "Recorded sleep. These times are preserved when your schedule changes." }).size(metrics.label() - 1.0).style(text::secondary),
-        form_section(
-            "Scheduling",
+        item_section(
+            Section::Occurrence,
             times,
             metrics,
         ),

@@ -1626,7 +1626,7 @@ mod tests {
 		for label in [
 			"New time block",
 			"Title",
-			"Scheduling",
+			"Occurrence",
 			"Start",
 			"End",
 			"Repeat",

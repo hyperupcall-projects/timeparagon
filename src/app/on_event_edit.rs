@@ -121,6 +121,12 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			}
 			Task::none()
 		}
+		EventEditMessage::EventEditRepeatPreview(month) => {
+			if let Some(draft) = state.calendar.edit_draft.as_mut() {
+				draft.repeat_preview = month;
+			}
+			Task::none()
+		}
 		EventEditMessage::EventEditStartChanged(text) => {
 			let habit = edited_event(state).is_some_and(|event| event.is_habit());
 			if let Some(draft) = state.calendar.edit_draft.as_mut() {

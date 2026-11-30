@@ -33,6 +33,7 @@ pub mod reminders;
 mod resize_handle;
 mod rounded_clip;
 pub mod routines;
+mod section_icon;
 pub mod settings;
 pub mod source_icon;
 mod step_icon;
@@ -221,6 +222,19 @@ fn push_editor_dialogs<'a>(
 	}
 }
 
+/// The calendar preview of the edited item's repeat, while it is open.
+fn repeat_preview<'a>(state: &'a State, metrics: &Metrics) -> Option<Element<'a, Message>> {
+	let draft = state.calendar.edit_draft.as_ref()?;
+	Some(recurrence::preview(
+		&draft.rule,
+		draft.start.date_naive(),
+		draft.repeat_preview?,
+		state.config.calendar.first_day_of_week,
+		metrics,
+		|month| Message::EventEdit(crate::app::EventEditMessage::EventEditRepeatPreview(month)),
+	))
+}
+
 /// Keep the dialog list shared so each host renders the same supporting dialogs.
 fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, metrics: &Metrics) {
 	// A task opened from the focus view must not end up underneath it.
@@ -265,6 +279,7 @@ fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, me
 	if state.habits.day_dialog.is_some() {
 		layers.push(habits::day_dialog(state, metrics));
 	}
+	layers.extend(repeat_preview(state, metrics));
 	if let Some(picker) = &state.picker {
 		layers.push(controls::overlay(
 			picker,
@@ -310,6 +325,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 			if state.description_popup.is_some() {
 				layers.push(description::overlay(state, &metrics));
 			}
+			layers.extend(repeat_preview(state, &metrics));
 			if let Some(picker) = &state.picker {
 				layers.push(controls::overlay(
 					picker,

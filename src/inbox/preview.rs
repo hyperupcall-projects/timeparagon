@@ -5,7 +5,7 @@
 //! directly, so anything that comes up with several items at once (such as
 //! voice input) can show them all with [`open`].
 use super::*;
-use crate::recurrence::{EndKind, RepeatMode, Rule};
+use crate::recurrence::{RepeatMode, Rule};
 use calendar::DraftKind;
 use chrono::{DateTime, Datelike, Days, NaiveTime};
 use iced::Color;
@@ -152,15 +152,10 @@ pub(crate) fn repeats_on(rule: &Rule, anchor: NaiveDate, day: NaiveDate) -> bool
 	if rule.skips.contains(&day) {
 		return false;
 	}
-	match rule.ends {
-		EndKind::OnDate => {
-			if let Ok(until) = deadline::parse_date(rule.until.trim())
-				&& day > until
-			{
-				return false;
-			}
-		}
-		EndKind::After | EndKind::Never => {}
+	if let Ok(Some(last)) = rule.last_day()
+		&& day > last
+	{
+		return false;
 	}
 	let every = rule.interval.trim().parse::<i64>().unwrap_or(1).max(1);
 	let days = (day - anchor).num_days();
