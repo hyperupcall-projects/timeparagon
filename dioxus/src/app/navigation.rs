@@ -222,7 +222,7 @@ pub(super) fn Topbar() -> Element {
 	rsx! {
 		header { class: "nav-card",
 			div { class: "nav-row",
-				{nav_tab("Do", page() == Page::Do, "", move |_| {
+				{nav_tab("Schedule", page() == Page::Do, "", move |_| {
 					plan_menu_open.set(false);
 					page.set(Page::Do);
 				})}

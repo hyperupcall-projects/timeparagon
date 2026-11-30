@@ -594,9 +594,9 @@ const PANEL_ACTION_HEIGHT: f32 = 22.0;
 /// takes the rest.
 const PANEL_ADD_SHARE: f32 = 0.3;
 
-/// The Do destination opens the day panel.
+/// The Schedule destination opens the day panel.
 pub fn calendar_view_label(_state: &State) -> &'static str {
-	"Do"
+	"Schedule"
 }
 
 /// The Plan button names the overview currently selected.
@@ -789,7 +789,7 @@ pub(crate) fn tabs<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 			|| plan_active(state);
 		icon_tab(
 			nav_icon::Icon::Calendar,
-			"Do and Plan",
+			"Schedule and Plan",
 			"nav-do-plan",
 			active,
 			Message::Navigation(NavigationMessage::DoPlanMenuToggled),

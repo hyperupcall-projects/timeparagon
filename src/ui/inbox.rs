@@ -1392,7 +1392,7 @@ mod tests {
 			let mut main = simulator(&state, 400.0);
 			assert!(main.find("New task").is_ok(), "{view:?}");
 			assert!(main.find("Cancel").is_ok(), "{view:?}");
-			for hidden in ["Do", "Plan Day", "Settings", "+", "Reply to Sam"] {
+			for hidden in ["Schedule", "Plan Day", "Settings", "+", "Reply to Sam"] {
 				assert!(
 					main.find(hidden).is_err(),
 					"{hidden} must be replaced by the form"
@@ -1409,7 +1409,7 @@ mod tests {
 
 			let _ = crate::app::update(&mut state, Message::Inbox(Action::Cancel));
 			let mut main = simulator(&state, 400.0);
-			assert!(main.find("Do").is_ok());
+			assert!(main.find("Schedule").is_ok());
 			assert!(main.find("+").is_ok());
 		}
 	}
@@ -1602,7 +1602,7 @@ mod tests {
 			let mut ui = simulator(&state, 400.0);
 			assert!(ui.find(heading).is_ok(), "{label}");
 			assert!(ui.find("Add").is_ok(), "{label}");
-			assert!(ui.find("Do").is_err());
+			assert!(ui.find("Schedule").is_err());
 			let mut editor = iced_test::Simulator::with_size(
 				iced_test::core::Settings::default(),
 				Size::new(900.0, 700.0),

@@ -547,14 +547,29 @@ fn nav(ui: &mut Simulator<'_>, id: &'static str) -> iced::Rectangle {
 		.bounds()
 }
 
-/// Whether Do and Plan are folded behind the calendar icon.
+/// Whether Schedule and Plan are folded behind the calendar icon.
 fn folded(ui: &mut Simulator<'_>) -> bool {
 	ui.find(iced::widget::Id::from("nav-do-plan")).is_ok()
 }
 
+/// Match a label within one menu when navigation labels are repeated.
+fn text_in<'a>(
+	label: &'a str,
+	area: iced::Rectangle,
+) -> impl Fn(iced_test::selector::Candidate<'_>) -> Option<iced_test::selector::Target> + Send + 'a
+{
+	use iced_test::selector::{Candidate, Target};
+	move |candidate: Candidate<'_>| match &candidate {
+		Candidate::Text {
+			content, bounds, ..
+		} if *content == label && area.contains(bounds.center()) => Some(Target::from(candidate)),
+		_ => None,
+	}
+}
+
 /// Navigation is one row in two groups at every width, never overflowing:
-/// Do and Plan on the left, then Life, More and Settings as icons on the
-/// right. When Do and Plan do not fit they fold behind a calendar icon.
+/// Schedule and Plan on the left, then Life, More and Settings as icons on the
+/// right. When Schedule and Plan do not fit they fold behind a calendar icon.
 #[test]
 fn the_tabs_are_one_row_in_two_groups() {
 	use timeparagon::app::CalendarView;
@@ -571,12 +586,15 @@ fn the_tabs_are_one_row_in_two_groups() {
 			let plan = timeparagon::ui::plan_view_label(&state);
 			let mut ui = render(&state, Size::new(width, 500.0));
 			let mut bounds = if folded(&mut ui) {
-				assert!(ui.find("Do").is_err(), "{plan}: Do is doubled at {width}px");
+				assert!(
+					ui.find("Schedule").is_err(),
+					"{plan}: Schedule is doubled at {width}px"
+				);
 				assert!(ui.find(plan).is_err(), "{plan} is doubled at {width}px");
 				vec![nav(&mut ui, "nav-do-plan")]
 			} else {
 				vec![
-					ui.find("Do").unwrap().bounds(),
+					ui.find("Schedule").unwrap().bounds(),
 					ui.find(plan).unwrap().bounds(),
 					nav(&mut ui, "plan-menu-toggle"),
 				]
@@ -612,7 +630,7 @@ fn the_tabs_are_one_row_in_two_groups() {
 				gap(left - 1, left) > gap(left, left + 1),
 				"{plan}: groups at {width}px"
 			);
-			// Wide windows always have room for Do and Plan.
+			// Wide windows always have room for Schedule and Plan.
 			assert!(left > 1 || width < 260.0, "{plan} folded at {width}px");
 		}
 	}
@@ -627,6 +645,7 @@ fn the_tabs_are_one_row_in_two_groups() {
 fn the_tab_text_keeps_its_size() {
 	let mut state = state();
 	state.screen = timeparagon::app::Screen::Inbox;
+	state.popup = Some(Popup::DoPlanMenu);
 	for widths in [[180.0, 220.0, 258.0], [300.0, 420.0, 900.0]] {
 		let sizes: Vec<(f32, f32)> = widths
 			.iter()
@@ -644,10 +663,10 @@ fn the_tab_text_keeps_its_size() {
 	}
 }
 
-/// The calendar icon shows Do and Plan in a popup, and they work as they do
+/// The calendar icon shows Schedule and Plan in a popup, and they work as they do
 /// in the bar.
 #[test]
-fn the_calendar_icon_shows_do_and_plan() -> Result<(), Error> {
+fn the_calendar_icon_shows_schedule_and_plan() -> Result<(), Error> {
 	use timeparagon::app::CalendarView;
 	let size = Size::new(180.0, 500.0);
 	let mut state = state();
@@ -676,13 +695,14 @@ fn the_calendar_icon_shows_do_and_plan() -> Result<(), Error> {
 		Message::Navigation(NavigationMessage::DoPlanMenuToggled),
 	);
 	let mut ui = render(&state, size);
-	ui.click("Do")?;
+	let menu = nav(&mut ui, "do-plan-menu");
+	ui.click(text_in("Schedule", menu))?;
 	for message in ui.into_messages() {
 		let _ = app::update(&mut state, message);
 	}
 	assert_eq!(state.screen, Screen::Calendar);
 	assert!(!state.range_view_active());
-	assert_eq!(state.popup, None, "choosing Do puts the popup away");
+	assert_eq!(state.popup, None, "choosing Schedule puts the popup away");
 
 	// The arrow opens the Plan menu in the popup's place.
 	let _ = app::update(
@@ -708,10 +728,11 @@ fn the_planning_submenus_wrap_instead_of_shrinking() -> Result<(), Error> {
 	state.plan_view = CalendarView::Week;
 	for width in [180.0, 260.0, 420.0, 900.0] {
 		let mut ui = render(&state, Size::new(width, 500.0));
+		let area = nav(&mut ui, "plan-tabs");
 		let labels = ["Schedule", "Unfinished", "Inbox", "Today", "Backlog"];
 		let tabs: Vec<_> = labels
 			.iter()
-			.map(|label| ui.find(*label).unwrap().bounds())
+			.map(|label| ui.find(text_in(label, area)).unwrap().bounds())
 			.collect();
 		for (label, tab) in labels.iter().zip(&tabs) {
 			assert!(
@@ -825,7 +846,7 @@ fn life_shows_its_pages_and_opens_an_area_in_a_side_panel() -> Result<(), Error>
 		assert!(ui.find(page).is_ok(), "{page:?} is missing from the pages");
 	}
 	assert!(ui.find("Actions").is_err());
-	assert!(ui.find("Do").is_ok());
+	assert!(ui.find("Schedule").is_ok());
 	drop(ui);
 
 	let _ = app::update(
@@ -1225,7 +1246,7 @@ fn the_notepad_is_first_under_more() {
 		assert!(ui.find("Notepad").is_err(), "Notepad is a tab at {width}px");
 
 		assert!(
-			ui.find("Do").is_ok(),
+			ui.find("Schedule").is_ok() || folded(&mut ui),
 			"the way back is missing at {width}px"
 		);
 		drop(ui);
@@ -1328,7 +1349,7 @@ fn the_notepad_screen_is_usable_at_two_hundred_pixels() {
 
 	let mut ui = render(&state, Size::new(200.0, 600.0));
 
-	for label in ["Notepad", "Do", "A-", "A+", "100%"] {
+	for label in ["Notepad", "Schedule", "A-", "A+", "100%"] {
 		assert!(ui.find(label).is_ok(), "{label:?} is missing at 200px");
 	}
 }

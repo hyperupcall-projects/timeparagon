@@ -89,7 +89,7 @@ fn render_main(state: &State, size: Size) -> Simulator<'_, Message> {
 	)
 }
 
-/// When the window is too narrow for Do and Plan, opens the calendar icon's
+/// When the window is too narrow for Schedule and Plan, opens the calendar icon's
 /// popup that holds them.
 fn show_do_and_plan(state: &mut State, size: Size) -> Result<(), Error> {
 	if state.popup == Some(Popup::DoPlanMenu) {
@@ -133,15 +133,22 @@ fn click_in(
 	scope: &'static str,
 	label: &str,
 ) -> Result<iced::Rectangle, Error> {
+	let area = ui.find(iced::widget::Id::new(scope))?.bounds();
+	Ok(ui.click(text_in(label, area))?.bounds())
+}
+
+fn text_in<'a>(
+	label: &'a str,
+	area: iced::Rectangle,
+) -> impl Fn(iced_test::selector::Candidate<'_>) -> Option<iced_test::selector::Target> + Send + 'a
+{
 	use iced_test::selector::{Candidate, Target};
-	let menu = ui.find(iced::widget::Id::new(scope))?.bounds();
-	let item = ui.click(move |candidate: Candidate<'_>| match &candidate {
+	move |candidate: Candidate<'_>| match &candidate {
 		Candidate::Text {
 			content, bounds, ..
-		} if *content == label && menu.contains(bounds.center()) => Some(Target::from(candidate)),
+		} if *content == label && area.contains(bounds.center()) => Some(Target::from(candidate)),
 		_ => None,
-	})?;
-	Ok(item.bounds())
+	}
 }
 
 #[test]
@@ -580,12 +587,17 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 				state.view = CalendarView::Day;
 				state.screen = screen;
 				let size = Size::new(width, 900.0);
+				show_do_and_plan(&mut state, size)?;
 				let mut ui = render_main(&state, size);
-				let do_tab = ui.find("Do")?.bounds();
+				let do_tab = ui.find("Schedule")?.bounds();
 				let plan = ui.find("Plan Day")?.bounds();
 				assert!(do_tab.x + do_tab.width <= plan.x);
 				assert_eq!(do_tab.y, plan.y);
-				for old in ["Schedule", "Show week", "Show 2 weeks", "Month"] {
+				let menu_anchor = ui
+					.find(iced::widget::Id::new("nav-do-plan"))
+					.map(|icon| icon.bounds())
+					.unwrap_or(plan);
+				for old in ["Do", "Show week", "Show 2 weeks", "Month"] {
 					// Settings has its own "Month" heading for the month view's width.
 					if old == "Month" && screen == Screen::Settings {
 						continue;
@@ -598,7 +610,7 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 				let mut ui = render_main(&state, size);
 				let item = click_plan_option(&mut ui, label)?;
 				assert!(item.x >= 0.0 && item.x + item.width <= width);
-				assert!(item.y > plan.y + plan.height);
+				assert!(item.y > menu_anchor.y + menu_anchor.height);
 				let messages: Vec<_> = ui.into_messages().collect();
 				for message in messages {
 					let _ = app::update(&mut state, message);
@@ -621,7 +633,11 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 					.bounds();
 				assert!(selected.x + selected.width <= width);
 				assert!(panel.find("Plan").is_err());
-				assert_eq!(panel.find("Schedule").is_ok(), view != CalendarView::Day);
+				let subtabs = panel.find(iced::widget::Id::new("plan-tabs"))?.bounds();
+				assert_eq!(
+					panel.find(text_in("Schedule", subtabs)).is_ok(),
+					view != CalendarView::Day
+				);
 				assert!(panel.find("Tasks").is_err());
 				drop(panel);
 				open_plan(&mut state, size)?;
@@ -649,7 +665,7 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 }
 
 #[test]
-fn do_exits_planning_and_opens_the_day_panel() -> Result<(), Error> {
+fn schedule_exits_planning_and_opens_the_day_panel() -> Result<(), Error> {
 	for monthly in [false, true] {
 		let mut state = state();
 		state.view = if monthly {
@@ -657,8 +673,10 @@ fn do_exits_planning_and_opens_the_day_panel() -> Result<(), Error> {
 		} else {
 			timeparagon::app::CalendarView::Week
 		};
-		let mut ui = render_main(&state, Size::new(180.0, 700.0));
-		ui.click("Do")?;
+		let size = Size::new(180.0, 700.0);
+		show_do_and_plan(&mut state, size)?;
+		let mut ui = render_main(&state, size);
+		click_in(&mut ui, "do-plan-menu", "Schedule")?;
 		let message = ui
 			.into_messages()
 			.find(|m| {
@@ -795,8 +813,12 @@ fn plan_day_subtabs_keep_the_day_and_have_no_schedule() -> Result<(), Error> {
 			("Unfinished", Screen::Overdue),
 		] {
 			let mut panel = render_main(&state, size);
-			assert!(panel.find("Plan Day").is_ok());
-			assert!(panel.find("Schedule").is_err());
+			assert!(
+				panel.find("Plan Day").is_ok()
+					|| panel.find(iced::widget::Id::new("nav-do-plan")).is_ok()
+			);
+			let subtabs = panel.find(iced::widget::Id::new("plan-tabs"))?.bounds();
+			assert!(panel.find(text_in("Schedule", subtabs)).is_err());
 			assert!(panel.find("Tasks").is_err());
 			click_in(&mut panel, "plan-tabs", label)?;
 			for message in panel.into_messages() {
