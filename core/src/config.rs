@@ -216,6 +216,9 @@ pub struct LifeArea {
 	pub name: String,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub color: Option<HexColor>,
+	/// A short description shown beneath the area's name in the Life view.
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub summary: String,
 	/// Markdown describing where this area of life is meant to go.
 	#[serde(default, skip_serializing_if = "String::is_empty")]
 	pub vision: String,
@@ -231,6 +234,7 @@ impl LifeArea {
 			id,
 			name,
 			color: None,
+			summary: String::new(),
 			vision: String::new(),
 			goals: Vec::new(),
 			objectives: Vec::new(),

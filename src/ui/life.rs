@@ -826,14 +826,8 @@ fn area_card<'a>(state: &'a State, area: &'a LifeArea, metrics: &Metrics) -> Ele
 	.align_y(Alignment::Center);
 
 	let mut content = column![top].spacing(5).width(Fill);
-	// The vision's first line says what the area is about.
-	if let Some(line) = area
-		.vision
-		.lines()
-		.map(|line| line.trim_start_matches(['#', '-', '*', ' ']).trim())
-		.find(|line| !line.is_empty())
-	{
-		content = content.push(label(line.to_owned(), metrics));
+	if !area.summary.trim().is_empty() {
+		content = content.push(label(area.summary.trim(), metrics));
 	}
 	let progress = area.progress(&score_of(state));
 	if progress.is_some() {
@@ -1431,6 +1425,15 @@ fn area_panel<'a>(
 			.spacing(4),
 		);
 	}
+
+	page = page.push(gap());
+	page = page.push(heading("Summary", None, metrics));
+	page = page.push(
+		controls::text_input("Briefly describe this part of your life", &area.summary)
+			.on_input(|summary| msg(Action::Summary(summary)))
+			.size(size + 1.0)
+			.width(Fill),
+	);
 
 	// Vision.
 	let mode = |caption: &'static str, which: VisionMode| {

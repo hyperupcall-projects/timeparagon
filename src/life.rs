@@ -5,7 +5,7 @@
 //!
 //! - **Focus**: the objectives pinned for this week, what needs attention, and
 //!   what is due soon.
-//! - **Areas**: each life area with its vision and progress.
+//! - **Areas**: each life area with its summary and progress.
 //! - **Goals**: every goal with its objectives, area by area.
 //! - **Timeline**: objectives by when they are due.
 //! - **Review**: the weekly review: check in on objectives, choose next
@@ -323,6 +323,7 @@ pub enum Action {
 	CancelRemove,
 
 	// An area.
+	Summary(String),
 	VisionMode(VisionMode),
 	VisionEdited(text_editor::Action),
 	NewGoal(String),
@@ -577,6 +578,17 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 					break;
 				}
 			}
+			queue_save(state)
+		}
+
+		Action::Summary(summary) => {
+			let Some(Selection::Area(id)) = selected(state) else {
+				return Task::none();
+			};
+			let Some(area) = state.config.projects.area_mut(id) else {
+				return Task::none();
+			};
+			area.summary = summary;
 			queue_save(state)
 		}
 
@@ -1769,6 +1781,7 @@ mod tests {
 			o.add_milestone("Blackout curtains".into());
 			o.focus = true;
 		}
+		config.projects.area_mut(id).unwrap().summary = "Health and fitness".into();
 		config.projects.area_mut(id).unwrap().vision = "# Strong".into();
 		config.projects.review_mut(today()).reflection = "Fine".into();
 		config.projects.items[0].area = Some(id);
@@ -1793,5 +1806,12 @@ mod tests {
 		let read: Config = toml::from_str("[projects]\nitems = []\n").unwrap();
 		assert_eq!(read.projects.areas.len(), 1);
 		assert_eq!(read.projects.areas[0].id, PERSONAL_AREA);
+		assert!(read.projects.areas[0].summary.is_empty());
+
+		// Areas saved before summaries retain their vision and start with a blank summary.
+		let read: crate::config::LifeArea =
+			serde_json::from_str(r##"{"id":1,"name":"Personal","vision":"# Calm"}"##).unwrap();
+		assert!(read.summary.is_empty());
+		assert_eq!(read.vision, "# Calm");
 	}
 }

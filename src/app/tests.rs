@@ -2836,7 +2836,9 @@ fn life_area_opens_in_a_separate_panel_and_escape_closes_it() {
 			Message::Life(Action::ShowPage(crate::life::Page::Areas))
 		)));
 		let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
-		assert!(panel.find("Vision").is_ok());
+		let summary = panel.find("Summary").unwrap().bounds();
+		let vision = panel.find("Vision").unwrap().bounds();
+		assert!(summary.y < vision.y);
 		assert!(panel.find("Personal").is_ok());
 		assert!(panel.find("Objectives without a goal").is_err());
 		assert!(panel.find("Add objective").is_err());
@@ -2846,6 +2848,43 @@ fn life_area_opens_in_a_separate_panel_and_escape_closes_it() {
 				.into_messages()
 				.any(|message| matches!(message, Message::Life(Action::AddGoal)))
 		);
+	}
+	state.save_queued = false;
+	let messages = {
+		let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
+		panel
+			.click("Briefly describe this part of your life")
+			.unwrap();
+		panel.typewrite("A balanced life");
+		panel.into_messages().collect::<Vec<_>>()
+	};
+	assert!(!messages.is_empty());
+	for message in messages {
+		let _ = update(&mut state, message);
+	}
+	assert!(state.save_queued);
+	let area = state
+		.config
+		.projects
+		.area_mut(config::PERSONAL_AREA)
+		.unwrap();
+	assert_eq!(area.summary, "A balanced life");
+	assert!(area.vision.is_empty());
+	area.vision = "# A calm future".into();
+	let _ = update(
+		&mut state,
+		Message::Life(Action::ShowPage(crate::life::Page::Areas)),
+	);
+	{
+		let mut list = Simulator::with_size(Settings::default(), size, ui::view(&state));
+		assert!(list.find("A balanced life").is_ok());
+		assert!(list.find("A calm future").is_err());
+	}
+	let _ = update(&mut state, Message::Life(Action::Summary(String::new())));
+	{
+		let mut list = Simulator::with_size(Settings::default(), size, ui::view(&state));
+		assert!(list.find("A balanced life").is_err());
+		assert!(list.find("A calm future").is_err());
 	}
 	let escape = key_message(
 		&state,
