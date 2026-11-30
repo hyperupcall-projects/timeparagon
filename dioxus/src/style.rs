@@ -175,6 +175,7 @@ fn fixed_variables() -> String {
 		("event-pad-left", look::BLOCK_PADDING),
 		("event-pad-right", look::BLOCK_PADDING_RIGHT),
 		("needle-radius", look::NEEDLE_RADIUS),
+		("gutter", look::GUTTER),
 	] {
 		let _ = write!(css, "--{name}:{value}px;");
 	}

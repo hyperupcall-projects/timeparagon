@@ -452,6 +452,8 @@ textarea {
     display: none;
 }
 
+/* As on the desktop, the grid runs from edge to edge and down to the footer;
+   only the summary and all-day events above it are inset. */
 .timeline-pane {
     flex: 1;
     min-width: 0;
@@ -459,7 +461,6 @@ textarea {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 0 10px 10px;
 }
 
 .day-overview {
@@ -471,7 +472,7 @@ textarea {
     flex-direction: column;
     gap: 4px;
     /* Room for the chips' shadows inside the scrolling area. */
-    padding-bottom: 3px;
+    padding: 0 10px 3px;
 }
 
 .day-summary {
@@ -510,12 +511,9 @@ textarea {
     flex: 1;
     min-height: 0;
     display: flex;
-    padding: 1px;
     overflow: hidden;
     background: var(--card);
-    border: 1px solid var(--edge);
-    border-radius: var(--radius-card);
-    box-shadow: var(--shadow-card);
+    border-top: 1px solid var(--edge);
 }
 
 .timeline-scroll {
@@ -553,7 +551,7 @@ textarea {
 }
 
 .gutter {
-    width: 44px;
+    width: var(--gutter);
     flex: none;
     position: relative;
 }
@@ -1821,10 +1819,6 @@ textarea {
     .sidebar {
         flex: none;
         width: 344px;
-    }
-
-    .gutter {
-        width: 52px;
     }
 
     .modal-backdrop {
@@ -3347,17 +3341,16 @@ textarea {
     }
 }
 
-/* Phone planner: a compact date navigator and one shared time gutter. */
+/* Phone planner: a compact date navigator and one shared time gutter. Like
+   the Do grid, it runs from edge to edge and down to the footer. */
 .mobile-planner {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    margin: 0 8px 8px;
     background: var(--card);
-    border: 1px solid var(--edge);
-    border-radius: var(--radius-card);
+    border-top: 1px solid var(--edge);
 }
 .planner-toolbar, .planner-options {
     display: flex;

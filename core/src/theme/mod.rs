@@ -135,6 +135,9 @@ pub fn tint(surface: Color, accent: Color, by: f32) -> Color {
 /// The dim sheet behind a dialog.
 pub const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.3);
 
+/// The width of a day grid's hour labels, beside the grid.
+pub const GUTTER: f32 = 40.0;
+
 /// The geometry of an event on a day grid. Colors of the events themselves
 /// are in [`crate::calendar::colors`].
 pub const EVENT_RADIUS: f32 = 6.0;

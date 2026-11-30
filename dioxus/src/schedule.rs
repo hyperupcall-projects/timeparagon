@@ -290,7 +290,7 @@ fn schedule_grid(
 	let hour_start = settings.day_start_hour();
 	rsx! {
 		div { class: "planner-schedule", "data-days": "{count}",
-			div { class: "planner-column-heads", style: "grid-template-columns:44px repeat({count}, minmax(0, 1fr));",
+			div { class: "planner-column-heads", style: "grid-template-columns:var(--gutter) repeat({count}, minmax(0, 1fr));",
 				span { class: "hint planner-all-label", "All day" }
 				for model in &models {
 					div { class: "planner-column-head",
@@ -311,7 +311,7 @@ fn schedule_grid(
 				}
 			}
 			div { class: "timeline-scroll",
-				div { class: "timeline planner-timeline", style: "height:{height};grid-template-columns:44px repeat({count}, minmax(0, 1fr));",
+				div { class: "timeline planner-timeline", style: "height:{height};grid-template-columns:var(--gutter) repeat({count}, minmax(0, 1fr));",
 					div { class: "gutter",
 						for row in 0..24u32 {
 							span { class: "hour-label", style: "top:calc({crate::scaled_px(row as f32 * HOUR_HEIGHT)} + 2px);",

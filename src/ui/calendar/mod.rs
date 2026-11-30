@@ -67,7 +67,7 @@ use crate::calendar::{self, Event};
 
 use super::layout::Metrics;
 
-const GUTTER: f32 = 40.0;
+use timeparagon_core::theme::GUTTER;
 const COMPACT_GUTTER: f32 = 28.0;
 
 const GRID_SCROLLBAR_WIDTH: f32 = 10.0;
