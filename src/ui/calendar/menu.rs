@@ -421,11 +421,7 @@ pub(super) fn view_sheet<'a>(
 	.spacing(metrics.spacing)
 	.width(Fill);
 
-	let body = crate::ui::controls::scrollable(container(panel).padding(iced::Padding {
-		right: 14.0,
-		..iced::Padding::ZERO
-	}))
-	.height(Length::Shrink);
+	let body = crate::ui::controls::scrollable(panel).height(Length::Shrink);
 
 	let card = container(column![tabs, body].spacing(metrics.spacing))
 		.max_height(

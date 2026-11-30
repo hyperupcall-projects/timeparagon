@@ -866,14 +866,7 @@ fn creation_form<'a>(
 			|entry| super::calendar::event_editor(state, entry, metrics),
 		),
 	};
-	// Room on the right keeps the scrollbar off the fields' own controls.
-	form = form.push(
-		crate::ui::controls::scrollable(container(fields).padding(iced::Padding {
-			right: 14.0,
-			..iced::Padding::ZERO
-		}))
-		.height(Fill),
-	);
+	form = form.push(crate::ui::controls::scrollable(fields).height(Fill));
 	if let Some(error) = draft.error.as_ref() {
 		form = form.push(text(error).size(label).style(text::danger));
 	}

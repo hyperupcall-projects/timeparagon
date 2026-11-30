@@ -1,7 +1,7 @@
 //! A final window layer. The background keeps its layout and drawing, but
 //! cannot receive input, focus operations, or expose menus above the error.
 use iced::advanced::{Layout, Widget, layout, renderer, widget::Tree};
-use iced::widget::{button, column, container, responsive, scrollable, stack, text};
+use iced::widget::{button, column, container, responsive, stack, text};
 use iced::{Color, Element, Fill, Length, Rectangle, Renderer, Size, Theme, mouse};
 
 use crate::app::{Message, State};
@@ -16,7 +16,7 @@ pub(crate) fn host<'a>(state: &'a State, content: Element<'a, Message>) -> Eleme
 		let card = container(
 			column![
 				text("Error").size(18),
-				container(scrollable(
+				container(crate::ui::controls::scrollable(
 					text(details).size(14).wrapping(text::Wrapping::WordOrGlyph)
 				))
 				.max_height((size.height - 150.0).max(40.0)),

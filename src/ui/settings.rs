@@ -15,11 +15,6 @@ use super::controls::with_info;
 use super::layout::{Breakpoint, Metrics};
 pub(super) use timeparagon_core::alarms::repeat_label;
 
-/// Room left for the scrollbar, which is drawn over the content rather than
-/// beside it. Without this the right edge of every control sits underneath
-/// it, which at 200px means visibly clipped labels.
-const SCROLLBAR_GUTTER: f32 = 14.0;
-
 const SHORTCUTS_INFO: &str = "Global shortcuts. Each action can have several, and any of them triggers it. Combine Ctrl, Alt, Shift or Meta with a letter, number or named key (e.g. Space or F2).";
 const SYNC_URL_INFO: &str = "Leave blank to disable sync.";
 const NOTES_INFO: &str = "To see the same notes on mobile, sync this folder and choose its copy there. Colors and connections use database sync.";
@@ -193,7 +188,7 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	.padding(iced::Padding {
 		top: 2.0,
 		left: 3.0,
-		right: SCROLLBAR_GUTTER,
+		right: 3.0,
 		bottom: 8.0,
 	})
 	.width(Fill);

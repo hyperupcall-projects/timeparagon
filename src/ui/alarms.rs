@@ -13,10 +13,6 @@ use crate::config;
 use super::layout::Metrics;
 use super::settings::{choice, field, indent, repeat_label, switch};
 
-/// Room left for the scrollbar, which is drawn over the content rather than
-/// beside it.
-const SCROLLBAR_GUTTER: f32 = 14.0;
-
 fn edit(edit: Edit) -> Message {
 	Message::Alarms(Action::Edit(edit))
 }
@@ -69,7 +65,6 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			.style(super::controls::card_surface),
 		);
 	}
-	let entries = entries.padding(iced::Padding::ZERO.right(SCROLLBAR_GUTTER));
 	column![
 		heading,
 		super::controls::scrollable(entries)
@@ -166,10 +161,6 @@ pub fn editor_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Me
 		flash(state, metrics),
 	]
 	.spacing(metrics.spacing)
-	.padding(iced::Padding {
-		right: SCROLLBAR_GUTTER,
-		..iced::Padding::ZERO
-	})
 	.width(Fill);
 
 	let actions = row![

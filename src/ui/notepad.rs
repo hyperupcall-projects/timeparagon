@@ -39,14 +39,10 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			.height(Fill)
 			.into(),
 		Tab::View => container(
-			crate::ui::controls::scrollable(
-				container(super::notes::rendered(&state.config.notepad.text, size)).padding(
-					iced::Padding {
-						right: 14.0,
-						..iced::Padding::ZERO
-					},
-				),
-			)
+			crate::ui::controls::scrollable(super::notes::rendered(
+				&state.config.notepad.text,
+				size,
+			))
 			.width(Fill)
 			.height(Fill),
 		)

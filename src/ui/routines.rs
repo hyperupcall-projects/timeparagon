@@ -7,7 +7,7 @@
 
 use chrono::{Duration, NaiveDate};
 use iced::widget::{Space, button, column, container, row, text, tooltip};
-use iced::{Alignment, Color, Element, Fill, FillPortion, Length, Padding, Theme};
+use iced::{Alignment, Color, Element, Fill, FillPortion, Length, Theme};
 
 use crate::app::{EventMessage, Message, State};
 use crate::calendar::Event;
@@ -28,8 +28,6 @@ fn msg(action: Action) -> Message {
 const PREVIEW: usize = 4;
 /// The estimates offered as one-press choices.
 const ESTIMATES: [u32; 6] = [15, 30, 45, 60, 90, 120];
-/// Room left for the scrollbar, which is drawn over the content.
-const SCROLLBAR_GUTTER: f32 = 12.0;
 
 pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let body = match &state.routines.flow {
@@ -579,12 +577,7 @@ fn overview<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		page = page.push(section);
 	}
 
-	controls::scrollable(container(page).padding(Padding {
-		right: SCROLLBAR_GUTTER,
-		..Padding::ZERO
-	}))
-	.height(Fill)
-	.into()
+	controls::scrollable(page).height(Fill).into()
 }
 
 /// The overview's line about a routine's period.
@@ -837,11 +830,7 @@ fn flow_view<'a>(state: &'a State, flow: &'a Flow, metrics: &Metrics) -> Element
 		Step::Objectives => objectives(state, flow, metrics),
 		Step::Schedule => schedule(state, flow, metrics),
 	};
-	let scroll = controls::scrollable(container(content).width(Fill).padding(Padding {
-		right: SCROLLBAR_GUTTER,
-		..Padding::ZERO
-	}))
-	.height(Fill);
+	let scroll = controls::scrollable(container(content).width(Fill)).height(Fill);
 
 	column![top, scroll, footer(state, flow, metrics)]
 		.spacing(metrics.spacing)

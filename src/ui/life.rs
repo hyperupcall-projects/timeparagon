@@ -5,7 +5,7 @@
 
 use chrono::{Datelike, NaiveDate};
 use iced::widget::{Space, button, column, container, progress_bar, row, text};
-use iced::{Alignment, Border, Color, Element, Fill, Length, Padding, Theme};
+use iced::{Alignment, Border, Color, Element, Fill, Length, Theme};
 use timeparagon_core::notes::Pastel;
 
 use crate::app::{Message, State};
@@ -18,9 +18,6 @@ use crate::life::{
 use super::calendar::{color_circle, swatch_button};
 use super::controls;
 use super::layout::Metrics;
-
-/// Room left for the scrollbar, which is drawn over the content.
-const SCROLLBAR_GUTTER: f32 = 14.0;
 
 /// What an area or project without a color of its own is drawn with.
 const NO_COLOR: Color = Color::from_rgb(0.62, 0.62, 0.64);
@@ -568,12 +565,7 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		column![
 			controls::page_heading("Life", subtitle, None, metrics),
 			tabs,
-			controls::scrollable(container(body).padding(Padding {
-				right: SCROLLBAR_GUTTER,
-				..Padding::ZERO
-			}))
-			.width(Fill)
-			.height(Fill),
+			controls::scrollable(body).width(Fill).height(Fill),
 		]
 		.spacing(metrics.spacing)
 		.height(Fill),
@@ -1374,18 +1366,10 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	.unwrap_or_else(|| Space::new().into());
 
 	container(
-		column![
-			top,
-			controls::scrollable(container(body).padding(Padding {
-				right: SCROLLBAR_GUTTER,
-				..Padding::ZERO
-			}))
+		column![top, controls::scrollable(body).width(Fill).height(Fill),]
+			.spacing(metrics.spacing)
 			.width(Fill)
 			.height(Fill),
-		]
-		.spacing(metrics.spacing)
-		.width(Fill)
-		.height(Fill),
 	)
 	.padding(metrics.padding)
 	.width(Fill)

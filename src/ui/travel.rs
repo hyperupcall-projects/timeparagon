@@ -14,9 +14,6 @@ use crate::travel::{self, Action, Leg, PICKER_INPUT, PickTarget, Picker, Summary
 
 use super::layout::Metrics;
 
-/// Room left for the scrollbar, which is drawn over the content.
-const SCROLLBAR_GUTTER: f32 = 14.0;
-
 fn msg(action: Action) -> Message {
 	Message::Travel(action)
 }
@@ -62,12 +59,9 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	));
 
 	container(
-		crate::ui::controls::scrollable(container(body).padding(iced::Padding {
-			right: SCROLLBAR_GUTTER,
-			..iced::Padding::ZERO
-		}))
-		.width(Fill)
-		.height(Fill),
+		crate::ui::controls::scrollable(body)
+			.width(Fill)
+			.height(Fill),
 	)
 	.padding(metrics.padding)
 	.width(Fill)

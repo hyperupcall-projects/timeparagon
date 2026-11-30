@@ -959,26 +959,20 @@ pub(super) fn sleep_editor<'a>(
 		Element::from(button)
 	});
 	container(
-		column![
-			crate::ui::controls::scrollable(container(body).padding(iced::Padding {
-				right: 14.0,
-				..iced::Padding::ZERO
-			}))
+		column![crate::ui::controls::scrollable(body).height(Fill),]
+			.push(timer)
+			.push(
+				column![
+					save,
+					button(text("Close").center().width(Fill))
+						.width(Fill)
+						.on_press(Message::Event(EventMessage::EventClosed))
+						.style(crate::ui::controls::secondary),
+				]
+				.spacing(metrics.spacing),
+			)
+			.spacing(metrics.spacing)
 			.height(Fill),
-		]
-		.push(timer)
-		.push(
-			column![
-				save,
-				button(text("Close").center().width(Fill))
-					.width(Fill)
-					.on_press(Message::Event(EventMessage::EventClosed))
-					.style(crate::ui::controls::secondary),
-			]
-			.spacing(metrics.spacing),
-		)
-		.spacing(metrics.spacing)
-		.height(Fill),
 	)
 	.padding(metrics.padding)
 	.width(Fill)

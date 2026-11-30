@@ -756,7 +756,7 @@ pub fn preview_view<'a>(
 				}
 				body.push(
 					container(
-						crate::ui::controls::scrollable(preview_canvas(
+						crate::ui::controls::overlaid_scrollable(preview_canvas(
 							state,
 							preview,
 							day,
@@ -863,7 +863,7 @@ pub fn preview_view<'a>(
 						row(headings)
 					],
 					container(
-						crate::ui::controls::scrollable(row(canvases))
+						crate::ui::controls::overlaid_scrollable(row(canvases))
 							.id(iced::widget::Id::new(crate::inbox::preview::GRID_SCROLL))
 							.height(Fill),
 					)

@@ -24,8 +24,6 @@ pub const PANEL_WIDTH: f32 = 420.0;
 
 /// Today and the three days before it.
 const DAY_COLUMNS: i64 = 4;
-/// Room left for the scrollbar, which is drawn over the content.
-const SCROLLBAR_GUTTER: f32 = 14.0;
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 fn msg(action: Action) -> Message {
@@ -112,7 +110,8 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let mut body = column![toolbar].spacing(metrics.spacing).width(Fill);
 
 	let visible = store.visible();
-	if visible.is_empty() {
+	let listed = !visible.is_empty();
+	if !listed {
 		body = body.push(
 			text(if store.library.habits.is_empty() {
 				"No habits yet. Press + to add one."
@@ -122,11 +121,6 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			.size(metrics.label())
 			.style(text::secondary),
 		);
-	} else {
-		body = body.push(container(days).padding(iced::Padding {
-			right: SCROLLBAR_GUTTER + 4.0,
-			..iced::Padding::ZERO
-		}));
 	}
 
 	let mut rows = column![].spacing(3).width(Fill);
@@ -144,13 +138,20 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	if let Some(edit) = store.section_edit.as_ref().filter(|edit| edit.id.is_none()) {
 		rows = rows.push(section_editor(edit, metrics));
 	}
-	let list = crate::ui::controls::scrollable(container(rows).padding(iced::Padding {
-		right: SCROLLBAR_GUTTER,
-		..iced::Padding::ZERO
-	}))
-	.width(Fill)
-	.height(Fill);
-	body = body.push(list);
+	let list = crate::ui::controls::scrollable(rows)
+		.width(Fill)
+		.height(Fill);
+	body = body.push(if listed {
+		// The day labels line up with the marks below, whose right edge moves in
+		// while the list's scrollbar is shown.
+		crate::ui::controls::scroll_header(
+			container(days).padding(iced::Padding::ZERO.right(4.0)),
+			list,
+			metrics.spacing,
+		)
+	} else {
+		list.into()
+	});
 
 	let page = container(body)
 		.padding(metrics.padding)
@@ -698,13 +699,7 @@ fn habit_page<'a>(state: &'a State, habit: &'a Habit, metrics: &Metrics) -> Elem
 
 	let page = column![
 		page_header(&habit.name, color, habit_actions(habit)),
-		crate::ui::controls::scrollable(column![subtitle, cards].spacing(0).padding(
-			iced::Padding {
-				right: SCROLLBAR_GUTTER,
-				..iced::Padding::ZERO
-			}
-		))
-		.height(Fill),
+		crate::ui::controls::scrollable(column![subtitle, cards].spacing(0)).height(Fill),
 	]
 	.width(Fill)
 	.height(Fill);
@@ -1367,13 +1362,7 @@ fn form_page<'a>(state: &'a State, form: &'a Form, metrics: &Metrics) -> Element
 					.into(),
 			],
 		),
-		crate::ui::controls::scrollable(container(fields).padding(iced::Padding {
-			top: 14.0,
-			bottom: 14.0,
-			left: 14.0,
-			right: SCROLLBAR_GUTTER + 6.0,
-		}))
-		.height(Fill),
+		crate::ui::controls::scrollable(container(fields).padding(14)).height(Fill),
 	]
 	.width(Fill)
 	.height(Fill)

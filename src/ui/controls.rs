@@ -1338,10 +1338,207 @@ where
 		.menu_style(menu_style)
 }
 
+/// How wide a vertical scrollbar is drawn.
+const SCROLLBAR_WIDTH: f32 = 10.0;
+/// The gap between a vertical scrollbar and the content it scrolls.
+const SCROLLBAR_SPACING: f32 = 4.0;
+/// The width a vertical scrollbar takes from its content while it is shown.
+pub const SCROLLBAR_GUTTER: f32 = SCROLLBAR_WIDTH + SCROLLBAR_SPACING;
+
+/// A vertical scroller whose bar takes room of its own beside the content, but
+/// only while there is something to scroll. When everything fits the content
+/// keeps the full width.
 pub fn scrollable<'a, M: 'a>(
 	content: impl Into<Element<'a, M>>,
 ) -> iced::widget::scrollable::Scrollable<'a, M, Theme, iced::Renderer> {
+	iced::widget::scrollable(content)
+		.direction(iced::widget::scrollable::Direction::Vertical(
+			iced::widget::scrollable::Scrollbar::new()
+				.width(SCROLLBAR_WIDTH)
+				.scroller_width(SCROLLBAR_WIDTH)
+				.spacing(SCROLLBAR_SPACING),
+		))
+		.style(scrollable_style)
+}
+
+/// A vertical scroller whose bar floats over the content, for time grids
+/// whose columns have to stay lined up with headings outside the scroller.
+pub fn overlaid_scrollable<'a, M: 'a>(
+	content: impl Into<Element<'a, M>>,
+) -> iced::widget::scrollable::Scrollable<'a, M, Theme, iced::Renderer> {
 	iced::widget::scrollable(content).style(scrollable_style)
+}
+
+/// A header above a [`scrollable`] whose right edge moves in with the list's
+/// while the list's scrollbar is shown, so columns in the header stay over the
+/// columns of the rows below.
+pub fn scroll_header<'a, M: 'a>(
+	header: impl Into<Element<'a, M>>,
+	list: impl Into<Element<'a, M>>,
+	spacing: f32,
+) -> Element<'a, M> {
+	Element::new(ScrollHeader {
+		children: [header.into(), list.into()],
+		spacing,
+	})
+}
+
+struct ScrollHeader<'a, M> {
+	children: [Element<'a, M>; 2],
+	spacing: f32,
+}
+
+impl<M> Widget<M, Theme, Renderer> for ScrollHeader<'_, M> {
+	fn children(&self) -> Vec<Tree> {
+		self.children.iter().map(Tree::new).collect()
+	}
+	fn diff(&self, tree: &mut Tree) {
+		tree.diff_children(&self.children);
+	}
+	fn size(&self) -> iced::Size<iced::Length> {
+		iced::Size::new(Fill, Fill)
+	}
+	fn layout(
+		&mut self,
+		tree: &mut Tree,
+		renderer: &Renderer,
+		limits: &layout::Limits,
+	) -> layout::Node {
+		let max = limits.max();
+		let [header, list] = &mut self.children;
+		let [header_tree, list_tree] = &mut tree.children[..] else {
+			unreachable!("a scroll header has two children");
+		};
+		let mut lay_out_header = |width: f32| {
+			header.as_widget_mut().layout(
+				header_tree,
+				renderer,
+				&layout::Limits::new(iced::Size::ZERO, iced::Size::new(width, max.height)),
+			)
+		};
+		let mut header_node = lay_out_header(max.width);
+		let top = header_node.size().height + self.spacing;
+		let list_node = list.as_widget_mut().layout(
+			list_tree,
+			renderer,
+			&layout::Limits::new(
+				iced::Size::ZERO,
+				iced::Size::new(max.width, (max.height - top).max(0.0)),
+			),
+		);
+		let overflows = list_node
+			.children()
+			.first()
+			.is_some_and(|content| content.size().height > list_node.size().height);
+		if overflows {
+			header_node = lay_out_header((max.width - SCROLLBAR_GUTTER).max(0.0));
+		}
+		let height = top + list_node.size().height;
+		layout::Node::with_children(
+			iced::Size::new(max.width, height),
+			vec![header_node, list_node.move_to(iced::Point::new(0.0, top))],
+		)
+	}
+	fn draw(
+		&self,
+		tree: &Tree,
+		renderer: &mut Renderer,
+		theme: &Theme,
+		style: &renderer::Style,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+		viewport: &iced::Rectangle,
+	) {
+		for ((child, tree), layout) in self
+			.children
+			.iter()
+			.zip(&tree.children)
+			.zip(layout.children())
+		{
+			child
+				.as_widget()
+				.draw(tree, renderer, theme, style, layout, cursor, viewport);
+		}
+	}
+	fn operate(
+		&mut self,
+		tree: &mut Tree,
+		layout: Layout<'_>,
+		renderer: &Renderer,
+		operation: &mut dyn Operation,
+	) {
+		operation.traverse(&mut |operation| {
+			for ((child, tree), layout) in self
+				.children
+				.iter_mut()
+				.zip(&mut tree.children)
+				.zip(layout.children())
+			{
+				child
+					.as_widget_mut()
+					.operate(tree, layout, renderer, operation);
+			}
+		});
+	}
+	fn update(
+		&mut self,
+		tree: &mut Tree,
+		event: &iced::Event,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+		renderer: &Renderer,
+		clipboard: &mut dyn iced::advanced::Clipboard,
+		shell: &mut iced::advanced::Shell<'_, M>,
+		viewport: &iced::Rectangle,
+	) {
+		for ((child, tree), layout) in self
+			.children
+			.iter_mut()
+			.zip(&mut tree.children)
+			.zip(layout.children())
+		{
+			child.as_widget_mut().update(
+				tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+			);
+		}
+	}
+	fn mouse_interaction(
+		&self,
+		tree: &Tree,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+		viewport: &iced::Rectangle,
+		renderer: &Renderer,
+	) -> mouse::Interaction {
+		self.children
+			.iter()
+			.zip(&tree.children)
+			.zip(layout.children())
+			.map(|((child, tree), layout)| {
+				child
+					.as_widget()
+					.mouse_interaction(tree, layout, cursor, viewport, renderer)
+			})
+			.max()
+			.unwrap_or_default()
+	}
+	fn overlay<'b>(
+		&'b mut self,
+		tree: &'b mut Tree,
+		layout: Layout<'b>,
+		renderer: &Renderer,
+		viewport: &iced::Rectangle,
+		translation: iced::Vector,
+	) -> Option<iced::advanced::overlay::Element<'b, M, Theme, Renderer>> {
+		iced::advanced::overlay::from_children(
+			&mut self.children,
+			tree,
+			layout,
+			renderer,
+			viewport,
+			translation,
+		)
+	}
 }
 
 pub fn checkbox<'a, M: 'a>(
@@ -1586,5 +1783,60 @@ mod tests {
 		);
 		let _ = update(&mut state, Action::Close);
 		assert!(state.picker.is_none());
+	}
+
+	fn headless() -> Renderer {
+		iced::futures::executor::block_on(Renderer::new(
+			iced::Font::DEFAULT,
+			iced::Pixels(16.0),
+			Some("tiny-skia"),
+		))
+		.unwrap()
+	}
+
+	/// Lays out a view in a 200×100 window twice, as a later frame would with
+	/// the scroller's state carried over, and returns the second layout.
+	fn lay_out(mut view: Element<'_, Message>) -> layout::Node {
+		let renderer = headless();
+		let mut tree = Tree::new(&view);
+		let limits = layout::Limits::new(iced::Size::ZERO, iced::Size::new(200.0, 100.0));
+		view.as_widget_mut().layout(&mut tree, &renderer, &limits);
+		view.as_widget_mut().layout(&mut tree, &renderer, &limits)
+	}
+
+	fn rows(height: f32) -> Space {
+		Space::new().width(Fill).height(height)
+	}
+
+	#[test]
+	fn a_scroller_keeps_the_full_width_until_there_is_something_to_scroll() {
+		let fits = lay_out(scrollable(rows(60.0)).height(Fill).into());
+		assert_eq!(fits.children()[0].size().width, 200.0);
+
+		let overflows = lay_out(scrollable(rows(600.0)).height(Fill).into());
+		assert_eq!(overflows.size().width, 200.0);
+		assert_eq!(
+			overflows.children()[0].size().width,
+			200.0 - SCROLLBAR_GUTTER
+		);
+	}
+
+	#[test]
+	fn a_scroll_header_moves_in_with_the_list_only_while_it_scrolls() {
+		let header_width = |list_height: f32| {
+			let node = lay_out(scroll_header(
+				rows(20.0),
+				scrollable(rows(list_height)).height(Fill),
+				4.0,
+			));
+			let [header, list] = node.children() else {
+				panic!("a scroll header lays out two children");
+			};
+			assert_eq!(list.bounds().y, 24.0);
+			assert_eq!(list.size().height, 76.0);
+			header.size().width
+		};
+		assert_eq!(header_width(40.0), 200.0);
+		assert_eq!(header_width(400.0), 200.0 - SCROLLBAR_GUTTER);
 	}
 }

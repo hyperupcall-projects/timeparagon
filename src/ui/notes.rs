@@ -254,14 +254,9 @@ fn editor_page<'a>(state: &'a State, note: &'a Note, metrics: &Metrics) -> Eleme
 			})
 			.into(),
 		Tab::View => container(
-			crate::ui::controls::scrollable(container(rendered(&note.body, size + 1.0)).padding(
-				iced::Padding {
-					right: 14.0,
-					..iced::Padding::ZERO
-				},
-			))
-			.width(Fill)
-			.height(Fill),
+			crate::ui::controls::scrollable(rendered(&note.body, size + 1.0))
+				.width(Fill)
+				.height(Fill),
 		)
 		.padding(10.0)
 		.width(Fill)
@@ -306,12 +301,9 @@ fn editor_page<'a>(state: &'a State, note: &'a Note, metrics: &Metrics) -> Eleme
 		title,
 		page,
 		container(
-			crate::ui::controls::scrollable(container(footer).padding(iced::Padding {
-				right: 14.0,
-				..iced::Padding::ZERO
-			}))
-			.width(Fill)
-			.height(Length::Shrink)
+			crate::ui::controls::scrollable(footer)
+				.width(Fill)
+				.height(Length::Shrink)
 		)
 		.max_height(footer_height),
 	]
