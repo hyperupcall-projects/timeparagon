@@ -3540,3 +3540,22 @@ fn the_sidebar_ipc_wake_hands_over_its_messages_once() {
 	// A restarted subscription finds the receiver already taken.
 	assert!(block_on(ipc.clone().messages().collect::<Vec<_>>()).is_empty());
 }
+
+#[test]
+fn the_window_border_is_whole_device_pixels_on_every_side() {
+	let mut state = State::blank();
+	let id = window::Id::unique();
+	state.config.views.border_width = 1.0;
+	// Unknown windows keep the configured logical width.
+	assert_eq!(state.frame_border_width(Some(id)), 1.0);
+	for (scale, pixels) in [(1.0, 1.0), (1.25, 1.0), (1.5, 2.0), (1.75, 2.0), (2.0, 2.0)] {
+		state.scale_factors.insert(id, scale);
+		let width = state.frame_border_width(Some(id));
+		assert_eq!(width * scale, pixels, "scale {scale}");
+	}
+	// A border never disappears through rounding, but can be turned off.
+	state.config.views.border_width = 0.2;
+	assert_eq!(state.frame_border_width(Some(id)) * 2.0, 1.0);
+	state.config.views.border_width = 0.0;
+	assert_eq!(state.frame_border_width(Some(id)), 0.0);
+}

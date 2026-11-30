@@ -389,6 +389,8 @@ pub struct State {
 	pub travel: crate::travel::Workspace,
 	pub main_window: Option<window::Id>,
 	pub main_size: Size,
+	/// Each open window's device pixels per logical pixel.
+	pub scale_factors: std::collections::HashMap<window::Id, f32>,
 	/// Logical size of the monitor, when the compositor reports it.
 	pub monitor_size: Option<Size>,
 	/// Receiver for show/hide commands from the panel daemon, when this process
@@ -660,6 +662,9 @@ pub enum SystemMessage {
 	WeekMonitorSized(window::Id, Option<Size>),
 	WindowClosed(window::Id),
 	WindowResized(window::Id, Size),
+	/// A window opened or its scale may have changed, so it is asked again.
+	WindowScaleChanged(window::Id),
+	WindowScaleFactor(window::Id, f32),
 	FlashFinished,
 	/// Show/hide commands from the panel daemon are waiting to be read.
 	PanelCommandPolled,
@@ -962,6 +967,7 @@ impl State {
 				config.views.calendar_width(config.window.width),
 				config.window.height,
 			),
+			scale_factors: Default::default(),
 			monitor_size: None,
 			panel_command_rx: None,
 			inbox_added_rx: None,
@@ -1024,6 +1030,21 @@ impl State {
 				.as_ref()
 				.map_or(self.config.window.width, |panel| panel.width),
 		)
+	}
+
+	/// The window border, snapped to whole device pixels. At fractional
+	/// scales a logical width would otherwise round differently per side.
+	pub fn frame_border_width(&self, window: Option<window::Id>) -> f32 {
+		let width = self.config.views.border_width();
+		let scale = window
+			.and_then(|id| self.scale_factors.get(&id))
+			.copied()
+			.filter(|scale| scale.is_finite() && *scale > 0.0)
+			.unwrap_or(1.0);
+		if width <= 0.0 {
+			return 0.0;
+		}
+		(width * scale).round().max(1.0) / scale
 	}
 
 	pub fn screen_margin(&self) -> f32 {
@@ -1708,6 +1729,15 @@ pub fn subscription(state: &State) -> Subscription<Message> {
 		window::close_events().map(|v0| Message::System(SystemMessage::WindowClosed(v0))),
 		window::resize_events()
 			.map(|(id, size)| Message::System(SystemMessage::WindowResized(id, size))),
+		// Layer surfaces only report a new scale as a resize.
+		iced::event::listen_with(|event, _, id| match event {
+			iced::Event::Window(
+				window::Event::Opened { .. }
+				| window::Event::Resized(_)
+				| window::Event::Rescaled(_),
+			) => Some(Message::System(SystemMessage::WindowScaleChanged(id))),
+			_ => None,
+		}),
 		if state.calendar.draft.is_some() {
 			// Text inputs capture Escape when focused. The popup must still close.
 			iced::event::listen_with(|event, status, _| match event {

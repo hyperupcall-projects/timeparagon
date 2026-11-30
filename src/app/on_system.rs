@@ -346,7 +346,14 @@ pub(super) fn update(state: &mut State, message: SystemMessage) -> Task<Message>
 
 			queue_save(state)
 		}
+		SystemMessage::WindowScaleChanged(id) => window::scale_factor(id)
+			.map(move |scale| Message::System(SystemMessage::WindowScaleFactor(id, scale))),
+		SystemMessage::WindowScaleFactor(id, scale) => {
+			state.scale_factors.insert(id, scale);
+			Task::none()
+		}
 		SystemMessage::WindowClosed(id) => {
+			state.scale_factors.remove(&id);
 			if state.editor_window == Some(id) {
 				state.editor_window = None;
 				if state.life_panel_open() {

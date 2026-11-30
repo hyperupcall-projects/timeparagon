@@ -192,7 +192,7 @@ pub fn editor_window(state: &State) -> Element<'_, Message> {
 			.style(controls::surface)
 			.into()
 	});
-	let framed = window_frame(state, content.into(), "editor-body");
+	let framed = window_frame(state, content.into(), "editor-body", state.editor_window);
 	let Some(sidebar) = &state.sidebar else {
 		return task_drop::host(framed);
 	};
@@ -372,7 +372,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		if state.sidebar.is_some() {
 			// The add-task bar belongs to the main panel; floating editors
 			// never participate in its layout.
-			let borders = 2.0 * state.config.views.border_width();
+			let borders = 2.0 * state.frame_border_width(state.main_window);
 			let footer_width = (state.calendar_width() - borders).max(1.0).min(size.width);
 			let add = container(
 				tooltip(
@@ -477,6 +477,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		} else {
 			"application-body"
 		},
+		state.main_window,
 	);
 	if let Some(sidebar) = &state.sidebar {
 		let margin = state.screen_margin();
@@ -504,6 +505,7 @@ fn window_frame<'a>(
 	state: &State,
 	content: Element<'a, Message>,
 	id: &'static str,
+	window: Option<iced::window::Id>,
 ) -> Element<'a, Message> {
 	let radius = if state.sidebar.is_some() {
 		state.config.views.panel_border_radius()
@@ -512,7 +514,7 @@ fn window_frame<'a>(
 	};
 	let content = container(content).width(Fill).height(Fill).clip(true);
 	let body: Element<'_, Message> = {
-		let border_width = state.config.views.border_width();
+		let border_width = state.frame_border_width(window);
 		let border_color = state.config.views.border_color.0;
 		let body_radius = (radius - border_width).max(0.0);
 
