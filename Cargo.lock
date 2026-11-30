@@ -3817,7 +3817,6 @@ dependencies = [
  "log",
  "tempfile",
  "url",
- "urlencoding",
 ]
 
 [[package]]

@@ -1,7 +1,9 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::os::raw::c_int;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use iced::keyboard;
 use iced::mouse::{self, Interaction};
@@ -52,6 +54,138 @@ wrap_app! {
                 // Keep GPU rendering enabled; CEF copies composited frames to on_paint.
                 cmd.append_switch(Some(&CefString::from("enable-webgl")));
             }
+        }
+    }
+}
+
+// -- In-memory HTML pages --
+//
+// `PageType::Html` content is served from a real HTTPS origin instead of a
+// data: URL. A data: document has an opaque ("null") origin, which some
+// libraries do not support: Mapbox GL JS 3.27 and later never finish loading
+// a map there. The reserved .invalid domain never resolves, so its requests
+// are only ever answered by the handler below and nothing reaches the network.
+
+const HTML_DOMAIN: &str = "webview.invalid";
+
+/// Pages being shown, by URL. Each view keeps at most one entry, removed when
+/// the view navigates elsewhere or closes.
+static HTML_PAGES: LazyLock<Mutex<HashMap<String, Arc<[u8]>>>> = LazyLock::new(Default::default);
+static NEXT_HTML_PAGE: AtomicU64 = AtomicU64::new(0);
+
+fn html_pages() -> std::sync::MutexGuard<'static, HashMap<String, Arc<[u8]>>> {
+    HTML_PAGES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Stores `html` and returns the URL it is served at.
+fn store_html(html: &str) -> String {
+    let page = NEXT_HTML_PAGE.fetch_add(1, Ordering::Relaxed);
+    let url = format!("https://{HTML_DOMAIN}/page/{page}");
+    html_pages().insert(url.clone(), Arc::from(html.as_bytes()));
+    url
+}
+
+fn forget_html(url: Option<String>) {
+    if let Some(url) = url {
+        html_pages().remove(&url);
+    }
+}
+
+wrap_scheme_handler_factory! {
+    struct HtmlPageFactory;
+
+    impl SchemeHandlerFactory {
+        fn create(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _scheme_name: Option<&CefString>,
+            request: Option<&mut Request>,
+        ) -> Option<ResourceHandler> {
+            let url = request
+                .map(|request| CefString::from(&request.url()).to_string())
+                .unwrap_or_default();
+            let key = url.split(['?', '#']).next().unwrap_or_default();
+            let body = html_pages().get(key).cloned();
+            Some(HtmlPageHandler::new(body, Arc::new(AtomicUsize::new(0))))
+        }
+    }
+}
+
+wrap_resource_handler! {
+    struct HtmlPageHandler {
+        // `None` answers 404: the page was never stored or has been closed.
+        body: Option<Arc<[u8]>>,
+        offset: Arc<AtomicUsize>,
+    }
+
+    impl ResourceHandler {
+        fn open(
+            &self,
+            _request: Option<&mut Request>,
+            handle_request: Option<&mut c_int>,
+            _callback: Option<&mut Callback>,
+        ) -> c_int {
+            // The response is in memory, so it is ready immediately.
+            if let Some(handle_request) = handle_request {
+                *handle_request = 1;
+            }
+            1
+        }
+
+        fn response_headers(
+            &self,
+            response: Option<&mut Response>,
+            response_length: Option<&mut i64>,
+            _redirect_url: Option<&mut CefString>,
+        ) {
+            let Some(response) = response else {
+                return;
+            };
+            let (status, text, length) = match &self.body {
+                Some(body) => (200, "OK", body.len() as i64),
+                None => (404, "Not Found", 0),
+            };
+            response.set_status(status);
+            response.set_status_text(Some(&CefString::from(text)));
+            response.set_mime_type(Some(&CefString::from("text/html")));
+            response.set_charset(Some(&CefString::from("utf-8")));
+            // Pages can embed secrets such as access tokens; keep them off disk.
+            response.set_header_by_name(
+                Some(&CefString::from("Cache-Control")),
+                Some(&CefString::from("no-store")),
+                1,
+            );
+            if let Some(response_length) = response_length {
+                *response_length = length;
+            }
+        }
+
+        #[allow(clippy::not_unsafe_ptr_arg_deref)]
+        fn read(
+            &self,
+            data_out: *mut u8,
+            bytes_to_read: c_int,
+            bytes_read: Option<&mut c_int>,
+            _callback: Option<&mut ResourceReadCallback>,
+        ) -> c_int {
+            let (Some(body), Some(bytes_read)) = (&self.body, bytes_read) else {
+                return 0;
+            };
+            let start = self.offset.load(Ordering::Relaxed).min(body.len());
+            let count = (body.len() - start).min(bytes_to_read.max(0) as usize);
+            *bytes_read = count as c_int;
+            if count == 0 {
+                // Returning 0 with no bytes read signals the end of the body.
+                return 0;
+            }
+            // SAFETY: CEF provides `data_out` with room for `bytes_to_read`
+            // bytes, and `count` is at most that.
+            unsafe { std::ptr::copy_nonoverlapping(body[start..].as_ptr(), data_out, count) };
+            self.offset.store(start + count, Ordering::Relaxed);
+            1
         }
     }
 }
@@ -221,6 +355,8 @@ struct CefView {
     last_frame: ImageInfo,
     needs_render: bool,
     size: Size<u32>,
+    /// The URL of this view's in-memory page, while it shows one.
+    html_url: Option<String>,
 }
 
 /// Full browser engine backed by [CEF/Chromium](https://github.com/tauri-apps/cef-rs)
@@ -373,6 +509,17 @@ impl Cef {
             ));
         }
 
+        let registered = register_scheme_handler_factory(
+            Some(&CefString::from("https")),
+            Some(&CefString::from(HTML_DOMAIN)),
+            Some(&mut HtmlPageFactory::new()),
+        );
+        if registered != 1 {
+            shutdown();
+            CEF_STATE.store(CEF_SHUT_DOWN, Ordering::Release);
+            return Err("Could not register CEF's in-memory page handler".to_string());
+        }
+
         Ok(Self {
             views: ViewManager::default(),
             scale_factor: 1.0,
@@ -462,6 +609,7 @@ impl Drop for Cef {
         }
         // Drop all views before calling shutdown so CEF releases its resources.
         self.views = ViewManager::default();
+        html_pages().clear();
         if self.initialized {
             shutdown();
         }
@@ -577,14 +725,14 @@ impl Engine for Cef {
             _ => String::new(),
         };
 
-        let initial_url: CefString = match &content {
-            Some(PageType::Url(u)) => CefString::from(u.as_str()),
-            Some(PageType::Html(html)) => {
-                let data_url =
-                    format!("data:text/html;charset=utf-8,{}", urlencoding::encode(html));
-                CefString::from(data_url.as_str())
-            }
-            None => CefString::from("about:blank"),
+        let html_url = match &content {
+            Some(PageType::Html(html)) => Some(store_html(html)),
+            _ => None,
+        };
+        let initial_url: CefString = match (&content, &html_url) {
+            (Some(PageType::Url(u)), _) => CefString::from(u.as_str()),
+            (_, Some(url)) => CefString::from(url.as_str()),
+            _ => CefString::from("about:blank"),
         };
 
         let browser = browser_host_create_browser_sync(
@@ -610,15 +758,17 @@ impl Engine for Cef {
             last_frame: ImageInfo::blank(physical.width, physical.height),
             needs_render: true,
             size,
+            html_url,
         };
         self.views.insert(view)
     }
 
     fn remove_view(&mut self, id: ViewId) {
-        if let Some(view) = self.views.get(id) {
+        if let Some(view) = self.views.get_mut(id) {
             if let Some(host) = view.browser.host() {
                 host.close_browser(1);
             }
+            forget_html(view.html_url.take());
         }
         self.views.remove(id);
     }
@@ -781,6 +931,9 @@ impl Engine for Cef {
             return;
         };
 
+        // The previous in-memory page is no longer needed once the view
+        // navigates away from it.
+        forget_html(view.html_url.take());
         match page_type {
             PageType::Url(url) => {
                 view.url = url.clone();
@@ -788,12 +941,9 @@ impl Engine for Cef {
                 frame.load_url(Some(&cef_url));
             }
             PageType::Html(html) => {
-                let data_url = format!(
-                    "data:text/html;charset=utf-8,{}",
-                    urlencoding::encode(&html)
-                );
-                let cef_url = CefString::from(data_url.as_str());
-                frame.load_url(Some(&cef_url));
+                let url = store_html(&html);
+                frame.load_url(Some(&CefString::from(url.as_str())));
+                view.html_url = Some(url);
             }
         }
     }

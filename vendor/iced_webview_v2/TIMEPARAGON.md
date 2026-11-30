@@ -5,6 +5,14 @@ download-cef 3.0.1, which can read the CEF CDN's index now that it is over
 10 MiB; older releases fail to build. The engine compiled unchanged, and
 `map_render_probe` (with and without `--concurrent`) passed on Wayland.
 
+`PageType::Html` pages are served from memory at
+`https://webview.invalid/page/<n>` through a CEF scheme handler instead of a
+data: URL. A data: document has an opaque ("null") origin, and Mapbox GL JS
+3.27 and later never finish loading a map there (tiles download, but the style
+never loads and no error is raised). The reserved .invalid domain never
+resolves, so nothing reaches the network; responses are `no-store`, and each
+view's page is dropped when it navigates away or closes.
+
 Local changes: keep GPU/WebGL enabled for Mapbox GL JS; locate installed CEF resources beside the executable or via TIMEPARAGON_CEF_DIR.
 Use the parent app’s Wayland-only Iced configuration while enabling the shader renderer. Declare unpublished backend cfg names for check-cfg.
 Input fixes: focus Chromium on click; send composed CHAR events for text entry; preserve held mouse-button flags for map panning and forward releases outside the widget.

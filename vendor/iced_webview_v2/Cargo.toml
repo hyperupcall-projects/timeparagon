@@ -37,7 +37,6 @@ no-default-features = true
 [features]
 cef = [
     "dep:cef",
-    "dep:urlencoding",
 ]
 default = ["litehtml"]
 docs_only = []
