@@ -17,9 +17,9 @@ iced_core = { version = "0.14", default-features = false }
 log = "0.4.35"
 # Parses note bodies; the HTML renderer is not needed.
 pulldown-cmark = { version = "0.13.6", default-features = false }
-rusqlite = { version = "0.41.0", features = ["bundled", "backup"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-turso = { version = "=0.8.3", default-features = false, features = ["sync"] }
+turso = { version = "=0.8.4", default-features = false, features = ["sync"] }
 tokio = { version = "1.54.1", features = ["rt", "time", "net"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_ignored = "0.1.14"
