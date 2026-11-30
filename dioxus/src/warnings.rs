@@ -1,4 +1,4 @@
-//! Calendar failures and notices stay out of the day grid until opened.
+//! Calendar failures and notices stay out of the day grid, listed in the log.
 use chrono::{DateTime, Local};
 use dioxus::prelude::*;
 
@@ -10,14 +10,14 @@ struct Issue {
 
 #[derive(Default)]
 struct State {
-	open: bool,
+	current: Vec<Issue>,
 	dismissed: Vec<Issue>,
 	first_seen: Vec<(Issue, DateTime<Local>)>,
 }
 
 impl State {
-	fn visible(&self, issues: &[Issue]) -> Vec<Issue> {
-		issues
+	fn visible(&self) -> Vec<Issue> {
+		self.current
 			.iter()
 			.filter(|issue| !self.dismissed.contains(issue))
 			.cloned()
@@ -28,21 +28,19 @@ impl State {
 		self.dismissed.push(issue);
 	}
 
-	fn reconcile(&mut self, issues: &[Issue]) {
+	fn reconcile(&mut self, issues: Vec<Issue>) {
 		self.reconcile_at(issues, Local::now());
 	}
 
-	fn reconcile_at(&mut self, issues: &[Issue], now: DateTime<Local>) {
+	fn reconcile_at(&mut self, issues: Vec<Issue>, now: DateTime<Local>) {
 		self.first_seen.retain(|(issue, _)| issues.contains(issue));
-		for issue in issues {
+		for issue in &issues {
 			if self.observed_at(issue).is_none() {
 				self.first_seen.push((issue.clone(), now));
 			}
 		}
 		self.dismissed.retain(|issue| issues.contains(issue));
-		if self.visible(issues).is_empty() {
-			self.open = false;
-		}
+		self.current = issues;
 	}
 
 	fn observed_at(&self, issue: &Issue) -> Option<DateTime<Local>> {
@@ -52,16 +50,35 @@ impl State {
 	}
 }
 
+/// The calendar's failures and notices, kept while the workspace lives so
+/// the footer can point at them and the log can list them.
+#[derive(Clone, Copy)]
+pub struct Issues(Signal<State>);
+
+impl Issues {
+	pub fn provide() -> Self {
+		use_context_provider(|| Self(Signal::new(State::default())))
+	}
+
+	/// What the footer says instead of Logs while something needs a look.
+	pub fn summary(&self) -> Option<String> {
+		let visible = self.0.read().visible();
+		match visible.as_slice() {
+			[] => None,
+			[issue] => Some(issue.title.to_owned()),
+			many => Some(format!("{} warnings and errors", many.len())),
+		}
+	}
+}
+
+/// Follows the current failures and notices, rendering nothing itself.
 #[component]
-pub fn WarningCenter(
+pub fn IssueTracker(
 	sync_error: Option<String>,
 	connect_error: Option<String>,
 	notice: Option<String>,
-	pending: bool,
-	connecting: bool,
-	on_retry: EventHandler,
-	on_connect: EventHandler,
 ) -> Element {
+	let Issues(mut state) = use_context::<Issues>();
 	let issues: Vec<_> = [
 		("Sync failed", sync_error),
 		("Google connection failed", connect_error),
@@ -70,89 +87,61 @@ pub fn WarningCenter(
 	.into_iter()
 	.filter_map(|(title, message)| message.map(|message| Issue { title, message }))
 	.collect();
-	let mut state = use_signal(|| {
-		let mut state = State::default();
-		state.reconcile(&issues);
-		state
-	});
 	use_effect(use_reactive((&issues,), move |(issues,)| {
-		state.write().reconcile(&issues);
+		state.write().reconcile(issues);
 	}));
-	let visible = state.read().visible(&issues);
-	let count = visible.len();
-	let open = state.read().open && count > 0;
+	rsx! {}
+}
+
+/// The failures and notices at the top of the log, each dismissable.
+#[component]
+pub fn IssueList(
+	pending: bool,
+	connecting: bool,
+	on_retry: EventHandler,
+	on_connect: EventHandler,
+) -> Element {
+	let Some(Issues(mut state)) = try_use_context::<Issues>() else {
+		return rsx! {};
+	};
+	let visible = state.read().visible();
+	if visible.is_empty() {
+		return rsx! {};
+	}
 	let has_error = visible
 		.iter()
 		.any(|issue| issue.title != "Calendar warning");
 
 	rsx! {
-		if count > 0 {
-			button {
-				class: "warning-button",
-				r#type: "button",
-				title: "Warnings and errors",
-				aria_label: "Warnings and errors: {count}",
-				aria_expanded: open.to_string(),
-				aria_controls: "calendar-warnings",
-				onclick: move |_| {
-					let open = state.peek().open;
-					state.write().open = !open;
-				},
-				span { aria_hidden: "true", "⚠" }
-				if count > 1 { span { class: "warning-count", "{count}" } }
-			}
-		}
-		if open {
-			div { class: "warning-backdrop", onclick: move |_| state.write().open = false }
-			section {
-				id: "calendar-warnings",
-				class: "warning-panel",
-				role: "dialog",
-				aria_label: "Warnings and errors",
-				tabindex: "-1",
-				onmounted: move |event| async move { let _ = event.data().set_focus(true).await; },
-				onkeydown: move |event| {
-					if event.key() == Key::Escape { state.write().open = false; }
-				},
-				div { class: "warning-heading",
-					h2 { "Warnings and errors" }
-					button { class: "btn small", onclick: move |_| state.write().open = false, "Close" }
-				}
-				div { class: "warning-list",
-					for issue in visible {
-						article { key: "{issue.title}", class: "warning-item",
-							div { class: "warning-item-heading",
-								h3 { "{issue.title}" }
-								if let Some(at) = state.read().observed_at(&issue) {
-									time {
-										class: "warning-time",
-										datetime: at.to_rfc3339(),
-										{at.format("%H:%M").to_string()}
-									}
-								}
-							}
-							p { "{issue.message}" }
-							button {
-								class: "btn small",
-								aria_label: "Dismiss {issue.title}",
-								onclick: move |_| {
-									let mut state = state.write();
-									state.dismiss(issue.clone());
-									if count == 1 { state.open = false; }
-								},
-								"Dismiss"
+		section { class: "warning-list", aria_label: "Warnings and errors",
+			for issue in visible {
+				article { key: "{issue.title}", class: "warning-item",
+					div { class: "warning-item-heading",
+						h3 { "{issue.title}" }
+						if let Some(at) = state.read().observed_at(&issue) {
+							time {
+								class: "warning-time",
+								datetime: at.to_rfc3339(),
+								{at.format("%H:%M").to_string()}
 							}
 						}
 					}
+					p { "{issue.message}" }
+					button {
+						class: "btn small",
+						aria_label: "Dismiss {issue.title}",
+						onclick: move |_| state.write().dismiss(issue.clone()),
+						"Dismiss"
+					}
 				}
-				if has_error {
-					div { class: "warning-actions",
-						button { class: "btn small", disabled: pending, onclick: move |_| on_retry.call(()),
-							if pending { "Retrying…" } else { "Retry" }
-						}
-						button { class: "btn small", disabled: connecting, onclick: move |_| on_connect.call(()),
-							if connecting { "Connecting…" } else { "Connect Google" }
-						}
+			}
+			if has_error {
+				div { class: "warning-actions",
+					button { class: "btn small", disabled: pending, onclick: move |_| on_retry.call(()),
+						if pending { "Retrying…" } else { "Retry" }
+					}
+					button { class: "btn small", disabled: connecting, onclick: move |_| on_connect.call(()),
+						if connecting { "Connecting…" } else { "Connect Google" }
 					}
 				}
 			}
@@ -174,33 +163,23 @@ mod tests {
 	#[test]
 	fn dismissing_one_issue_keeps_other_and_new_issues_available() {
 		let mut state = State::default();
+		state.reconcile(vec![issue("Old failure"), issue("New failure")]);
 		state.dismiss(issue("Old failure"));
-		let visible = state.visible(&[issue("Old failure"), issue("New failure")]);
+		let visible = state.visible();
 		assert_eq!(visible.len(), 1);
 		assert_eq!(visible[0].message, "New failure");
-		assert!(state.visible(&[issue("Old failure")]).is_empty());
+		state.reconcile(vec![issue("Old failure")]);
+		assert!(state.visible().is_empty());
 	}
 
 	#[test]
-	fn resolved_issues_close_and_can_be_reported_again_later() {
-		let mut state = State {
-			open: true,
-			..State::default()
-		};
+	fn resolved_issues_can_be_reported_again_later() {
+		let mut state = State::default();
+		state.reconcile(vec![issue("Failure")]);
 		state.dismiss(issue("Failure"));
-		state.reconcile(&[]);
-		assert!(!state.open);
-		assert_eq!(state.visible(&[issue("Failure")]).len(), 1);
-	}
-
-	#[test]
-	fn closing_details_keeps_the_warning_available() {
-		let mut state = State {
-			open: true,
-			..State::default()
-		};
-		state.open = false;
-		assert_eq!(state.visible(&[issue("Failure")]).len(), 1);
+		state.reconcile(vec![]);
+		state.reconcile(vec![issue("Failure")]);
+		assert_eq!(state.visible().len(), 1);
 	}
 
 	#[test]
@@ -215,74 +194,68 @@ mod tests {
 			title: "Calendar warning",
 			message: "Notice".into(),
 		};
-		state.reconcile_at(&[failure.clone(), warning.clone()], first);
+		state.reconcile_at(vec![failure.clone(), warning.clone()], first);
 		state.dismiss(failure.clone());
-		state.reconcile_at(&[failure.clone(), warning.clone()], later);
+		state.reconcile_at(vec![failure.clone(), warning.clone()], later);
 		assert_eq!(state.observed_at(&failure), Some(first));
 		assert_eq!(state.observed_at(&warning), Some(first));
 		let changed = issue("Changed failure");
-		state.reconcile_at(&[changed.clone(), warning.clone()], later);
+		state.reconcile_at(vec![changed.clone(), warning.clone()], later);
 		assert_eq!(state.observed_at(&changed), Some(later));
 		assert_eq!(state.observed_at(&warning), Some(first));
-		state.reconcile_at(&[], later);
-		state.reconcile_at(std::slice::from_ref(&failure), later);
+		state.reconcile_at(vec![], later);
+		state.reconcile_at(vec![failure.clone()], later);
 		assert_eq!(state.observed_at(&failure), Some(later));
 	}
 
 	#[test]
-	fn warnings_start_collapsed_with_an_accessible_button() {
-		fn app() -> Element {
-			rsx! { WarningCenter {
-				sync_error: Some("Private error details".into()),
-				connect_error: None, notice: None,
-				pending: false, connecting: false,
-				on_retry: move |_| {}, on_connect: move |_| {},
-			} }
+	fn the_summary_names_one_issue_and_counts_several() {
+		fn summary(issues: Vec<Issue>) -> Option<String> {
+			let mut dom = VirtualDom::new(|| rsx! {});
+			dom.rebuild_in_place();
+			dom.in_runtime(|| {
+				let mut state = State::default();
+				state.reconcile(issues);
+				Issues(Signal::new_in_scope(state, ScopeId::ROOT)).summary()
+			})
 		}
-		let mut dom = VirtualDom::new(app);
-		dom.rebuild_in_place();
-		let html = dioxus_ssr::render(&dom);
-		assert!(html.contains("Warnings and errors: 1"));
-		assert!(html.contains("aria-expanded=\"false\""));
-		assert!(!html.contains("Private error details"));
-		assert!(!html.contains("role=\"dialog\""));
+		assert_eq!(summary(vec![]), None);
+		assert_eq!(
+			summary(vec![issue("Failure")]).as_deref(),
+			Some("Sync failed")
+		);
+		let warning = Issue {
+			title: "Calendar warning",
+			message: "Notice".into(),
+		};
+		assert_eq!(
+			summary(vec![issue("Failure"), warning]).as_deref(),
+			Some("2 warnings and errors")
+		);
 	}
+
 	#[test]
-	fn warning_button_opens_closes_and_dismisses_details() {
-		use dioxus::core::{AttributeValue, ElementId, Mutation, Mutations};
+	fn the_log_lists_issues_with_remedies_and_dismisses_them() {
+		use dioxus::core::{AttributeValue, ElementId, Mutation};
 		use std::{any::Any, rc::Rc};
 		set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
 
 		fn app() -> Element {
-			rsx! { WarningCenter {
-				sync_error: Some("Empty calendar failed".into()),
-				connect_error: None, notice: None,
-				pending: false, connecting: false,
-				on_retry: move |_| {}, on_connect: move |_| {},
-			} }
-		}
-		fn click(dom: &mut VirtualDom, id: ElementId) -> Mutations {
-			let event = Event::new(
-				Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default()))
-					as Rc<dyn Any>,
-				true,
-			);
-			dom.runtime().handle_event("click", event, id);
-			dom.render_immediate_to_vec()
-		}
-		fn clicks(mutations: Mutations) -> Vec<ElementId> {
-			mutations
-				.edits
-				.into_iter()
-				.filter_map(|edit| match edit {
-					Mutation::NewEventListener { name, id } if name == "click" => Some(id),
-					_ => None,
-				})
-				.collect()
+			Issues::provide();
+			rsx! {
+				IssueTracker {
+					sync_error: Some("Empty calendar failed".into()),
+					connect_error: None, notice: None,
+				}
+				IssueList {
+					pending: false, connecting: false,
+					on_retry: move |_| {}, on_connect: move |_| {},
+				}
+			}
 		}
 		let mut dom = VirtualDom::new(app);
-		let button = clicks(dom.rebuild_to_vec())[0];
-		let controls = clicks(click(&mut dom, button));
+		dom.rebuild_in_place();
+		let edits = dom.render_immediate_to_vec();
 		let html = dioxus_ssr::render(&dom);
 		assert!(html.contains("Empty calendar failed"));
 		assert!(html.contains("class=\"warning-time\""));
@@ -299,17 +272,9 @@ mod tests {
 			chrono::NaiveTime::parse_from_str(time, "%H:%M").is_ok(),
 			"{time}"
 		);
-		assert!(html.contains("role=\"dialog\""));
 		assert!(html.contains("Retry"));
 		assert!(html.contains("Connect Google"));
-		// The toggle also closes the details without dismissing.
-		assert_eq!(controls.len(), 5);
-		click(&mut dom, button);
-		let html = dioxus_ssr::render(&dom);
-		assert!(!html.contains("Empty calendar failed"));
-		assert!(html.contains("warning-button"));
-		let opened = click(&mut dom, button);
-		let dismiss = opened
+		let dismiss: ElementId = edits
 			.edits
 			.iter()
 			.find_map(|edit| match edit {
@@ -322,9 +287,14 @@ mod tests {
 				_ => None,
 			})
 			.expect("Dismiss button is labelled");
-		click(&mut dom, dismiss);
+		let event = Event::new(
+			Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default())) as Rc<dyn Any>,
+			true,
+		);
+		dom.runtime().handle_event("click", event, dismiss);
+		dom.render_immediate_to_vec();
 		let html = dioxus_ssr::render(&dom);
 		assert!(!html.contains("Empty calendar failed"));
-		assert!(!html.contains("warning-button"));
+		assert!(!html.contains("Retry"));
 	}
 }

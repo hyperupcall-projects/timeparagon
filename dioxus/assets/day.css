@@ -1904,6 +1904,11 @@ textarea {
     color: var(--on-card);
 }
 
+.panel-activity.attention {
+    background: var(--warning-soft);
+    color: var(--on-warning-soft);
+}
+
 .panel-add {
     flex: none;
     width: max(30%, calc(2 * var(--footer-height)));
@@ -3817,59 +3822,7 @@ textarea {
     }
 }
 
-/* Calendar notices are opened from a thumb-sized control beside the grid. */
-.warning-button {
-    position: fixed;
-    left: calc(18px + env(safe-area-inset-left, 0px));
-    bottom: calc(var(--footer-height) + 1px + 12px + env(safe-area-inset-bottom, 0px));
-    z-index: 8;
-    width: 48px;
-    height: 48px;
-    border: 1px solid var(--edge);
-    border-radius: 50%;
-    background: var(--warning-soft);
-    color: var(--on-warning-soft);
-    box-shadow: var(--shadow-floating);
-    font-size: 24px;
-    cursor: pointer;
-}
-
-.warning-count {
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    min-width: 20px;
-    border-radius: 12px;
-    background: var(--danger-soft);
-    color: var(--on-danger-soft);
-    font-size: 12px;
-    font-weight: 700;
-}
-
-.warning-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 7;
-}
-
-.warning-panel {
-    position: fixed;
-    left: calc(18px + env(safe-area-inset-left, 0px));
-    bottom: calc(var(--footer-height) + 1px + 72px + env(safe-area-inset-bottom, 0px));
-    z-index: 8;
-    width: min(380px, calc(100vw - 36px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
-    max-height: calc(100dvh - 104px - var(--footer-height) - env(safe-area-inset-bottom, 0px));
-    display: flex;
-    flex-direction: column;
-    padding: 14px;
-    border: 1px solid var(--edge);
-    border-radius: var(--radius-control);
-    background: var(--card);
-    color: var(--on-card);
-    box-shadow: var(--shadow-floating);
-}
-
-.warning-heading,
+/* Calendar failures and notices head the log. */
 .warning-actions {
     display: flex;
     align-items: center;
@@ -3878,9 +3831,10 @@ textarea {
     flex-wrap: wrap;
 }
 
-.warning-heading h2 { margin: 0; font-size: 16px; }
-.warning-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.warning-item { padding: 12px 0; border-bottom: 1px solid var(--edge); }
+.warning-list { flex-shrink: 0; border-bottom: 1px solid var(--edge); padding-bottom: 12px; }
+.warning-item { padding: 12px 0; }
+.warning-item:first-child { padding-top: 0; }
+.warning-item + .warning-item { border-top: 1px solid var(--edge); }
 .warning-item h3 { margin: 0; font-size: 14px; }
 .warning-item-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .warning-time { flex-shrink: 0; font-size: 12px; opacity: 0.7; font-variant-numeric: tabular-nums; }

@@ -458,8 +458,9 @@ pub(super) fn ViewForm() -> Element {
 		}
 	}
 }
+/// The log, beneath whatever warnings and errors are waiting in `children`.
 #[component]
-pub(super) fn LogSheet() -> Element {
+pub(super) fn LogSheet(#[props(default)] children: Element) -> Element {
 	let SyncState {
 		google_log,
 		database_sync_log,
@@ -475,6 +476,7 @@ pub(super) fn LogSheet() -> Element {
 							button { class: "btn", onclick: move |_| show_log.set(false), "Close" }
 						}
 						div { class: "modal-body",
+							{children}
 							if log_entries().is_empty() {p { "Nothing has been logged yet." }}
 							for (time, text, failed, key) in log_entries() {
 								p { key: "{key}", class: if failed { "editor-error" } else { "" },

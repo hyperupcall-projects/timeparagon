@@ -7,15 +7,17 @@ use super::*;
 pub(super) fn Workspace() -> Element {
 	let data = use_day_data();
 	use_context_provider(|| data);
+	warnings::Issues::provide();
 	rsx! {
 		navigation::SelectionLifetime {}
+		IssueTracker {}
 		CalendarEffects {}
 		sleep_controls::SleepStatus {}
 		PageContent {}
 		PanelFooter {}
 		sheets::CalendarSheets {}
 		sheets::AuxiliarySheets {}
-		sheets::LogSheet {}
+		sheets::LogSheet { Warnings {} }
 		sheets::ViewSheet {}
 	}
 }
@@ -27,7 +29,6 @@ pub(super) fn PageContent() -> Element {
 		if page() == Page::Settings {
 			settings::SettingsPage {}
 		} else {
-			Warnings {}
 			DayScreen {}
 		}
 	}
@@ -243,8 +244,36 @@ pub(super) fn DayBody() -> Element {
 		None => rsx! { CalendarUnavailable { pending, fetch_error } },
 	}
 }
+/// Follows the calendar's failures and notices for the footer and the log.
 #[component]
-pub(super) fn Warnings() -> Element {
+fn IssueTracker() -> Element {
+	let Auth { connect_error, .. } = use_context::<Auth>();
+	let DayData {
+		snapshot: snapshot_memo,
+		loaded: data,
+		..
+	} = use_context::<DayData>();
+	let fetch_error = data
+		.read()
+		.as_ref()
+		.and_then(|result| result.as_ref().err())
+		.cloned();
+	let notice = snapshot_memo
+		.read()
+		.as_ref()
+		.and_then(|snapshot| snapshot.notice.clone());
+	rsx! {
+		warnings::IssueTracker {
+			sync_error: fetch_error,
+			connect_error: connect_error(),
+			notice,
+		}
+	}
+}
+
+/// The failures and notices at the top of the log, with their remedies.
+#[component]
+fn Warnings() -> Element {
 	let Session {
 		config,
 		mut revision,
@@ -253,32 +282,16 @@ pub(super) fn Warnings() -> Element {
 	let Auth {
 		connect_google,
 		connecting,
-		connect_error,
 		..
 	} = use_context::<Auth>();
-	let DayData {
-		snapshot: snapshot_memo,
-		loaded: data,
-		..
-	} = use_context::<DayData>();
-	let settings = config.read().calendar.clone();
-	let snapshot = snapshot_memo();
+	let DayData { loaded: data, .. } = use_context::<DayData>();
 	let pending = matches!(*data.state().read(), UseResourceState::Pending);
-	let fetch_error = data
-		.read()
-		.as_ref()
-		.and_then(|result| result.as_ref().err())
-		.cloned();
-	let warning_connect_settings = settings.clone();
 	rsx! {
-		warnings::WarningCenter {
-			sync_error: fetch_error.clone(),
-			connect_error: connect_error(),
-			notice: snapshot.as_ref().and_then(|snapshot| snapshot.notice.clone()),
+		warnings::IssueList {
 			pending,
 			connecting: connecting(),
 			on_retry: move |_| revision.set(revision() + 1),
-			on_connect: move |_| connect_google.call(warning_connect_settings.clone()),
+			on_connect: move |_| connect_google.call(config.read().calendar.clone()),
 		}
 	}
 }
@@ -394,12 +407,15 @@ pub(super) fn DayScreen() -> Element {
 }
 
 /// What the background work says at the foot of every page: the desktop's
-/// panel footer, with the same labels.
-fn activity_label(sending: usize, loading: bool) -> String {
+/// panel footer, with the same labels, or the warning or error waiting in
+/// the log when nothing is under way.
+fn activity_label(sending: usize, loading: bool, issue: Option<String>) -> String {
 	if sending > 0 {
 		format!("Saving to cloud ({sending})")
 	} else if loading {
 		"Loading from cloud".to_owned()
+	} else if let Some(issue) = issue {
+		format!("⚠ {issue}")
 	} else {
 		"Logs".to_owned()
 	}
@@ -432,14 +448,16 @@ pub(super) fn PanelFooter() -> Element {
 	}
 	let loading = matches!(*data.state().read(), UseResourceState::Pending);
 	let sending = google_sending();
-	let label = activity_label(sending, loading);
+	let issue = use_context::<warnings::Issues>().summary();
+	let attention = issue.is_some();
+	let label = activity_label(sending, loading, issue);
 	let busy = sending > 0 || loading;
 	let can_create = snapshot_memo.read().is_some();
 
 	rsx! {
 		footer { id: "panel-footer", class: "panel-footer",
 			button {
-				class: if busy { "panel-activity busy" } else { "panel-activity" },
+				class: if busy { "panel-activity busy" } else if attention { "panel-activity attention" } else { "panel-activity" },
 				aria_label: "{label}. Open the log",
 				onclick: move |_| show_log.set(true),
 				span { "{label}" }
@@ -462,8 +480,15 @@ mod tests {
 
 	#[test]
 	fn the_footer_says_what_the_desktop_footer_says() {
-		assert_eq!(activity_label(0, false), "Logs");
-		assert_eq!(activity_label(0, true), "Loading from cloud");
-		assert_eq!(activity_label(2, true), "Saving to cloud (2)");
+		assert_eq!(activity_label(0, false, None), "Logs");
+		assert_eq!(activity_label(0, true, None), "Loading from cloud");
+		assert_eq!(activity_label(2, true, None), "Saving to cloud (2)");
+	}
+
+	#[test]
+	fn the_footer_points_at_waiting_issues_when_idle() {
+		let issue = || Some("Sync failed".to_owned());
+		assert_eq!(activity_label(0, false, issue()), "⚠ Sync failed");
+		assert_eq!(activity_label(0, true, issue()), "Loading from cloud");
 	}
 }
