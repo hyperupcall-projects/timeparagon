@@ -106,18 +106,18 @@ impl Step {
 	}
 
 	/// Its section of `docs/setup.md`.
-	fn docs(self) -> Option<String> {
-		let anchor = match self {
+	fn docs(self) -> Option<(&'static str, String)> {
+		let (label, anchor) = match self {
 			Step::Welcome | Step::Done => return None,
-			Step::GoogleClient => "google-cloud-oauth-client",
-			Step::GoogleSignIn => "google-sign-in",
-			Step::Sync => "database-sync",
-			Step::Notes => "notes-folder",
-			Step::Mapbox => "mapbox-optional",
-			Step::OpenRouter => "openrouter-optional",
-			Step::Notifications => "notifications-optional",
+			Step::GoogleClient => ("a Google Cloud OAuth client", "google-cloud-oauth-client"),
+			Step::GoogleSignIn => ("Google sign-in", "google-sign-in"),
+			Step::Sync => ("Turso database sync", "database-sync"),
+			Step::Notes => ("a notes folder", "notes-folder"),
+			Step::Mapbox => ("Mapbox", "mapbox-optional"),
+			Step::OpenRouter => ("OpenRouter", "openrouter-optional"),
+			Step::Notifications => ("notifications", "notifications-optional"),
 		};
-		Some(format!("{DOCS}#{anchor}"))
+		Some((label, format!("{DOCS}#{anchor}")))
 	}
 }
 
@@ -416,7 +416,6 @@ pub fn SetupFlow(on_finish: EventHandler<()>) -> Element {
 				li { "Create an OAuth client ID of type " b { "Desktop app" } "." }
 				li { "Copy its client ID and client secret here." }
 			}
-			p { class: "hint", "If your computer already has a client, database sync brought it over and the fields are filled in." }
 			label { r#for: "setup-client-id", "Client ID" }
 			input {
 				id: "setup-client-id",
@@ -550,9 +549,9 @@ pub fn SetupFlow(on_finish: EventHandler<()>) -> Element {
 			}
 		}
 		Step::Notes => rsx! {
-			p { "Choose or create a directory to store the app's markdown notes. It is recommended to use"
+			p { "Choose or create a directory to store the app's markdown notes. It is recommended to use "
 				b { "Syncthing" }
-				"to keep the files in sync."
+				" to keep the files in sync."
 			}
 			p { class: "hint",
 				"Create and share the folder in Syncthing first, then choose it here with Choose folder."
@@ -642,14 +641,15 @@ pub fn SetupFlow(on_finish: EventHandler<()>) -> Element {
 					}
 					h2 { "{step.title()}" }
 					div { class: "client-form setup-body", {body} }
-					if let Some(url) = docs {
-						p { class: "hint",
-							"Detailed instructions: "
+					if let Some((label, url)) = docs {
+						p { class: "hint setup-instructions",
+							"Instructions on how to setup "
 							button {
 								class: "link-button",
 								onclick: move |_| open_link(url.clone()),
-								"docs/setup.md"
+								"{label}"
 							}
+							"."
 						}
 					}
 					if let Some(message) = error() {

@@ -3761,6 +3761,10 @@ textarea {
     margin-top: 4px;
 }
 
+.setup-card .setup-instructions {
+    margin: 16px 0 0;
+}
+
 .setup-ok {
     color: var(--accent);
     font-weight: 600;
