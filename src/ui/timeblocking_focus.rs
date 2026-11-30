@@ -103,7 +103,8 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		.into()
 	};
 	// The whole window, like every other page: nothing behind it is reachable,
-	// so the press and scroll handlers stop input from falling through.
+	// so the press and scroll handlers stop input from falling through. An idle
+	// interaction also keeps covered controls from reacting to hover.
 	mouse_area(
 		container(body)
 			.padding(8)
@@ -120,6 +121,7 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	)
 	.on_press(Message::Ignored)
 	.on_scroll(|_| Message::Ignored)
+	.interaction(mouse::Interaction::Idle)
 	.into()
 }
 
