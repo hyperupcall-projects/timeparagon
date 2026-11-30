@@ -686,7 +686,11 @@ pub fn input<'a>(
 	}
 	content.into()
 }
-fn provider_tabs<'a>(section: InputSection, selected: Provider) -> iced::Element<'a, Message> {
+fn provider_tabs<'a>(
+	section: InputSection,
+	selected: Provider,
+	size: f32,
+) -> iced::Element<'a, Message> {
 	use iced::widget::{button, row, text};
 	let providers: &[Provider] = match section {
 		InputSection::Voice => &[Provider::Whisper, Provider::Ollama, Provider::OpenRouter],
@@ -698,7 +702,7 @@ fn provider_tabs<'a>(section: InputSection, selected: Provider) -> iced::Element
 			Provider::Ollama => "Ollama",
 			Provider::OpenRouter => "OpenRouter",
 		};
-		button(text(label))
+		button(text(label).size(size))
 			.on_press(msg(Action::ProviderTab(section, provider)))
 			.style(if provider == selected {
 				crate::ui::controls::primary
@@ -712,92 +716,92 @@ fn provider_tabs<'a>(section: InputSection, selected: Provider) -> iced::Element
 	.into()
 }
 
+/// The AI section of the settings page, sized and spaced like its other
+/// sections: label-sized text and inputs, and bold subsection titles.
 pub fn settings<'a>(
 	state: &'a State,
 	metrics: &crate::ui::layout::Metrics,
 ) -> iced::Element<'a, Message> {
-	use crate::ui::controls::with_info;
+	use crate::ui::controls::{text_input, with_info};
 	use iced::Fill;
-	use iced::widget::{button, column, text};
+	use iced::widget::{column, text};
 	let settings = &state.config.voice;
 	let voice = &state.inbox.voice;
-	let heading = |label| {
-		text(label).font(iced::Font {
-			weight: iced::font::Weight::Bold,
-			..iced::Font::DEFAULT
-		})
-	};
-	let info = metrics.label();
+	let size = metrics.label();
+	let heading = |label| crate::ui::settings::subsection_title(label, metrics);
+	let label = |label| text(label).size(size);
+	let input = |placeholder: &str, value: &str| text_input(placeholder, value).size(size);
 	let mut token = column![
 		heading("OpenRouter"),
 		with_info(
-			text("API token").width(Fill),
+			label("API token").width(Fill),
 			"Stored privately on this device. Clear and save to remove.",
-			info,
+			size,
 		),
-		crate::ui::controls::text_input("OpenRouter API token", &voice.openrouter_token.0)
+		input("OpenRouter API token", &voice.openrouter_token.0)
 			.secure(true)
 			.on_input(|s| msg(Action::OpenRouterToken(Token(s))))
 			.on_submit(msg(Action::SaveOpenRouterToken)),
-		button("Save token").on_press(msg(Action::SaveOpenRouterToken)),
+		crate::ui::controls::action_button(label("Save token"))
+			.on_press(msg(Action::SaveOpenRouterToken)),
 	]
-	.spacing(6);
+	.spacing(metrics.spacing);
 	if let Some(status) = voice.token_status {
-		token = token.push(text(status).size(12));
+		token = token.push(label(status).style(text::secondary));
 	}
 	let voice_heading: iced::Element<'a, Message> = if voice.voice_tab == Provider::Whisper {
 		with_info(
 			heading("Voice input").width(Fill),
 			"Uses the default microphone via arecord (alsa-utils). Click the microphone again to finish; maximum recording is 2 minutes.",
-			info,
+			size,
 		)
 	} else {
 		heading("Voice input").into()
 	};
 	let mut voice_fields = column![
 		voice_heading,
-		provider_tabs(InputSection::Voice, voice.voice_tab)
+		provider_tabs(InputSection::Voice, voice.voice_tab, size)
 	]
-	.spacing(6);
+	.spacing(metrics.spacing);
 	match voice.voice_tab {
 		Provider::Whisper => {
 			voice_fields = voice_fields.extend([
 				with_info(
-					text("Whisper server URL").width(Fill),
+					label("Whisper server URL").width(Fill),
 					"Optional. Uses the model loaded on the server.",
-					info,
+					size,
 				),
-				crate::ui::controls::text_input("http://server:8080", &settings.whisper_url)
+				input("http://server:8080", &settings.whisper_url)
 					.on_input(|s| msg(Action::WhisperUrl(s)))
 					.into(),
 				with_info(
-					text("whisper.cpp binary").width(Fill),
+					label("whisper.cpp binary").width(Fill),
 					"A name on PATH or a full path.",
-					info,
+					size,
 				),
-				crate::ui::controls::text_input("whisper-cli", &settings.binary)
+				input("whisper-cli", &settings.binary)
 					.on_input(|s| msg(Action::Binary(s)))
 					.into(),
 				with_info(
-					text("Whisper model file").width(Fill),
+					label("Whisper model file").width(Fill),
 					"A ggml .bin file.",
-					info,
+					size,
 				),
-				crate::ui::controls::text_input("/path/to/ggml-base.bin", &settings.whisper_model)
+				input("/path/to/ggml-base.bin", &settings.whisper_model)
 					.on_input(|s| msg(Action::WhisperModel(s)))
 					.into(),
 			]);
 		}
 		Provider::Ollama => {}
 		Provider::OpenRouter => {
-			voice_fields = voice_fields.push(text("Model ID")).push(
-				crate::ui::controls::text_input("provider/model", &settings.voice_openrouter_model)
+			voice_fields = voice_fields.push(label("Model ID")).push(
+				input("provider/model", &settings.voice_openrouter_model)
 					.on_input(|s| msg(Action::OpenRouterModel(InputSection::Voice, s))),
 			);
 		}
 	}
 	if let Some(error) = &voice.error {
-		voice_fields = voice_fields.push(text(error).style(text::danger));
+		voice_fields = voice_fields.push(label(error).style(text::danger));
 	}
 	let image_tab = if settings.image_provider == "openrouter" {
 		Provider::OpenRouter
@@ -806,22 +810,22 @@ pub fn settings<'a>(
 	};
 	let mut image = column![
 		heading("Image input"),
-		provider_tabs(InputSection::Image, image_tab)
+		provider_tabs(InputSection::Image, image_tab, size)
 	]
-	.spacing(6);
+	.spacing(metrics.spacing);
 	if image_tab == Provider::OpenRouter {
-		image = image.push(text("Model ID")).push(
-			crate::ui::controls::text_input("provider/model", &settings.image_openrouter_model)
+		image = image.push(label("Model ID")).push(
+			input("provider/model", &settings.image_openrouter_model)
 				.on_input(|s| msg(Action::OpenRouterModel(InputSection::Image, s))),
 		);
 	} else {
 		image = image.extend([
-			text("Ollama server").into(),
-			crate::ui::controls::text_input("http://localhost:11434", &settings.image_ollama_url)
+			label("Ollama server").into(),
+			input("http://localhost:11434", &settings.image_ollama_url)
 				.on_input(|s| msg(Action::ImageUrl(s)))
 				.into(),
-			text("Ollama image model").into(),
-			crate::ui::controls::text_input("", &settings.image_ollama_model)
+			label("Ollama image model").into(),
+			input("", &settings.image_ollama_model)
 				.on_input(|s| msg(Action::ImageModel(s)))
 				.into(),
 		]);
@@ -835,33 +839,30 @@ pub fn settings<'a>(
 		with_info(
 			heading("Text extraction").width(Fill),
 			"Reads events from typed or pasted text. Voice input always uses the Ollama extraction model.",
-			info,
+			size,
 		),
-		provider_tabs(InputSection::Extraction, extraction_tab)
+		provider_tabs(InputSection::Extraction, extraction_tab, size)
 	]
-	.spacing(6);
+	.spacing(metrics.spacing);
 	if extraction_tab == Provider::OpenRouter {
-		extraction = extraction.push(text("Model ID")).push(
-			crate::ui::controls::text_input(
-				"provider/model",
-				&settings.extraction_openrouter_model,
-			)
-			.on_input(|s| msg(Action::OpenRouterModel(InputSection::Extraction, s))),
+		extraction = extraction.push(label("Model ID")).push(
+			input("provider/model", &settings.extraction_openrouter_model)
+				.on_input(|s| msg(Action::OpenRouterModel(InputSection::Extraction, s))),
 		);
 	} else {
 		extraction = extraction.extend([
-			text("Ollama server").into(),
-			crate::ui::controls::text_input("http://localhost:11434", &settings.ollama_url)
+			label("Ollama server").into(),
+			input("http://localhost:11434", &settings.ollama_url)
 				.on_input(|s| msg(Action::Url(s)))
 				.into(),
-			text("Ollama extraction model").into(),
-			crate::ui::controls::text_input("", &settings.model)
+			label("Ollama extraction model").into(),
+			input("", &settings.model)
 				.on_input(|s| msg(Action::Model(s)))
 				.into(),
 		]);
 	}
 	column![token, voice_fields, image, extraction]
-		.spacing(16)
+		.spacing(metrics.spacing * 2.0)
 		.into()
 }
 

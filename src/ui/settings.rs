@@ -144,9 +144,9 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 					.on_submit(Message::Settings(SettingsMessage::NotesDirectoryApply))
 					.size(metrics.label()),
 				row![
-					button(text("Choose folder").size(metrics.label()))
+					crate::ui::controls::quiet_button(text("Choose folder").size(metrics.label()))
 						.on_press(Message::Settings(SettingsMessage::NotesDirectoryBrowse)),
-					button(text("Apply").size(metrics.label()))
+					crate::ui::controls::action_button(text("Apply").size(metrics.label()))
 						.on_press(Message::Settings(SettingsMessage::NotesDirectoryApply)),
 				]
 				.spacing(metrics.spacing),
@@ -468,7 +468,7 @@ fn subsection_with_info<'a>(
 		.into()
 }
 
-fn subsection_title<'a>(label: &'a str, metrics: &Metrics) -> iced::widget::Text<'a> {
+pub(crate) fn subsection_title<'a>(label: &'a str, metrics: &Metrics) -> iced::widget::Text<'a> {
 	text(label).size(metrics.label() + 1.0).font(iced::Font {
 		weight: iced::font::Weight::Bold,
 		..iced::Font::DEFAULT
