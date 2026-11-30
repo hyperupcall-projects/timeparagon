@@ -1262,7 +1262,8 @@ fn the_notepad_is_first_under_more() {
 }
 
 /// More reads top to bottom as Notepad, Habits and Notes, People, Travel and
-/// Brain dump, then Routines and Alarms, and every tile stays inside the window.
+/// Brain dump, Routines and Alarms, then About, and every tile stays inside the
+/// window.
 #[test]
 fn the_more_menu_is_laid_out_in_rows_of_tiles() {
 	for width in WIDTHS {
@@ -1276,6 +1277,7 @@ fn the_more_menu_is_laid_out_in_rows_of_tiles() {
 			vec![at("People")],
 			vec![at("Travel"), at("Brain dump")],
 			vec![at("Routines"), at("Alarms")],
+			vec![at("About")],
 		];
 		for pair in rows.windows(2) {
 			let bottom = pair[0].iter().map(|b| b.y + b.height).fold(0.0, f32::max);

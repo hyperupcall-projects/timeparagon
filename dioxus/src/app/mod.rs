@@ -23,8 +23,8 @@ use crate::plan::{PlanView, TaskTab};
 #[cfg(target_os = "android")]
 use crate::widget;
 use crate::{
-	DayNav, Page, Pick, PlanNav, SCROLL_SCRIPT, SleepTimer, ViewTab, agenda, ai_input, alarms,
-	calendar_data, calendar_gestures, create, css_color, day, day_steps, editor, habits,
+	DayNav, Page, Pick, PlanNav, SCROLL_SCRIPT, SleepTimer, ViewTab, about, agenda, ai_input,
+	alarms, calendar_data, calendar_gestures, create, css_color, day, day_steps, editor, habits,
 	linked_event, merged_log, month_picker, more, nav_icon, nav_tab, notes, people, reminders,
 	schedule, scratch, search, setup, sleep, style, task_list, time_block_modal, timeline, travel,
 	warnings,

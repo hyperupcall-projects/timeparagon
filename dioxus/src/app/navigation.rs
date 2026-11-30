@@ -28,6 +28,7 @@ pub(super) struct Panels {
 	pub show_alarms: Signal<bool>,
 	pub show_travel: Signal<bool>,
 	pub show_log: Signal<bool>,
+	pub show_about: Signal<bool>,
 	pub note_opening: Signal<Option<String>>,
 	pub create_range: Signal<Option<calendar_gestures::TimeRange>>,
 }
@@ -82,6 +83,7 @@ pub(super) fn use_panels() -> Panels {
 	let show_alarms = use_signal(|| false);
 	let show_travel = use_signal(|| false);
 	let show_log = use_signal(|| false);
+	let show_about = use_signal(|| false);
 	let note_opening = use_signal(|| None::<String>);
 	let create_range = use_signal(|| None::<calendar_gestures::TimeRange>);
 	use_context_provider(|| notes::NoteOpening(note_opening));
@@ -98,6 +100,7 @@ pub(super) fn use_panels() -> Panels {
 		show_alarms,
 		show_travel,
 		show_log,
+		show_about,
 		note_opening,
 		create_range,
 	}
@@ -171,6 +174,7 @@ pub(super) fn Topbar() -> Element {
 		mut show_more,
 		show_travel,
 		show_log,
+		show_about,
 		..
 	} = use_context::<Panels>();
 	let mut open_settings = move || {
@@ -192,6 +196,7 @@ pub(super) fn Topbar() -> Element {
 		|| show_notes()
 		|| show_travel()
 		|| show_log()
+		|| show_about()
 		|| show_scratch().is_some();
 	let task_tabs = TaskTab::ALL.into_iter().map(|tab| {
 		let mut task_tab = task_tab;

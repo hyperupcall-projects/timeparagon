@@ -150,6 +150,7 @@ mod tests {
 			"Brain dump",
 			"Alarms",
 			"Logs",
+			"About",
 		] {
 			let wanted = format!(">{label}<");
 			let found = html[from..]
@@ -157,8 +158,8 @@ mod tests {
 				.unwrap_or_else(|| panic!("{label}: {html}"));
 			from += found + wanted.len();
 		}
-		assert_eq!(html.matches("more-badge").count(), 8, "{html}");
-		assert_eq!(html.matches("more-tile-wide").count(), 4, "{html}");
+		assert_eq!(html.matches("more-badge").count(), 9, "{html}");
+		assert_eq!(html.matches("more-tile-wide").count(), 3, "{html}");
 	}
 
 	#[test]

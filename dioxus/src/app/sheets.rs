@@ -172,6 +172,7 @@ pub(super) fn AuxiliarySheets() -> Element {
 		mut show_alarms,
 		mut show_travel,
 		mut show_log,
+		mut show_about,
 		note_opening,
 		..
 	} = use_context::<Panels>();
@@ -223,6 +224,7 @@ pub(super) fn AuxiliarySheets() -> Element {
 						Item::BrainDump => show_scratch.set(Some(scratch::Page::BrainDump)),
 						Item::Alarms => show_alarms.set(true),
 						Item::Logs => show_log.set(true),
+						Item::About => show_about.set(true),
 						// The phone's More menu has no routines tile.
 						Item::Routines => {}
 					}
@@ -291,6 +293,7 @@ pub(super) fn AuxiliarySheets() -> Element {
 			on_place: snapshot.as_ref().map(|_| begin_alarm),
 			on_close: move |_| show_alarms.set(false),
 		} }
+		if show_about() { about::AboutSheet { on_close: move |()| show_about.set(false) } }
 		alarms::AlarmEditor { config }
 	}
 }

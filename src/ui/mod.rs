@@ -4,6 +4,7 @@
 //! space the window actually has rather than from a guess made at startup.
 //! That is what lets the same code look deliberate at 180px and at 900px.
 
+mod about;
 pub mod alarms;
 mod anchored_menu;
 pub mod brain_dump;
@@ -342,6 +343,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 			(Screen::Notes, _) => notes::view(state, &metrics),
 			(Screen::People, _) => people::view(state, &metrics),
 			(Screen::Alarms, _) => alarms::view(state, &metrics),
+			(Screen::About, _) => about::view(&metrics),
 			(Screen::Notepad, _) => notepad::view(state, &metrics),
 			(Screen::BrainDump, _) => brain_dump::view(state, &metrics),
 			(Screen::Overdue, _) => inbox::overdue(state, &main_metrics),
@@ -615,7 +617,7 @@ pub fn plan_view_label(state: &State) -> &'static str {
 pub const TASKS_LABELS: [&str; 4] = ["Unfinished", "Inbox", "Today", "Backlog"];
 
 /// The destinations kept inside the More menu.
-pub const MORE_LABELS: [&str; 8] = [
+pub const MORE_LABELS: [&str; 9] = [
 	"Notepad",
 	"Habits",
 	"Notes",
@@ -624,6 +626,7 @@ pub const MORE_LABELS: [&str; 8] = [
 	"Brain dump",
 	"Routines",
 	"Alarms",
+	"About",
 ];
 
 /// A little breathing room between the menu and the top of the window.
@@ -781,6 +784,7 @@ pub(crate) fn tabs<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 				| Screen::BrainDump
 				| Screen::Routines
 				| Screen::Alarms
+				| Screen::About
 		);
 
 	let left: Element<'a, Message> = if fit.folded {

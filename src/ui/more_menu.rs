@@ -80,6 +80,7 @@ fn screen(item: Item) -> Option<Screen> {
 		Item::BrainDump => Some(Screen::BrainDump),
 		Item::Routines => Some(Screen::Routines),
 		Item::Alarms => Some(Screen::Alarms),
+		Item::About => Some(Screen::About),
 		Item::Logs => None,
 	}
 }

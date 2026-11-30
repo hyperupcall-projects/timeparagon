@@ -17,27 +17,29 @@ pub enum Item {
 	Routines,
 	Alarms,
 	Logs,
+	About,
 }
 
 /// The desktop's tiles, top to bottom. A row of one fills the menu's width.
 /// Its logs are at the bottom left of the panel instead.
-pub const ROWS: [&[Item]; 5] = [
+pub const ROWS: [&[Item]; 6] = [
 	&[Item::Notepad],
 	&[Item::Habits, Item::Notes],
 	&[Item::People],
 	&[Item::Travel, Item::BrainDump],
 	&[Item::Routines, Item::Alarms],
+	&[Item::About],
 ];
 
 /// The phone's tiles: the desktop's without routines, which the phone does
-/// not have, then the logs.
+/// not have, then the logs beside About.
 pub const PHONE_ROWS: [&[Item]; 6] = [
 	ROWS[0],
 	ROWS[1],
 	ROWS[2],
 	ROWS[3],
 	&[Item::Alarms],
-	&[Item::Logs],
+	&[Item::Logs, Item::About],
 ];
 
 /// One stroke of a picture, on a 24-unit square with y pointing down.
@@ -81,6 +83,7 @@ impl Item {
 			Self::Routines => "Routines",
 			Self::Alarms => "Alarms",
 			Self::Logs => "Logs",
+			Self::About => "About",
 		}
 	}
 
@@ -96,6 +99,7 @@ impl Item {
 			Self::Routines => "routines",
 			Self::Alarms => "alarms",
 			Self::Logs => "logs",
+			Self::About => "about",
 		}
 	}
 
@@ -111,6 +115,7 @@ impl Item {
 			Self::Routines => (0x43_38_CA, 0x81_8C_F8),
 			Self::Alarms => (0xC5_30_30, 0xFC_81_81),
 			Self::Logs => (0x4A_55_68, 0xA0_AE_C0),
+			Self::About => (0xC0_56_21, 0xF6_AD_55),
 		};
 		let rgb: u32 = if dark { night } else { light };
 		Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
@@ -128,6 +133,7 @@ impl Item {
 			Self::Routines => ROUTINES,
 			Self::Alarms => ALARMS,
 			Self::Logs => LOGS,
+			Self::About => ABOUT,
 		}
 	}
 }
@@ -302,6 +308,17 @@ const LOGS: &[Shape] = &[
 	Shape::Lines(&[(9.5, 18.0), (20.0, 18.0)]),
 ];
 
+/// A lowercase i in a circle.
+const ABOUT: &[Shape] = &[
+	Shape::Circle {
+		x: 12.0,
+		y: 12.0,
+		radius: 9.0,
+	},
+	Shape::Lines(&[(12.0, 11.0), (12.0, 16.5)]),
+	Shape::Lines(&[(12.0, 7.5), (12.0, 7.6)]),
+];
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -323,6 +340,7 @@ mod tests {
 				Item::BrainDump,
 				Item::Alarms,
 				Item::Logs,
+				Item::About,
 			]
 		);
 		assert!(!ROWS.iter().any(|row| row.contains(&Item::Logs)));
@@ -342,6 +360,7 @@ mod tests {
 				Item::BrainDump,
 				Item::Routines,
 				Item::Alarms,
+				Item::About,
 			]
 		);
 		assert!(!PHONE_ROWS.iter().any(|row| row.contains(&Item::Routines)));

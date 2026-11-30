@@ -4122,3 +4122,40 @@ textarea {
 .ai-task-details .sheet-check { display: flex; }
 .ai-debug { z-index: 100; }
 .ai-debug-log { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; padding: 12px; max-height: 55dvh; font-size: 12px; user-select: text; }
+
+.about-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.about-name {
+    margin: 0;
+    font-size: 20px;
+}
+
+.about-description {
+    margin: 0;
+    color: var(--muted);
+}
+
+.about-details {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 12px;
+    margin: 8px 0 0;
+}
+
+.about-details dt {
+    color: var(--muted);
+}
+
+.about-details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.about-details .link-button {
+    text-align: start;
+    overflow-wrap: anywhere;
+}

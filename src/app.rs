@@ -144,6 +144,8 @@ pub enum Screen {
 	People,
 	/// Pending alarms, with an action to cancel each one.
 	Alarms,
+	/// The app's name, version, author and source code.
+	About,
 	Settings,
 }
 
