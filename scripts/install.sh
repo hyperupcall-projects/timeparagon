@@ -105,15 +105,11 @@ fi
 # Locate the complete Chromium runtime (resources, locales and shared libraries).
 cef_runtime=${TIMEPARAGON_CEF_DIR:-${CEF_PATH:-}}
 if [ -z "$cef_runtime" ]; then
-    # Cargo supports both the legacy crate-hash and the newer crate/hash layout.
-    for candidate in \
-        "$repo_root"/target/debug/build/cef-dll-sys/*/out/cef_linux_* \
-        "$repo_root"/target/debug/build/cef-dll-sys-*/out/cef_linux_*; do
-        if [ -f "$candidate/libcef.so" ]; then
-            cef_runtime=$candidate
-            break
-        fi
-    done
+    # build.rs records the runtime the binary was linked against in its
+    # RUNPATH. target/ can also hold runtimes from older CEF versions, which
+    # would fail at startup, so don't search for one.
+    cef_runtime=$(readelf -d "$built" | sed -n 's/.*(RUNPATH).*\[\(.*\)\]$/\1/p' \
+        | tr ':' '\n' | grep '/cef-dll-sys' | head -n 1) || true
 fi
 if [ -z "$cef_runtime" ] || [ ! -f "$cef_runtime/libcef.so" ]; then
     echo "install.sh: Chromium runtime not found; build first or set TIMEPARAGON_CEF_DIR" >&2

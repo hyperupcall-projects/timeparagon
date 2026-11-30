@@ -67,7 +67,7 @@ version = "0.8"
 optional = true
 
 [dependencies.cef]
-version = "145"
+version = "158"
 optional = true
 default-features = false
 

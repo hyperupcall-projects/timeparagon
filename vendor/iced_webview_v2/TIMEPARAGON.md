@@ -1,5 +1,10 @@
 Vendored from iced_webview_v2 0.1.12 (Apache-2.0), https://github.com/franzos/iced_webview_v2.
 
+Depends on `cef` 158 instead of upstream's 145. CEF 158's build script uses
+download-cef 3.0.1, which can read the CEF CDN's index now that it is over
+10 MiB; older releases fail to build. The engine compiled unchanged, and
+`map_render_probe` (with and without `--concurrent`) passed on Wayland.
+
 Local changes: keep GPU/WebGL enabled for Mapbox GL JS; locate installed CEF resources beside the executable or via TIMEPARAGON_CEF_DIR.
 Use the parent app’s Wayland-only Iced configuration while enabling the shader renderer. Declare unpublished backend cfg names for check-cfg.
 Input fixes: focus Chromium on click; send composed CHAR events for text entry; preserve held mouse-button flags for map panning and forward releases outside the widget.

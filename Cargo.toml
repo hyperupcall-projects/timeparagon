@@ -35,7 +35,7 @@ iced_runtime = "0.14"
 # The renderer-agnostic data layer, shared with the Dioxus app.
 timeparagon-core = { path = "core" }
 # Direct dependency exposes CEF runtime metadata to build.rs for loader paths.
-cef-dll-sys = { version = "145", default-features = false }
+cef-dll-sys = { version = "158", default-features = false }
 iced_webview = { package = "iced_webview_v2", path = "vendor/iced_webview_v2", default-features = false, features = ["cef"] }
 log = "0.4.35"
 linkify = "0.12.0"
