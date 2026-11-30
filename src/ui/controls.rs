@@ -1339,7 +1339,7 @@ where
 }
 
 /// How wide a vertical scrollbar is drawn.
-const SCROLLBAR_WIDTH: f32 = 10.0;
+const SCROLLBAR_WIDTH: f32 = 6.0;
 /// The gap between a vertical scrollbar and the content it scrolls.
 const SCROLLBAR_SPACING: f32 = 4.0;
 /// The width a vertical scrollbar takes from its content while it is shown.
@@ -1366,7 +1366,13 @@ pub fn scrollable<'a, M: 'a>(
 pub fn overlaid_scrollable<'a, M: 'a>(
 	content: impl Into<Element<'a, M>>,
 ) -> iced::widget::scrollable::Scrollable<'a, M, Theme, iced::Renderer> {
-	iced::widget::scrollable(content).style(scrollable_style)
+	iced::widget::scrollable(content)
+		.direction(iced::widget::scrollable::Direction::Vertical(
+			iced::widget::scrollable::Scrollbar::new()
+				.width(SCROLLBAR_WIDTH)
+				.scroller_width(SCROLLBAR_WIDTH),
+		))
+		.style(scrollable_style)
 }
 
 /// A header above a [`scrollable`] whose right edge moves in with the list's
