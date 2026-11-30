@@ -1,5 +1,5 @@
-//! One time block as a page: a Pomodoro clock, its tasks with their timers, and
-//! a timeline that fits the window.
+//! One time block as a page: a Pomodoro that runs with work, its tasks with
+//! their timers, and a timeline that fits the window.
 use super::layout::Metrics;
 use crate::app::{EventMessage, TaskMessage};
 use crate::calendar::time_format::TimeFormat;
@@ -45,12 +45,6 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let narrow = metrics.size.width < NARROW_BELOW;
 	let short = metrics.size.height < SHORT_BELOW;
 	let body: Element<'a, Message> = if let Some(block) = block {
-		let dump_day = block.start.date_naive();
-		let dump_label = if state.config.brain_dump.get(dump_day).is_some() {
-			"Brain dump"
-		} else {
-			"Add brain dump"
-		};
 		let header = column![
 			row![
 				text(block.title.clone())
@@ -74,19 +68,14 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 				.size(13)
 				.style(text::secondary)
 				.width(Fill),
-				button(text(dump_label).size(12))
-					.padding([2, 6])
-					.on_press(Message::BrainDump(crate::brain_dump::Action::Open(
-						dump_day,
-					)))
-					.style(crate::ui::controls::ghost),
+				distraction_summary(state, block),
 			]
+			.spacing(4)
 			.align_y(iced::Center),
 		]
 		.spacing(2);
-		let mut body = column![header, pomodoro(state, narrow)].spacing(8);
+		let mut body = column![header, toolbar(state, block, narrow)].spacing(8);
 		body = body.push(task_list(state, block, metrics, narrow, short));
-		body = body.push(distractions(state, block));
 		let block_id = block.id.clone();
 		let schedule = responsive(move |size| {
 			let block = state
@@ -134,85 +123,103 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	.into()
 }
 
-/// One app-wide clock: changing blocks does not create competing timers.
-fn pomodoro(state: &State, narrow: bool) -> Element<'_, Message> {
-	let timer = &state.config.pomodoro;
-	let on_break = timer.phase == crate::pomodoro::Phase::Break;
-	let clock = text(format!(
-		"{} · {}",
-		if on_break { "Break" } else { "Work" },
-		task_work::clock(timer.remaining)
-	))
-	.size(18);
-	let mut controls = row![
-		button(
-			text(if timer.running() {
-				"Stop Pomodoro"
-			} else {
-				"Start Pomodoro"
-			})
-			.size(13)
-		)
-		.on_press(msg(crate::focus::Action::PomodoroToggle))
-		.style(if timer.running() {
-			crate::ui::controls::danger
-		} else {
-			crate::ui::controls::primary
-		})
-	]
-	.spacing(4)
-	.align_y(iced::Center);
-	if !timer.fresh() {
-		controls = controls.push(
-			button(text("Reset").size(13))
-				.on_press(msg(crate::focus::Action::PomodoroReset))
-				.style(crate::ui::controls::ghost),
-		);
-	}
-	let top: Element<'_, Message> = if narrow {
-		column![clock, controls].spacing(6).into()
+/// The Pomodoro, with the block's two quick notes beside it: what distracted
+/// you, and the day's brain dump.
+fn toolbar<'a>(state: &'a State, block: &'a Event, narrow: bool) -> Element<'a, Message> {
+	let dump_day = block.start.date_naive();
+	let dump_label = if state.config.brain_dump.get(dump_day).is_some() {
+		"Brain dump"
 	} else {
-		row![clock.width(Fill), controls]
+		"Add brain dump"
+	};
+	let actions = row![
+		button(text("I got distracted").size(13))
+			.on_press(msg(crate::focus::Action::OpenDistraction))
+			.style(crate::ui::controls::secondary),
+		button(text(dump_label).size(13))
+			.on_press(Message::BrainDump(crate::brain_dump::Action::Open(
+				dump_day
+			)))
+			.style(crate::ui::controls::secondary),
+	]
+	.spacing(6);
+	if narrow {
+		column![pomodoro(state), actions.wrap().vertical_spacing(6)]
+			.spacing(6)
+			.into()
+	} else {
+		row![pomodoro(state), actions]
 			.spacing(8)
 			.align_y(iced::Center)
 			.into()
-	};
-	let detail: Element<'_, Message> = if timer.fresh() {
-		let mut lengths = row![].spacing(12);
-		for (work, minutes, label) in [
-			(true, timer.work_minutes, "Work"),
-			(false, timer.break_minutes, "Break"),
-		] {
-			lengths = lengths.push(
-				row![
-					text(format!("{label}: {minutes}m"))
-						.size(12)
-						.style(text::secondary),
-					button(text("−").size(13))
-						.padding([0, 7])
-						.style(crate::ui::controls::ghost)
-						.on_press(msg(crate::focus::Action::PomodoroMinutes(work, -1))),
-					button(text("+").size(13))
-						.padding([0, 7])
-						.style(crate::ui::controls::ghost)
-						.on_press(msg(crate::focus::Action::PomodoroMinutes(work, 1))),
-				]
-				.align_y(iced::Center),
-			);
+	}
+}
+
+/// One app-wide clock that runs with work: starting any task starts a work
+/// interval, stopping it pauses, and breaks come round by themselves. Its
+/// lengths live behind the gear.
+fn pomodoro(state: &State) -> Element<'_, Message> {
+	use crate::pomodoro::Phase;
+	let timer = &state.config.pomodoro;
+	let now = state
+		.work_tracking
+		.work_now
+		.unwrap_or_else(crate::clock::utc_now);
+	let working = state.config.task_work.active().is_some();
+	let on_break = timer.running() && timer.phase == Phase::Break;
+	// Work that has started but not yet been seen by the clock still counts.
+	let fresh = !working && timer.resumes_fresh(now);
+	let (label, remaining, total) = if on_break {
+		("Break", timer.remaining, timer.duration())
+	} else if working || timer.running() {
+		let total = u64::from(timer.work_minutes.clamp(1, 180)) * 60;
+		if timer.resumes_fresh(now) {
+			("Work", total, total)
+		} else {
+			("Work", timer.remaining, total)
 		}
-		lengths.wrap().into()
+	} else if fresh {
+		let total = u64::from(timer.work_minutes.clamp(1, 180)) * 60;
+		("Pomodoro", total, total)
 	} else {
-		let spent = 1.0 - timer.remaining as f32 / timer.duration().max(1) as f32;
+		("Paused", timer.remaining, timer.duration())
+	};
+	let active = on_break || working || timer.running();
+	let phase = text(label)
+		.size(12)
+		.font(iced::Font {
+			weight: iced::font::Weight::Bold,
+			..iced::Font::default()
+		})
+		.style(if on_break {
+			text::success
+		} else if active {
+			text::primary
+		} else {
+			text::secondary
+		});
+	let clock = text(format!("{}:{:02}", remaining / 60, remaining % 60))
+		.size(16)
+		.style(if active {
+			text::default
+		} else {
+			text::secondary
+		});
+	let progress: Element<'_, Message> = if active || !fresh {
+		let spent = 1.0 - remaining as f32 / total.max(1) as f32;
 		progress_bar(0.0..=1.0, spent.clamp(0.0, 1.0))
 			.girth(4)
+			.length(Fill)
 			.style(move |theme: &Theme| {
 				let p = theme.extended_palette();
 				progress_bar::Style {
 					background: crate::ui::controls::edge_color(theme).into(),
 					bar: if on_break {
 						p.success.base.color
-					} else {
+					} else if active {
 						p.primary.base.color
+					} else {
+						p.background.strong.color
 					}
 					.into(),
 					border: iced::Border {
@@ -222,12 +229,143 @@ fn pomodoro(state: &State, narrow: bool) -> Element<'_, Message> {
 				}
 			})
 			.into()
+	} else {
+		text("Starts with your next task")
+			.size(11)
+			.style(text::secondary)
+			.width(Fill)
+			.wrapping(text::Wrapping::None)
+			.into()
 	};
-	container(column![top, detail].spacing(6))
-		.padding([8, 10])
+	let mut line = row![phase, clock, container(progress).width(Fill).center_y(Fill)]
+		.spacing(8)
+		.height(24)
+		.align_y(iced::Center);
+	if on_break {
+		line = line.push(
+			button(text("Skip break").size(12))
+				.padding([2, 6])
+				.on_press(msg(crate::focus::Action::SkipBreak))
+				.style(crate::ui::controls::ghost),
+		);
+	}
+	let open = state.work_tracking.pomodoro_menu;
+	line = line.push(iced::widget::tooltip(
+		button(canvas(Gear).width(14).height(14))
+			.padding(4)
+			.on_press(msg(crate::focus::Action::PomodoroMenu(!open)))
+			.style(crate::ui::controls::ghost),
+		text("Pomodoro settings").size(12),
+		iced::widget::tooltip::Position::Bottom,
+	));
+	let card = container(line)
+		.padding(iced::Padding {
+			top: 3.0,
+			right: 4.0,
+			bottom: 3.0,
+			left: 10.0,
+		})
 		.width(Fill)
-		.style(crate::ui::controls::card_surface)
+		.style(crate::ui::controls::card_surface);
+	super::anchored_menu::anchored_menu(
+		card,
+		pomodoro_settings(timer),
+		open,
+		msg(crate::focus::Action::PomodoroMenu(false)),
+	)
+}
+
+/// How long work and breaks last, and a way to start over.
+fn pomodoro_settings(timer: &crate::pomodoro::Pomodoro) -> Element<'_, Message> {
+	let length = |label: &'static str, minutes: u32, work: bool| {
+		let step = |sign: &'static str, delta: i32| {
+			button(text(sign).size(14).center())
+				.width(28)
+				.padding([1, 0])
+				.style(crate::ui::controls::secondary)
+				.on_press(msg(crate::focus::Action::PomodoroMinutes(work, delta)))
+		};
+		row![
+			text(label).size(13).width(Fill),
+			step("−", -1),
+			text(format!("{minutes} min"))
+				.size(13)
+				.width(56)
+				.align_x(iced::Center),
+			step("+", 1),
+		]
+		.spacing(4)
+		.align_y(iced::Center)
+	};
+	let mut body = column![
+		text("POMODORO").size(10).style(text::secondary),
+		length("Work", timer.work_minutes, true),
+		length("Break", timer.break_minutes, false),
+	]
+	.spacing(8);
+	if !timer.fresh() {
+		body = body.push(
+			button(text("Restart work interval").size(12))
+				.padding([2, 6])
+				.on_press(msg(crate::focus::Action::PomodoroReset))
+				.style(crate::ui::controls::ghost),
+		);
+	}
+	container(body)
+		.padding(10)
+		.width(Fill)
+		.style(crate::ui::controls::surface)
 		.into()
+}
+
+/// A gear, drawn so it does not depend on the installed fonts.
+struct Gear;
+
+impl canvas::Program<Message> for Gear {
+	type State = ();
+
+	fn draw(
+		&self,
+		_state: &(),
+		renderer: &iced::Renderer,
+		theme: &Theme,
+		bounds: Rectangle,
+		_cursor: mouse::Cursor,
+	) -> Vec<Geometry> {
+		let mut frame = Frame::new(renderer, bounds.size());
+		let size = bounds.width.min(bounds.height);
+		let center = Point::new(bounds.width / 2.0, bounds.height / 2.0);
+		let outer = size * 0.5;
+		let inner = size * 0.36;
+		let teeth = Path::new(|builder| {
+			for i in 0..32 {
+				let angle = (i as f32 - 0.5) * std::f32::consts::TAU / 32.0;
+				let radius = if i % 4 < 2 { outer } else { inner };
+				let point = Point::new(
+					center.x + radius * angle.cos(),
+					center.y + radius * angle.sin(),
+				);
+				if i == 0 {
+					builder.move_to(point);
+				} else {
+					builder.line_to(point);
+				}
+			}
+			builder.close();
+		});
+		let color = theme
+			.extended_palette()
+			.background
+			.base
+			.text
+			.scale_alpha(0.7);
+		frame.fill(&teeth, color);
+		frame.fill(
+			&Path::circle(center, size * 0.16),
+			theme.extended_palette().background.weak.color,
+		);
+		vec![frame.into_geometry()]
+	}
 }
 
 /// The block's tasks at a glance: tick one off, see actual against planned
@@ -379,8 +517,16 @@ fn task_line<'a>(
 	let action: Element<'a, Message> = if task.completed {
 		Space::new().width(ACTION_WIDTH).into()
 	} else {
-		let on_break = state.config.pomodoro.running()
-			&& state.config.pomodoro.phase == crate::pomodoro::Phase::Break;
+		let timer = &state.config.pomodoro;
+		let on_break = timer.running() && timer.phase == crate::pomodoro::Phase::Break;
+		// On a break, the task the break interrupted is still the one under
+		// way: stopping it keeps the break from going back to it.
+		let queued = on_break
+			&& timer
+				.target
+				.as_ref()
+				.is_some_and(|target| target.task_key == key);
+		let running = running || queued;
 		let mut control = button(
 			text(if running {
 				"Stop"
@@ -487,34 +633,23 @@ fn title_text<'a>(
 	}
 }
 
-/// What the block has lost to distractions, and a quick way to add to it.
-fn distractions<'a>(state: &'a State, block: &'a Event) -> Element<'a, Message> {
+/// What the block has lost to distractions, with a way to take the last back.
+fn distraction_summary<'a>(state: &'a State, block: &'a Event) -> Element<'a, Message> {
 	let (count, minutes) = state.config.task_work.distracted(&tb::block_key(block));
 	let summary = match count {
-		0 => "No distractions".to_owned(),
+		0 => return Space::new().width(0.0).height(0.0).into(),
 		1 => format!("Distracted {minutes}m · once"),
 		count => format!("Distracted {minutes}m · {count} times"),
 	};
-	let mut line = row![text(summary).size(13).style(text::secondary).width(Fill)]
-		.spacing(4)
-		.align_y(iced::Center);
-	if count > 0 {
-		line = line.push(
-			button(text("Undo").size(13))
-				.on_press(msg(crate::focus::Action::UndoDistraction))
-				.style(crate::ui::controls::ghost),
-		);
-	}
-	container(
-		line.push(
-			button(text("I got distracted").size(13))
-				.on_press(msg(crate::focus::Action::OpenDistraction))
-				.style(crate::ui::controls::secondary),
-		),
-	)
-	.padding([6, 10])
-	.width(Fill)
-	.style(crate::ui::controls::card_surface)
+	row![
+		text(summary).size(12).style(text::secondary),
+		button(text("Undo").size(12))
+			.padding([1, 6])
+			.on_press(msg(crate::focus::Action::UndoDistraction))
+			.style(crate::ui::controls::ghost),
+	]
+	.spacing(2)
+	.align_y(iced::Center)
 	.into()
 }
 

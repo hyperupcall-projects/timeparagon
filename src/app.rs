@@ -2087,6 +2087,11 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 	if state.work_tracking.session_edit.is_some() {
 		return escape(Message::WorkTracking(crate::focus::Action::CloseSession));
 	}
+	if state.timeblocking.focus.is_some() && state.work_tracking.pomodoro_menu {
+		return escape(Message::WorkTracking(crate::focus::Action::PomodoroMenu(
+			false,
+		)));
+	}
 	if state.timeblocking.focus.is_some() {
 		// A task opened from the view closes before the view does.
 		return escape(if state.calendar.open_event.is_some() {

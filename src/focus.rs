@@ -12,8 +12,13 @@ pub enum Action {
 	StartWork(String),
 	StopWork(String),
 	WorkTick,
-	PomodoroToggle,
+	/// End the break now and go back to work.
+	SkipBreak,
+	/// Show or hide the Pomodoro's settings.
+	PomodoroMenu(bool),
+	/// Start the Pomodoro over on a fresh work interval.
 	PomodoroReset,
+	/// Lengthen or shorten work (true) or breaks (false) by this many minutes.
 	PomodoroMinutes(bool, i32),
 	/// Open the editor for the work session at this index in the log.
 	EditSession(usize),
@@ -43,74 +48,42 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		Action::WorkTick => {
 			let now = crate::clock::utc_now();
 			state.work_tracking.work_now = Some(now);
-			if advance_pomodoro(state, now) {
+			// Work can also stop elsewhere, as when its task is completed.
+			if sync_pomodoro(state, now) {
 				return crate::app::queue_save(state);
 			}
 			return Task::none();
 		}
-		Action::PomodoroToggle => {
+		Action::SkipBreak => {
 			let now = crate::clock::utc_now();
 			advance_pomodoro(state, now);
-			if state.config.pomodoro.running() {
-				// The task stops with the clock and is what the next Start resumes.
-				if let Some(active) = state.config.task_work.active() {
-					state.config.pomodoro.target = Some(active.clone());
-				}
-				state.config.pomodoro.running_since = None;
-				state.config.task_work.stop_all(now);
-			} else {
-				let current = state
-					.timeblocking
-					.focus
-					.as_deref()
-					.and_then(|id| state.calendar.event(id))
-					.and_then(|block| current_task(state, block))
-					.map(|task| resume_target(state, task, now));
-				let eligible: std::collections::HashSet<_> = state
-					.calendar
-					.events
-					.iter()
-					.filter(|e| e.is_task() && task_status(e) == TaskStatus::Active)
-					.map(task_key)
-					.collect();
-				let timer = &mut state.config.pomodoro;
-				timer.running_since = Some(now);
-				if let Some(next) = current.or_else(|| state.config.task_work.active().cloned()) {
-					timer.target = Some(next);
-				}
-				if timer.phase == crate::pomodoro::Phase::Work {
-					timer.resume_task(&mut state.config.task_work, now, |key| {
-						eligible.contains(key)
-					});
-				} else {
-					state.config.task_work.stop_all(now);
-				}
-			}
+			let eligible = eligible_tasks(state);
+			state
+				.config
+				.pomodoro
+				.skip_break(&mut state.config.task_work, now, |key| {
+					eligible.contains(key)
+				});
 			state.work_tracking.work_now = Some(now);
 			return crate::app::queue_save(state);
+		}
+		Action::PomodoroMenu(open) => {
+			state.work_tracking.pomodoro_menu = open;
+			return Task::none();
 		}
 		Action::PomodoroReset => {
 			let now = crate::clock::utc_now();
 			advance_pomodoro(state, now);
-			if state.config.pomodoro.running() {
-				state.config.task_work.stop_all(now);
-			}
 			state.config.pomodoro.reset();
+			// Work under way carries on, on a fresh interval.
+			sync_pomodoro(state, now);
+			state.work_tracking.pomodoro_menu = false;
 			return crate::app::queue_save(state);
 		}
 		Action::PomodoroMinutes(work, delta) => {
-			let timer = &mut state.config.pomodoro;
-			if timer.fresh() {
-				let minutes = if work {
-					&mut timer.work_minutes
-				} else {
-					&mut timer.break_minutes
-				};
-				*minutes = (i64::from(*minutes) + i64::from(delta)).clamp(1, 180) as u32;
-				timer.remaining = timer.duration();
-				return crate::app::queue_save(state);
-			}
-			return Task::none();
+			advance_pomodoro(state, crate::clock::utc_now());
+			state.config.pomodoro.change_minutes(work, delta);
+			return crate::app::queue_save(state);
 		}
 		Action::EditSession(index) => {
 			let Some(session) = state.config.task_work.sessions.get(index) else {
@@ -282,6 +255,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				.task_work
 				.start(task_key(task), task.title.clone(), block, now);
 			state.config.pomodoro.target = state.config.task_work.active().cloned();
+			sync_pomodoro(state, now);
 			state.work_tracking.work_now = Some(now);
 			return crate::app::queue_save(state);
 		}
@@ -300,6 +274,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				{
 					state.config.pomodoro.target = None;
 				}
+				sync_pomodoro(state, now);
 				state.work_tracking.work_now = Some(now);
 				return crate::app::queue_save(state);
 			}
@@ -351,20 +326,46 @@ fn focused_block_key(state: &State) -> Option<String> {
 	state.calendar.event(id).map(block_key)
 }
 
-pub(crate) fn advance_pomodoro(state: &mut State, now: chrono::DateTime<chrono::Utc>) -> bool {
-	let eligible: std::collections::HashSet<_> = state
+/// Tasks that can still be worked on, by their work log key.
+fn eligible_tasks(state: &State) -> std::collections::HashSet<String> {
+	state
 		.calendar
 		.events
 		.iter()
 		.filter(|e| e.is_task() && task_status(e) == TaskStatus::Active)
 		.map(task_key)
-		.collect();
+		.collect()
+}
+
+pub(crate) fn advance_pomodoro(state: &mut State, now: chrono::DateTime<chrono::Utc>) -> bool {
+	let eligible = eligible_tasks(state);
 	state
 		.config
 		.pomodoro
 		.advance(&mut state.config.task_work, now, |key| {
 			eligible.contains(key)
 		})
+}
+
+/// Bring the clock up to `now`, then keep it in step with work: a work
+/// interval runs exactly while a task is being worked on, and work started
+/// during a break ends the break. Whether anything worth saving changed.
+pub(crate) fn sync_pomodoro(state: &mut State, now: chrono::DateTime<chrono::Utc>) -> bool {
+	let mut changed = advance_pomodoro(state, now);
+	let working = state.config.task_work.active().is_some();
+	let timer = &mut state.config.pomodoro;
+	let on_break = timer.phase == crate::pomodoro::Phase::Break;
+	if working && (!timer.running() || on_break) {
+		if on_break {
+			timer.running_since = None;
+		}
+		timer.start(now);
+		changed = true;
+	} else if !working && timer.running() && !on_break {
+		timer.pause(now);
+		changed = true;
+	}
+	changed
 }
 
 /// What the Pomodoro should start next: a marker, never an active work session.
@@ -418,6 +419,8 @@ pub struct Workspace {
 	pub distraction_open: bool,
 	/// What the open distraction was, once that has been answered.
 	pub distraction_cause: Option<DistractionCause>,
+	/// The Pomodoro's settings are open.
+	pub pomodoro_menu: bool,
 }
 
 /// The answer to what a distraction was.

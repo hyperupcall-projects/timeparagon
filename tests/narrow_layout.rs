@@ -2574,7 +2574,9 @@ fn focused_view_uses_a_modal_without_opening_or_expanding_the_sidebar() {
 	assert!(state.timeblocking.block.is_none());
 	let mut ui = render(&state, Size::new(900.0, 720.0));
 	for label in [
-		"Start Pomodoro",
+		"Work",
+		"I got distracted",
+		"Add brain dump",
 		"Write proposal",
 		"Review the draft",
 		"Gather references",
@@ -2761,61 +2763,63 @@ fn title_bounds(ui: &mut Simulator<'_>, title: &str) -> Vec<iced::Rectangle> {
 }
 
 #[test]
-fn the_pomodoro_starts_and_stops_the_current_task() {
+fn the_pomodoro_follows_work_on_any_task() {
 	use timeparagon::timeblocking::{self as tb};
 	let mut state = focus_state();
-	let planned = tb::task_key(state.calendar.event("task:planned").unwrap());
 	let second = tb::task_key(state.calendar.event("task:second").unwrap());
+	// Work already under way is picked up by the clock on its next tick.
+	let _ = app::update(
+		&mut state,
+		Message::WorkTracking(timeparagon::focus::Action::WorkTick),
+	);
+	assert!(state.config.pomodoro.running());
+	// A minute into the interval, so stopping leaves it part spent.
+	state.config.pomodoro.running_since = Some(chrono::Utc::now() - chrono::Duration::seconds(60));
 	let _ = app::update(
 		&mut state,
 		Message::WorkTracking(timeparagon::focus::Action::StopWork("task:planned".into())),
 	);
 	assert!(state.config.task_work.active().is_none());
-
-	// Nothing is running, so the first task still to do is the current one.
-	let _ = app::update(
-		&mut state,
-		Message::WorkTracking(timeparagon::focus::Action::PomodoroToggle),
-	);
-	assert!(state.config.pomodoro.running());
-	assert!(state.config.task_work.running(&planned));
-	let _ = app::update(
-		&mut state,
-		Message::WorkTracking(timeparagon::focus::Action::PomodoroToggle),
-	);
 	assert!(!state.config.pomodoro.running());
-	assert!(state.config.task_work.active().is_none());
+	let mut ui = render(&state, Size::new(900.0, 720.0));
+	assert!(ui.find("Paused").is_ok());
+	assert!(ui.find("24:00").is_ok());
+	drop(ui);
 
-	// Whichever task was last chosen is the one that comes back.
 	let _ = app::update(
 		&mut state,
 		Message::WorkTracking(timeparagon::focus::Action::StartWork("task:second".into())),
 	);
-	let _ = app::update(
-		&mut state,
-		Message::WorkTracking(timeparagon::focus::Action::PomodoroToggle),
-	);
 	assert!(state.config.task_work.running(&second));
-	let _ = app::update(
-		&mut state,
-		Message::WorkTracking(timeparagon::focus::Action::PomodoroToggle),
-	);
-	assert!(state.config.task_work.active().is_none());
-	let block = state.calendar.event("standup").unwrap();
-	assert_eq!(tb::current_task(&state, block).unwrap().id, "task:second");
-	let _ = app::update(
-		&mut state,
-		Message::WorkTracking(timeparagon::focus::Action::PomodoroToggle),
-	);
-	assert!(state.config.task_work.running(&second));
+	assert!(state.config.pomodoro.running());
+}
 
-	// Resetting a running clock stops it, and so stops the task too.
-	let _ = app::update(
-		&mut state,
-		Message::WorkTracking(timeparagon::focus::Action::PomodoroReset),
-	);
-	assert!(!state.config.pomodoro.running());
-	assert!(state.config.task_work.active().is_none());
+#[test]
+fn the_pomodoro_lengths_are_behind_its_settings() -> Result<(), Error> {
+	for width in [200.0, 480.0, 900.0] {
+		let mut state = focus_state();
+		let mut ui = render(&state, Size::new(width, 720.0));
+		assert!(ui.find("POMODORO").is_err(), "{width}");
+		drop(ui);
+		let _ = app::update(
+			&mut state,
+			Message::WorkTracking(timeparagon::focus::Action::PomodoroMenu(true)),
+		);
+		let mut ui = render(&state, Size::new(width, 720.0));
+		assert!(ui.find("25 min").is_ok(), "{width}");
+		assert!(ui.find("5 min").is_ok(), "{width}");
+		let plus = ui.find("+")?.bounds();
+		assert!(plus.x + plus.width <= width, "+ cut off at {width}");
+		let _ = ui.click("+")?;
+		assert!(
+			ui.into_messages().any(|m| matches!(
+				m,
+				Message::WorkTracking(timeparagon::focus::Action::PomodoroMinutes(true, 1))
+			)),
+			"{width}"
+		);
+	}
+	Ok(())
 }
 
 #[test]
@@ -2859,7 +2863,11 @@ fn a_task_opened_from_the_focus_view_sits_beside_it_and_closes_first() {
 	state.editor_window = Some(editor);
 	for (window, focus_shown) in [(main, true), (editor, false)] {
 		let mut ui = at(Size::new(480.0, 900.0), app::view(&state, window));
-		assert_eq!(ui.find("Start Pomodoro").is_ok(), focus_shown, "{window:?}");
+		assert_eq!(
+			ui.find("I got distracted").is_ok(),
+			focus_shown,
+			"{window:?}"
+		);
 	}
 	let _ = app::update(&mut state, Message::Event(EventMessage::EventClosed));
 	assert_eq!(state.timeblocking.focus.as_deref(), Some("standup"));
@@ -3079,7 +3087,6 @@ fn a_distraction_is_recorded_from_the_focus_view_at_every_width() -> Result<(), 
 		let size = Size::new(width, 900.0);
 		let mut state = focus_state();
 		let mut ui = render(&state, size);
-		assert!(ui.find("No distractions").is_ok());
 		let edge = ui.find("I got distracted")?.bounds();
 		assert!(edge.x + edge.width <= width, "button cut off at {width}");
 		let _ = ui.click("I got distracted")?;

@@ -140,7 +140,8 @@ pub enum Action {
 	StartWork(String),
 	StopWork(String),
 	WorkTick,
-	PomodoroToggle,
+	SkipBreak,
+	PomodoroMenu(bool),
 	PomodoroReset,
 	PomodoroMinutes(bool, i32),
 	/// Open the editor for the work session at this index in the log.
@@ -379,6 +380,7 @@ pub fn close(state: &mut State) -> Task<Message> {
 	state.timeblocking.block = None;
 	state.timeblocking.focus = None;
 	state.work_tracking.distraction_open = false;
+	state.work_tracking.pomodoro_menu = false;
 	state.work_tracking.session_edit = None;
 	state.work_tracking.session_error = None;
 	state.timeblocking.dragging = None;
@@ -409,6 +411,7 @@ pub fn open(state: &mut State, id: String) -> Task<Message> {
 	}
 	state.timeblocking.focus = None;
 	state.work_tracking.distraction_open = false;
+	state.work_tracking.pomodoro_menu = false;
 	// The panel edits the block in place, so it always opens with a live
 	// draft of the block's own fields.
 	state.calendar.edit_draft = event(state, &id).map(crate::calendar::EditDraft::from_event);
@@ -479,11 +482,15 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		Action::CloseView => {
 			state.timeblocking.focus = None;
 			state.work_tracking.distraction_open = false;
+			state.work_tracking.pomodoro_menu = false;
 			return Task::none();
 		}
 		Action::WorkTick => return crate::focus::update(state, crate::focus::Action::WorkTick),
-		Action::PomodoroToggle => {
-			return crate::focus::update(state, crate::focus::Action::PomodoroToggle);
+		Action::SkipBreak => {
+			return crate::focus::update(state, crate::focus::Action::SkipBreak);
+		}
+		Action::PomodoroMenu(open) => {
+			return crate::focus::update(state, crate::focus::Action::PomodoroMenu(open));
 		}
 		Action::PomodoroReset => {
 			return crate::focus::update(state, crate::focus::Action::PomodoroReset);
@@ -2002,20 +2009,19 @@ mod tests {
 	}
 
 	#[test]
-	fn pomodoro_stops_its_task_with_the_clock_and_selects_tasks_on_break() {
+	fn pomodoro_runs_with_work_and_selects_tasks_on_break() {
 		let mut state = estimate_state();
-		let _ = update(&mut state, Action::StartWork("task:deep".into()));
-		assert!(state.config.task_work.active().is_some());
-		assert!(!state.config.pomodoro.running());
 		let _ = update(&mut state, Action::PomodoroMinutes(true, -24));
 		assert_eq!(state.config.pomodoro.remaining, 60);
-		let _ = update(&mut state, Action::PomodoroToggle);
-		assert!(state.config.pomodoro.running());
-		let _ = update(&mut state, Action::PomodoroToggle);
-		assert!(!state.config.pomodoro.running());
-		assert!(state.config.task_work.active().is_none());
-		let _ = update(&mut state, Action::PomodoroToggle);
+		// Starting work starts the clock; stopping it pauses the clock.
+		let _ = update(&mut state, Action::StartWork("task:deep".into()));
 		assert!(state.config.task_work.active().is_some());
+		assert!(state.config.pomodoro.running());
+		let _ = update(&mut state, Action::StopWork("task:deep".into()));
+		assert!(!state.config.pomodoro.running());
+		assert!(state.config.pomodoro.paused_at.is_some());
+		let _ = update(&mut state, Action::StartWork("task:deep".into()));
+		assert!(state.config.pomodoro.running());
 		let now = crate::clock::utc_now();
 		state.config.pomodoro.running_since = Some(now);
 		state.config.pomodoro.remaining = 60;
@@ -2025,6 +2031,12 @@ mod tests {
 		));
 		assert!(state.config.task_work.active().is_none());
 		assert_eq!(state.config.pomodoro.phase, crate::pomodoro::Phase::Break);
+		// The break runs by itself, with no work under way.
+		assert!(!crate::focus::sync_pomodoro(
+			&mut state,
+			now + chrono::Duration::seconds(61)
+		));
+		assert!(state.config.pomodoro.running());
 		let _ = update(&mut state, Action::StartWork("task:deep".into()));
 		assert!(state.config.task_work.active().is_none());
 		assert_eq!(
@@ -2038,6 +2050,36 @@ mod tests {
 		assert!(state.config.task_work.active().is_some());
 		let _ = update(&mut state, Action::CloseView);
 		assert!(state.config.pomodoro.running());
+	}
+
+	#[test]
+	fn work_stopped_elsewhere_pauses_the_pomodoro_and_a_break_can_be_skipped() {
+		let mut state = estimate_state();
+		let _ = update(&mut state, Action::StartWork("task:deep".into()));
+		let now = crate::clock::utc_now();
+		state.config.task_work.stop_all(now);
+		let _ = update(&mut state, Action::WorkTick);
+		assert!(!state.config.pomodoro.running());
+
+		let _ = update(&mut state, Action::StartWork("task:deep".into()));
+		let timer = &mut state.config.pomodoro;
+		timer.running_since = Some(now);
+		timer.remaining = 1;
+		advance_pomodoro(&mut state, now + chrono::Duration::seconds(1));
+		assert_eq!(state.config.pomodoro.phase, crate::pomodoro::Phase::Break);
+		let _ = update(&mut state, Action::SkipBreak);
+		assert_eq!(state.config.pomodoro.phase, crate::pomodoro::Phase::Work);
+		assert!(state.config.pomodoro.running());
+		assert!(state.config.task_work.active().is_some());
+
+		// Restarting keeps work going on a full interval.
+		state.config.pomodoro.remaining = 30;
+		let _ = update(&mut state, Action::PomodoroMenu(true));
+		let _ = update(&mut state, Action::PomodoroReset);
+		assert!(!state.work_tracking.pomodoro_menu);
+		assert!(state.config.pomodoro.running());
+		assert_eq!(state.config.pomodoro.remaining, 25 * 60);
+		assert!(state.config.task_work.active().is_some());
 	}
 
 	#[test]
