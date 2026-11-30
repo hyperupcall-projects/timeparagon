@@ -428,6 +428,8 @@ pub struct State {
 	/// The border colour box being typed into, and the text as it
 	/// currently reads.
 	pub border_color_input: Option<String>,
+	/// The item whose kind chip has its color dropdown open.
+	pub color_menu: Option<String>,
 	/// Whether the shared details editor is visible.
 	pub details_pane_open: bool,
 	/// Floating range view or details editor, independent of the day panel.
@@ -873,6 +875,9 @@ pub enum EventDraftMessage {
 #[derive(Debug, Clone)]
 pub enum EventEditMessage {
 	ColorChanged(String),
+	/// Open or close the color dropdown under an item's kind chip.
+	ColorMenuToggled(String),
+	ColorMenuClosed,
 	EventEditDeadlineChanged(String),
 	EventEditDeleteMenuToggled,
 	EventEditOptions(calendar::event_options::Action),
@@ -983,6 +988,7 @@ impl State {
 			panel_day_window: Arc::default(),
 			view_layout_input: None,
 			border_color_input: None,
+			color_menu: None,
 			details_pane_open: false,
 			editor_window: None,
 			editor_window_size: Size::ZERO,

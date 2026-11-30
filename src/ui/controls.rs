@@ -1608,6 +1608,9 @@ where
 /// such as `opaque` or a disabled text input. `iced_layershell` draws that
 /// interaction as the busy spinner. Wrap the root of a layer surface's view: the
 /// layers of a stack still need to see `Idle` to stop hovers reaching those below.
+///
+/// An overlay's `Idle` is turned into [`IDLE_OVERLAY`] instead: anything but
+/// `None` keeps the widgets beneath it from being hovered through it.
 pub fn arrow_when_idle<'a, M: 'a>(content: Element<'a, M>) -> Element<'a, M> {
 	Element::new(ArrowWhenIdle { content })
 }
@@ -1708,6 +1711,86 @@ impl<M> Widget<M, Theme, Renderer> for ArrowWhenIdle<'_, M> {
 		self.content
 			.as_widget_mut()
 			.overlay(tree, layout, renderer, viewport, translation)
+			.map(arrow_when_idle_overlay)
+	}
+}
+
+/// What an overlay's `Idle` becomes on a layer surface. `iced_layershell` has
+/// no shape for it but the default arrow, and over a menu it would still be
+/// the right one if it ever got its own.
+pub const IDLE_OVERLAY: mouse::Interaction = mouse::Interaction::ContextMenu;
+
+fn arrow_when_idle_overlay<'a, M: 'a>(
+	inner: iced::advanced::overlay::Element<'a, M, Theme, Renderer>,
+) -> iced::advanced::overlay::Element<'a, M, Theme, Renderer> {
+	iced::advanced::overlay::Element::new(Box::new(ArrowWhenIdleOverlay { inner }))
+}
+
+struct ArrowWhenIdleOverlay<'a, M> {
+	inner: iced::advanced::overlay::Element<'a, M, Theme, Renderer>,
+}
+
+impl<'a, M: 'a> iced::advanced::Overlay<M, Theme, Renderer> for ArrowWhenIdleOverlay<'a, M> {
+	fn layout(&mut self, renderer: &Renderer, bounds: iced::Size) -> layout::Node {
+		self.inner.as_overlay_mut().layout(renderer, bounds)
+	}
+	fn draw(
+		&self,
+		renderer: &mut Renderer,
+		theme: &Theme,
+		style: &renderer::Style,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+	) {
+		self.inner
+			.as_overlay()
+			.draw(renderer, theme, style, layout, cursor);
+	}
+	fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+		self.inner
+			.as_overlay_mut()
+			.operate(layout, renderer, operation);
+	}
+	fn update(
+		&mut self,
+		event: &iced::Event,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+		renderer: &Renderer,
+		clipboard: &mut dyn iced::advanced::Clipboard,
+		shell: &mut iced::advanced::Shell<'_, M>,
+	) {
+		self.inner
+			.as_overlay_mut()
+			.update(event, layout, cursor, renderer, clipboard, shell);
+	}
+	fn mouse_interaction(
+		&self,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+		renderer: &Renderer,
+	) -> mouse::Interaction {
+		match self
+			.inner
+			.as_overlay()
+			.mouse_interaction(layout, cursor, renderer)
+		{
+			mouse::Interaction::Idle => IDLE_OVERLAY,
+			interaction => interaction,
+		}
+	}
+	fn overlay<'b>(
+		&'b mut self,
+		layout: Layout<'b>,
+		renderer: &Renderer,
+	) -> Option<iced::advanced::overlay::Element<'b, M, Theme, Renderer>> {
+		self.inner
+			.as_overlay_mut()
+			.overlay(layout, renderer)
+			.map(arrow_when_idle_overlay)
+	}
+	fn index(&self) -> f32 {
+		self.inner.as_overlay().index()
 	}
 }
 
@@ -1751,6 +1834,53 @@ mod tests {
 			state,
 			iced_runtime::user_interface::State::Updated {
 				mouse_interaction: mouse::Interaction::None,
+				..
+			}
+		));
+	}
+
+	#[test]
+	fn an_open_menu_shows_the_arrow_over_its_card_and_covers_what_is_below() {
+		let menu = super::super::anchored_menu::anchored_dropdown(
+			Space::new().width(20).height(20),
+			iced::widget::opaque(Space::new().width(Fill).height(60)),
+			true,
+			Message::EventEdit(EventEditMessage::ColorMenuClosed),
+			80.0,
+		);
+		let view: Element<'_, Message> = arrow_when_idle(
+			stack![
+				mouse_area(Space::new().width(Fill).height(Fill))
+					.interaction(mouse::Interaction::Text),
+				container(menu).align_right(Fill),
+			]
+			.into(),
+		);
+		let mut renderer = iced::futures::executor::block_on(Renderer::new(
+			iced::Font::DEFAULT,
+			iced::Pixels(16.0),
+			Some("tiny-skia"),
+		))
+		.unwrap();
+		let mut ui = iced_runtime::UserInterface::build(
+			view,
+			iced::Size::new(100.0, 100.0),
+			iced_runtime::user_interface::Cache::default(),
+			&mut renderer,
+		);
+		// Inside the card, which hangs below the button at the right edge.
+		let position = iced::Point::new(60.0, 50.0);
+		let (state, _) = ui.update(
+			&[iced::Event::Mouse(mouse::Event::CursorMoved { position })],
+			mouse::Cursor::Available(position),
+			&mut renderer,
+			&mut iced::advanced::clipboard::Null,
+			&mut Vec::new(),
+		);
+		assert!(matches!(
+			state,
+			iced_runtime::user_interface::State::Updated {
+				mouse_interaction: IDLE_OVERLAY,
 				..
 			}
 		));

@@ -476,21 +476,26 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 		})
 		.or(task.details.color_id.as_deref())
 		.unwrap_or("");
-	let mut body = column![].spacing(6);
-	if !busy {
-		body = body.push(crate::ui::calendar::item_color_picker(
+	let color: Element<'a, Message> = if busy {
+		text("Saving color…").size(metrics.label()).into()
+	} else {
+		crate::ui::calendar::item_color_picker(
 			color_input,
 			metrics,
 			move |v| msg(crate::task_editor::Action::ColorInput(task.id.clone(), v)),
 			move |v| msg(crate::task_editor::Action::SaveColor(task.id.clone(), v)),
-		));
-	}
-
-	// A new task's form has a type selector that already says what it is.
+		)
+	};
+	let mut body = column![].spacing(6);
+	// A new task's form has a type selector that already says what it is, and
+	// keeps the color controls in the form. Otherwise the kind chip opens them.
 	let title = if draft.is_some() {
+		if !busy {
+			body = body.push(color);
+		}
 		title
 	} else {
-		super::calendar::titled(state, task, title, metrics)
+		super::calendar::titled(state, task, title, Some(color), metrics)
 	};
 	column![
 		title,
@@ -1143,7 +1148,13 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		row![delete, close].spacing(metrics.spacing).into()
 	};
 	let mut body = column![
-		super::calendar::titled(state, block, text(block.title.clone()).size(18), metrics),
+		super::calendar::titled(
+			state,
+			block,
+			text(block.title.clone()).size(18),
+			Some(color_picker),
+			metrics
+		),
 		text({
 			let (start, end) = crate::calendar::time_format::range_parts(
 				block.start,
@@ -1155,7 +1166,6 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		.size(metrics.label())
 		.style(text::secondary),
 		actions,
-		color_picker,
 		super::controls::section_heading("Planned Tasks", Some(tasks.len()), 16.0),
 	]
 	.spacing(10);

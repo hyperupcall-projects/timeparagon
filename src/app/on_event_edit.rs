@@ -25,6 +25,14 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			}
 			Task::none()
 		}
+		EventEditMessage::ColorMenuToggled(id) => {
+			state.color_menu = (state.color_menu.as_deref() != Some(id.as_str())).then_some(id);
+			Task::none()
+		}
+		EventEditMessage::ColorMenuClosed => {
+			state.color_menu = None;
+			Task::none()
+		}
 		EventEditMessage::EventEditDeadlineChanged(value) => {
 			if let Some(draft) = &mut state.calendar.edit_draft {
 				draft.deadline_text = value;

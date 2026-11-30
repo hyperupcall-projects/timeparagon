@@ -9,6 +9,7 @@ pub mod alarms;
 mod anchored_menu;
 pub mod brain_dump;
 pub mod calendar;
+mod color_picker;
 pub mod controls;
 mod description;
 mod drop_preview;

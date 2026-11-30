@@ -13,6 +13,25 @@ pub(super) fn anchored_menu<'a>(
 		menu: menu.into(),
 		open,
 		dismiss,
+		width: None,
+	})
+}
+
+/// A menu `width` wide whose right edge lines up with its button's, for a
+/// button smaller than what it opens.
+pub(super) fn anchored_dropdown<'a>(
+	content: impl Into<Element<'a, Message>>,
+	menu: impl Into<Element<'a, Message>>,
+	open: bool,
+	dismiss: Message,
+	width: f32,
+) -> Element<'a, Message> {
+	Element::new(AnchoredMenu {
+		content: content.into(),
+		menu: menu.into(),
+		open,
+		dismiss,
+		width: Some(width),
 	})
 }
 
@@ -21,6 +40,8 @@ struct AnchoredMenu<'a> {
 	menu: Element<'a, Message>,
 	open: bool,
 	dismiss: Message,
+	/// None matches the button's width.
+	width: Option<f32>,
 }
 
 impl iced::advanced::widget::Widget<Message, Theme, Renderer> for AnchoredMenu<'_> {
@@ -142,6 +163,7 @@ impl iced::advanced::widget::Widget<Message, Theme, Renderer> for AnchoredMenu<'
 					tree: &mut tree.children[1],
 					anchor: layout.bounds() + translation,
 					dismiss: self.dismiss.clone(),
+					width: self.width,
 				},
 			)))
 		} else {
@@ -161,11 +183,12 @@ struct MenuOverlay<'a, 'b> {
 	tree: &'b mut iced::advanced::widget::Tree,
 	anchor: Rectangle,
 	dismiss: Message,
+	width: Option<f32>,
 }
 
 impl iced::advanced::Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_> {
 	fn layout(&mut self, renderer: &Renderer, bounds: Size) -> iced::advanced::layout::Node {
-		let width = self.anchor.width.min(bounds.width);
+		let width = self.width.unwrap_or(self.anchor.width).min(bounds.width);
 		let limits = iced::advanced::layout::Limits::new(
 			Size::new(width, 0.0),
 			Size::new(width, bounds.height),
@@ -181,10 +204,12 @@ impl iced::advanced::Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_> {
 		} else {
 			(self.anchor.y - size.height - 4.0).max(0.0)
 		};
-		let x = self
-			.anchor
-			.x
-			.clamp(0.0, (bounds.width - size.width).max(0.0));
+		let x = if self.width.is_some() {
+			self.anchor.x + self.anchor.width - size.width
+		} else {
+			self.anchor.x
+		}
+		.clamp(0.0, (bounds.width - size.width).max(0.0));
 		node.move_to(iced::Point::new(x, y))
 	}
 
@@ -255,6 +280,22 @@ impl iced::advanced::Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_> {
 			shell,
 			&layout.bounds(),
 		);
+	}
+
+	// Tooltips and other overlays inside the menu.
+	fn overlay<'c>(
+		&'c mut self,
+		layout: iced::advanced::Layout<'c>,
+		renderer: &Renderer,
+	) -> Option<iced::advanced::overlay::Element<'c, Message, Theme, Renderer>> {
+		let viewport = layout.bounds();
+		self.content.as_widget_mut().overlay(
+			self.tree,
+			layout,
+			renderer,
+			&viewport,
+			iced::Vector::ZERO,
+		)
 	}
 
 	fn mouse_interaction(

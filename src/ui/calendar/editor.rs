@@ -97,6 +97,7 @@ pub fn event_editor<'a>(
 				state,
 				event,
 				super::super::links::text(event.title.clone(), metrics.label() + 2.0),
+				None,
 				metrics,
 			),
 			text(schedule_line(event, state.config.appearance.time_format))
@@ -323,12 +324,21 @@ pub fn event_editor<'a>(
 			);
 		}
 	}
+	let color = item_color_picker(
+		&draft.color_input,
+		metrics,
+		|v| Message::EventEdit(EventEditMessage::ColorChanged(v)),
+		|v| Message::EventEdit(EventEditMessage::ColorChanged(v)),
+	);
+	// The creation form has no kind chip to open the color controls from, so
+	// they stay in the form there.
+	let (title, inline_color) = if creating {
+		(title, Some(color))
+	} else {
+		(titled(state, event, title, Some(color), metrics), None)
+	};
 	let mut body = column![
-		if creating {
-			title
-		} else {
-			titled(state, event, title, metrics)
-		},
+		title,
 		form_section(
 			"Scheduling",
 			super::super::timeblocking::scheduled_by_block(state, event, scheduling, metrics),
@@ -338,14 +348,10 @@ pub fn event_editor<'a>(
 	]
 	.spacing(metrics.spacing)
 	.width(Fill);
-	let mut organization = column![item_color_picker(
-		&draft.color_input,
-		metrics,
-		|v| Message::EventEdit(EventEditMessage::ColorChanged(v)),
-		|v| Message::EventEdit(EventEditMessage::ColorChanged(v))
-	)]
-	.spacing(metrics.spacing)
-	.width(Fill);
+	let mut organization = column![].spacing(metrics.spacing).width(Fill);
+	if let Some(color) = inline_color {
+		organization = organization.push(color);
+	}
 	if let Some(source) = source {
 		organization = organization.push(source);
 	}
@@ -901,7 +907,7 @@ pub(super) fn sleep_editor<'a>(
         titled(state, event, text("Sleep").size(metrics.label() + 6.0).font(Font {
             weight: Weight::Bold,
             ..Font::DEFAULT
-        }), metrics),
+        }), None, metrics),
         text(calendar::sleep::duration(&preview)).size(metrics.label() + 10.0),
         text(if record.automatic {
             "Planned from your weekly sleep schedule. Save changes for this night, this and future matching weekdays, or all days of the week from this night onward."
@@ -1157,7 +1163,16 @@ fn event_habit_picker<'a>(
 	.into()
 }
 
-/// Google palette plus a custom RGB input, shared by item editors.
+/// The diameter of a color swatch in an item's color controls.
+pub(crate) const SWATCH_SIZE: f32 = 28.0;
+pub(crate) const SWATCH_GAP: f32 = 8.0;
+/// How tall the free color picker is, its hue strip included.
+const PICKER_HEIGHT: f32 = 150.0;
+
+/// Google Calendar's event colors, a picker for any other color, and a way
+/// back to the default, shared by item editors. `changed` follows the picker
+/// while it is dragged; a swatch, the end of a drag and the reset go to
+/// `picked`. Both take a palette ID, a `#RRGGBB` color, or "" for the default.
 pub(crate) fn item_color_picker<'a>(
 	input: &'a str,
 	metrics: &Metrics,
@@ -1165,52 +1180,84 @@ pub(crate) fn item_color_picker<'a>(
 	picked: impl Fn(String) -> Message + 'a,
 ) -> Element<'a, Message> {
 	let selected = calendar::colors::resolve(input);
-	let mut rows = column![].spacing(6);
+	let mut swatches = column![].spacing(SWATCH_GAP);
 	for chunk in calendar::colors::palette().chunks(6) {
-		let swatches: Vec<Element<'a, Message>> = chunk
+		let row_of: Vec<Element<'a, Message>> = chunk
 			.iter()
 			.map(|&color| {
-				let id = calendar::colors::event_id(color).unwrap().to_owned();
-				button(
-					text(if selected == Some(color) { "✓" } else { " " })
-						.center()
-						.color(calendar::colors::on_color(color)),
-				)
-				.width(28)
-				.height(28)
-				.padding(0)
-				.style(move |_, _| button::Style {
-					background: Some(color.into()),
-					..Default::default()
-				})
-				.on_press(picked(id))
-				.into()
+				let id = calendar::colors::event_id(color).unwrap();
+				let name = calendar::colors::event_name(id).unwrap_or_default();
+				color_swatch(color, name, selected == Some(color), picked(id.to_owned()))
 			})
 			.collect();
-		rows = rows.push(row(swatches).spacing(6));
+		swatches = swatches.push(row(row_of).spacing(SWATCH_GAP));
 	}
-	let custom = if input.starts_with('#') { input } else { "" };
-	let field = crate::ui::controls::text_input("#336699", custom)
-		.on_input(changed)
-		.on_submit(picked(input.to_owned()))
-		.size(metrics.label());
-	let error = calendar::colors::selection(input).err();
-	let mut body = column![
-		text("Color").size(metrics.label()),
-		rows,
-		row![
-			field,
-			crate::ui::controls::quiet_button("Apply").on_press(picked(input.to_owned()))
-		]
-		.spacing(6),
-		crate::ui::controls::quiet_button("Use default color").on_press(picked(String::new())),
-		text("Custom colors sync to Google Calendar on calendars you own.")
-			.size(metrics.label() - 2.0)
-			.style(text::secondary),
+	let default = input.trim().is_empty();
+	let reset = button(
+		text("Reset to default")
+			.size(metrics.label() - 1.0)
+			.center()
+			.width(Fill),
+	)
+	.width(Fill)
+	.on_press_maybe((!default).then(|| picked(String::new())))
+	.style(crate::ui::controls::secondary);
+	let hex = |color: Color| crate::hex::HexColor(color).to_string();
+	let custom = super::super::color_picker::view(
+		selected,
+		PICKER_HEIGHT,
+		move |color| changed(hex(color)),
+		move |color| picked(hex(color)),
+	);
+	column![
+		crate::ui::controls::field_label("Color", metrics.label()),
+		swatches,
+		custom,
+		reset,
 	]
-	.spacing(6);
-	if let Some(error) = error {
-		body = body.push(text(error).size(metrics.label() - 1.0).style(text::danger));
-	}
-	body.into()
+	.spacing(10)
+	.width(Fill)
+	.into()
+}
+
+/// A round swatch of one of Google's colors, checked when it is the item's.
+/// Pointing at it gives it the heavier edge an event on the grid takes, and
+/// names the color.
+fn color_swatch<'a>(
+	color: Color,
+	name: &'static str,
+	selected: bool,
+	on_press: Message,
+) -> Element<'a, Message> {
+	let swatch = button(
+		text(if selected { "✓" } else { "" })
+			.size(14)
+			.center()
+			.width(Fill)
+			.height(Fill)
+			.color(calendar::colors::on_color(color)),
+	)
+	.width(SWATCH_SIZE)
+	.height(SWATCH_SIZE)
+	.padding(0)
+	.on_press(on_press)
+	.style(move |_, status| button::Style {
+		background: Some(color.into()),
+		border: iced::Border {
+			radius: 999.0.into(),
+			..super::event_border(matches!(
+				status,
+				button::Status::Hovered | button::Status::Pressed
+			))
+		},
+		..button::Style::default()
+	});
+	iced::widget::tooltip(
+		swatch,
+		container(text(name).size(12)).padding([2, 6]),
+		iced::widget::tooltip::Position::Top,
+	)
+	.gap(4)
+	.style(crate::ui::controls::surface)
+	.into()
 }

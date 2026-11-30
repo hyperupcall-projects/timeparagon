@@ -147,6 +147,24 @@ const CALENDAR: &[(&str, &str)] = &[
 	("24", "#A47AE2"),
 ];
 
+/// Google's name for an event `colorId`, as Google Calendar shows it.
+pub fn event_name(id: &str) -> Option<&'static str> {
+	Some(match id {
+		"1" => "Lavender",
+		"2" => "Sage",
+		"3" => "Grape",
+		"4" => "Flamingo",
+		"5" => "Banana",
+		"6" => "Tangerine",
+		"7" => "Peacock",
+		"8" => "Graphite",
+		"9" => "Blueberry",
+		"10" => "Basil",
+		"11" => "Tomato",
+		_ => return None,
+	})
+}
+
 pub fn event(id: &str) -> Option<Color> {
 	lookup(EVENT, id)
 }
@@ -231,6 +249,15 @@ mod tests {
 		assert_eq!(event("1"), Some(hex::parse("#A4BDFC").unwrap()));
 		assert_eq!(event("11"), Some(hex::parse("#DC2127").unwrap()));
 		assert_eq!(event("99"), None);
+	}
+
+	#[test]
+	fn every_event_color_has_a_name() {
+		for (id, _) in EVENT {
+			assert!(event_name(id).is_some(), "{id}");
+		}
+		assert_eq!(event_name("4"), Some("Flamingo"));
+		assert_eq!(event_name("99"), None);
 	}
 
 	#[test]

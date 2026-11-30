@@ -607,23 +607,78 @@ pub(crate) fn kind_chip<'a>(kind: String, color: Color, metrics: &Metrics) -> El
 	.into()
 }
 
+/// The width of the color dropdown under a kind chip: six swatches and the
+/// gaps between them, inside the card's padding.
+const COLOR_MENU_WIDTH: f32 = 6.0 * SWATCH_SIZE + 5.0 * SWATCH_GAP + 2.0 * COLOR_MENU_PADDING;
+const COLOR_MENU_PADDING: f32 = 12.0;
+
+/// A kind chip that opens `menu`, the item's color controls, below it. It
+/// takes the same heavier edge as an event on the grid when pointed at.
+fn color_chip<'a>(
+	state: &State,
+	event: &Event,
+	kind: String,
+	color: Color,
+	menu: Element<'a, Message>,
+	metrics: &Metrics,
+) -> Element<'a, Message> {
+	let open = state.color_menu.as_deref() == Some(event.id.as_str());
+	let ink = on_color(color);
+	let chip = button(
+		text(kind)
+			.size(metrics.label() - 1.0)
+			.color(ink)
+			.wrapping(text::Wrapping::None),
+	)
+	.padding([2.0, 8.0])
+	.on_press(Message::EventEdit(EventEditMessage::ColorMenuToggled(
+		event.id.clone(),
+	)))
+	.style(move |_, status| {
+		let hovered = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
+		button::Style {
+			background: Some(color.into()),
+			text_color: ink,
+			border: iced::Border {
+				radius: 999.0.into(),
+				..event_border(hovered)
+			},
+			..button::Style::default()
+		}
+	});
+	let card = container(menu)
+		.width(Fill)
+		.padding(COLOR_MENU_PADDING)
+		.style(crate::ui::controls::surface);
+	crate::ui::anchored_menu::anchored_dropdown(
+		chip,
+		iced::widget::opaque(card),
+		open,
+		Message::EventEdit(EventEditMessage::ColorMenuClosed),
+		COLOR_MENU_WIDTH,
+	)
+}
+
 /// An item's title with its kind chip pinned to the top-right, so the chip
-/// stays put however many lines the title wraps onto.
+/// stays put however many lines the title wraps onto. With `color_menu`, the
+/// chip opens it as a dropdown for choosing the item's color.
 pub(crate) fn titled<'a>(
 	state: &State,
 	event: &Event,
 	title: impl Into<Element<'a, Message>>,
+	color_menu: Option<Element<'a, Message>>,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
 	let (kind, color) = event_kind(state, event);
-	row![
-		container(title).width(Fill),
-		kind_chip(kind, color, metrics)
-	]
-	.spacing(8)
-	.align_y(Alignment::Start)
-	.width(Fill)
-	.into()
+	let chip = match color_menu {
+		Some(menu) => color_chip(state, event, kind, color, menu, metrics),
+		None => kind_chip(kind, color, metrics),
+	};
+	row![container(title).width(Fill), chip]
+		.spacing(8)
+		.align_y(Alignment::Start)
+		.width(Fill)
+		.into()
 }
 
 /// A timed event in a month cell: its start time and title, edged in its
