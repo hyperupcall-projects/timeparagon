@@ -29,7 +29,9 @@ fn identity(value: &Value) -> String {
 	}
 	// Lists without stable IDs keep both independently edited variants. Never
 	// infer identity from a title, nor silently deduplicate equal occurrences.
-	format!("hash:{:x}", Sha256::digest(value.to_string().as_bytes()))
+	let digest = Sha256::digest(value.to_string().as_bytes());
+	let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+	format!("hash:{hex}")
 }
 
 fn flatten(value: &Value, path: Path, cells: &mut Cells) {
@@ -366,6 +368,14 @@ pub fn plan_snapshot(
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn fallback_identities_keep_their_existing_hash() {
+		assert_eq!(
+			identity(&serde_json::json!(["calendar", "event"])),
+			"hash:910af4185a6651fb5c78c46d320bb5153c35a2c0cbe3b932a013af99fb8707e5"
+		);
+	}
+
 	fn edit(id: &str, clock: i64, before: Option<Value>, after: Option<Value>) -> Edit {
 		Edit {
 			id: id.into(),

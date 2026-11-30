@@ -31,10 +31,18 @@ fn ordered(rows: &Rows, table: usize, position: usize) -> Vec<&Vec<Value>> {
 /// every device. Each is given its ID when it is made, and these work out the
 /// ones the rows from before already have.
 fn stable_id(parts: Value, ordinal: usize) -> String {
-	format!(
-		"{:x}",
-		Sha256::digest(json!([parts, ordinal]).to_string().as_bytes())
-	)
+	Sha256::digest(json!([parts, ordinal]).to_string().as_bytes())
+		.iter()
+		.map(|byte| format!("{byte:02x}"))
+		.collect()
+}
+
+#[test]
+fn legacy_session_ids_keep_their_existing_hash() {
+	assert_eq!(
+		session_id("task-key", &json!("2026-11-29T20:00:00Z"), 0),
+		"283014902cdd50aa9aaf9665d5cb60838f205bcfcb23582a7461095ae53defa3"
+	);
 }
 
 /// The ID of a work session from before sessions had one: its task key and

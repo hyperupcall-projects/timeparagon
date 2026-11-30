@@ -211,11 +211,9 @@ pub fn apply(
 /// alike.
 pub fn scheduled_id(task: i64, google_task: &str) -> String {
 	use sha2::{Digest, Sha256};
-	format!(
-		"tt{:x}",
-		Sha256::digest(format!("{task}/{google_task}").as_bytes())
-	)[..34]
-		.to_owned()
+	let digest = Sha256::digest(format!("{task}/{google_task}").as_bytes());
+	let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+	format!("tt{}", &hex[..32])
 }
 
 pub fn remove(token: &str, url: &str) -> Result<(), String> {
@@ -402,6 +400,14 @@ pub fn read_data(properties: &Value) -> Result<crate::task_db::TaskData, String>
 #[cfg(test)]
 mod tests {
 	use super::*;
+	#[test]
+	fn scheduled_event_ids_keep_their_existing_hash() {
+		assert_eq!(
+			scheduled_id(42, "google-task"),
+			"tt9766e69eebd29333b0988250eed80bb0"
+		);
+	}
+
 	fn task() -> Event {
 		let mut task = super::super::sample_snapshot().events.remove(0);
 		task.id = "task:original".into();

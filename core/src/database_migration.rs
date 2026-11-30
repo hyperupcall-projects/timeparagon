@@ -103,7 +103,10 @@ pub fn backup(source: &Path, destination: &Path) -> io::Result<Snapshot> {
 	target.close().map_err(|(_, e)| error(e))?;
 	crate::fsutil::make_private(&backup_path)?;
 	fs::File::open(&backup_path)?.sync_all()?;
-	let sha256 = format!("{:x}", Sha256::digest(fs::read(&backup_path)?));
+	let sha256 = Sha256::digest(fs::read(&backup_path)?)
+		.iter()
+		.map(|byte| format!("{byte:02x}"))
+		.collect();
 	let snapshot = Snapshot {
 		source: source.to_owned(),
 		sha256,
@@ -130,7 +133,11 @@ pub fn verify(directory: &Path) -> io::Result<Snapshot> {
 	let snapshot: Snapshot =
 		serde_json::from_slice(&fs::read(directory.join("manifest.json"))?).map_err(error)?;
 	let path = directory.join("timeparagon.sqlite3");
-	if format!("{:x}", Sha256::digest(fs::read(&path)?)) != snapshot.sha256 {
+	let sha256: String = Sha256::digest(fs::read(&path)?)
+		.iter()
+		.map(|byte| format!("{byte:02x}"))
+		.collect();
+	if sha256 != snapshot.sha256 {
 		return Err(error("backup checksum mismatch"));
 	}
 	if inspect(&path)? != snapshot.inventory {
