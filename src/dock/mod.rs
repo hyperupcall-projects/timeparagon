@@ -58,10 +58,7 @@ use smithay_client_toolkit::shell::wlr_layer::{
 };
 use smithay_client_toolkit::shm::slot::{Buffer, SlotPool};
 use smithay_client_toolkit::shm::{Shm, ShmHandler};
-use smithay_client_toolkit::{
-	delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
-	delegate_registry, delegate_seat, delegate_shm, registry_handlers,
-};
+use smithay_client_toolkit::{delegate_dispatch2, delegate_registry, registry_handlers};
 
 use crate::calendar::{self, Snapshot, Store};
 use crate::config::{CalendarSettings, Config, DockSide};
@@ -1027,13 +1024,7 @@ impl ShmHandler for Dock {
 	}
 }
 
-delegate_compositor!(Dock);
-delegate_output!(Dock);
-delegate_shm!(Dock);
-delegate_seat!(Dock);
-delegate_pointer!(Dock);
-delegate_keyboard!(Dock);
-delegate_layer!(Dock);
+delegate_dispatch2!(Dock);
 delegate_registry!(Dock);
 
 impl ProvidesRegistryState for Dock {
