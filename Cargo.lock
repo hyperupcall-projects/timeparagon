@@ -8426,7 +8426,7 @@ dependencies = [
 
 [[package]]
 name = "timeparagon"
-version = "0.65.0"
+version = "0.66.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -8467,7 +8467,7 @@ dependencies = [
 
 [[package]]
 name = "timeparagon-core"
-version = "0.65.0"
+version = "0.66.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -8497,7 +8497,7 @@ dependencies = [
 
 [[package]]
 name = "timeparagon-dioxus"
-version = "0.65.0"
+version = "0.66.0"
 dependencies = [
  "chrono",
  "dioxus",
