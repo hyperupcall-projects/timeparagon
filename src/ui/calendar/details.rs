@@ -9,6 +9,9 @@ use iced::widget::column;
 /// column of its own rather than over the calendar, so the day grid and the
 /// backlog both keep their full width.
 pub fn details_pane<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+	if state.travel.open.is_some() {
+		return super::super::travel::leg_pane(state, metrics);
+	}
 	let Some(event) = state
 		.calendar
 		.open_event

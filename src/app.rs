@@ -1124,6 +1124,11 @@ impl State {
 				|| (shows_details(self.screen) && !self.range_view_active()))
 	}
 
+	/// An event or trip is using the shared calendar details pane.
+	pub fn calendar_details_open(&self) -> bool {
+		self.calendar.open_event.is_some() || self.travel.open.is_some()
+	}
+
 	/// A contact is open beside the People list. Contacts have their own pane
 	/// rather than the shared details editor, which belongs to events and tasks.
 	pub fn people_panel_open(&self) -> bool {
@@ -1475,6 +1480,10 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
 	);
 	state.habits.roll_over();
 	let task = dispatch(state, message);
+	// Events and trips share one details pane, including newly created events.
+	if state.calendar.open_event.is_some() {
+		state.travel.open = None;
+	}
 	// Task changes a routine queued go out one at a time, as each save
 	// before them finishes.
 	let routine = crate::routines::pump(state);
@@ -1554,7 +1563,7 @@ fn reconcile_editor_window(state: &mut State) -> Task<Message> {
 }
 
 fn detail_pane_visible(state: &State) -> bool {
-	state.calendar.open_event.is_some() && shows_details(state.screen) && !state.range_view_active()
+	state.calendar_details_open() && shows_details(state.screen) && !state.range_view_active()
 }
 
 fn range_view_transition(
@@ -1594,6 +1603,7 @@ pub(crate) fn shows_details(screen: Screen) -> bool {
 			| Screen::Today
 			| Screen::Triaged
 			| Screen::Habits
+			| Screen::Travel
 	)
 }
 

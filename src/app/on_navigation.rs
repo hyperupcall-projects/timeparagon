@@ -96,10 +96,12 @@ pub(super) fn select_screen(state: &mut State, screen: Screen) -> Task<Message> 
 	};
 	if screen != state.screen && (tasks_screen(screen) || tasks_screen(state.screen)) {
 		state.calendar.open_event = None;
+		state.travel.open = None;
 		state.inbox.picker = None;
 	}
 	if screen == Screen::Habits {
 		state.calendar.open_event = None;
+		state.travel.open = None;
 		state.habits.confirm_delete = None;
 	} else {
 		state.habits.menu = None;

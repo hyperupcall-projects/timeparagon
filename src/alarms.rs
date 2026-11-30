@@ -232,6 +232,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			state.alarms.mode = true;
 			state.clear_calendar_overlays();
 			state.calendar.open_event = None;
+			state.travel.open = None;
 
 			close_editor(state)
 		}

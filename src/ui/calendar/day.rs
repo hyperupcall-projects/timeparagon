@@ -211,7 +211,7 @@ pub(super) fn day_canvas<'a>(
 	// Empty grid space draws out a new event, unless a card is already open:
 	// then a click there is how the card is dismissed.
 	let can_create =
-		state.calendar.open_event.is_none() && state.calendar.draft.is_none() && !state.alarms.mode;
+		!state.calendar_details_open() && state.calendar.draft.is_none() && !state.alarms.mode;
 	// The range stays marked while the new event is filled in.
 	let new_event = state
 		.calendar

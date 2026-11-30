@@ -89,7 +89,7 @@ pub fn editor_window(state: &State) -> Element<'_, Message> {
 			let width = state.pane_width(Pane::Habit).min(size.width);
 			let metrics = Metrics::of(Size::new(width, size.height));
 			let mut panes = row![container(habits::panel(state, &metrics)).width(width)];
-			if state.calendar.open_event.is_some() {
+			if state.calendar_details_open() {
 				let width = state
 					.config
 					.views
@@ -166,7 +166,7 @@ pub fn editor_window(state: &State) -> Element<'_, Message> {
 			let metrics = Metrics::of(Size::new(width, size.height));
 			panes = panes.push(container(timeblocking::panel(state, &metrics)).width(width));
 		}
-		if state.calendar.open_event.is_some() {
+		if state.calendar_details_open() {
 			let block = if state.timeblocking.block.is_some() {
 				state.config.views.time_block_width()
 			} else {
@@ -222,7 +222,7 @@ fn push_editor_dialogs<'a>(
 fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, metrics: &Metrics) {
 	// A task opened from the focus view must not end up underneath it.
 	if state.timeblocking.focus.is_some()
-		&& !(state.editor_window.is_some() && state.calendar.open_event.is_some())
+		&& !(state.editor_window.is_some() && state.calendar_details_open())
 	{
 		layers.push(timeblocking::focus_overlay(state, metrics));
 	}
@@ -252,9 +252,6 @@ fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, me
 	}
 	if state.calendar.pending_move.is_some() {
 		layers.push(calendar::move_confirmation(state, metrics));
-	}
-	if state.travel.open.is_some() {
-		layers.push(travel::leg_overlay(state, metrics));
 	}
 	if state.description_popup.is_some() {
 		layers.push(description::overlay(state, metrics));

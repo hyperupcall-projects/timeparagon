@@ -1,11 +1,11 @@
-//! The Travel tab, the place search, and the card for one trip.
+//! The Travel tab, the place search, and the details pane for one trip.
 //!
 //! The tab lists the saved places (whose titles can be changed) and then the
 //! trips between them: first those the day in view makes, then every trip
-//! there is. The search and the trip card are shared with the task editor,
+//! there is. The search and the trip details are shared with the task editor,
 //! the settings and the day view.
 
-use iced::widget::{Space, button, column, container, mouse_area, row, stack, text};
+use iced::widget::{button, column, container, row, text};
 use iced::{Alignment, Element, Fill, Theme};
 
 use crate::app::{Message, State};
@@ -571,9 +571,8 @@ pub(super) fn settings_section<'a>(state: &'a State, metrics: &Metrics) -> Eleme
 // ---------------------------------------------------------------------------
 
 /// The card for one trip: where it goes, how long it takes, and how it is
-/// made. It covers the window the way the estimate dialog does, and a click
-/// outside it closes it.
-pub fn leg_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+/// made, in the same full-height details pane as calendar events.
+pub fn leg_pane<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let mut body = column![text("Travel").size(18)].spacing(10);
 
 	let open = state.travel.open.as_ref();
@@ -592,43 +591,21 @@ pub fn leg_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 		}
 	}
 
-	body = body.push(
-		button(text("Close").size(metrics.label()).center().width(Fill))
-			.width(Fill)
-			.on_press(msg(Action::CloseLeg))
-			.style(crate::ui::controls::secondary),
-	);
-
-	let card = container(crate::ui::controls::scrollable(body))
-		.padding(16)
+	let close = button(text("Close").size(metrics.label()).center().width(Fill))
 		.width(Fill)
-		.max_width(420)
-		.max_height((metrics.size.height - 32.0).max(80.0))
-		.style(crate::ui::controls::surface);
-
-	let backdrop =
-		mouse_area(
-			container(Space::new())
-				.width(Fill)
-				.height(Fill)
-				.style(|_| container::Style {
-					background: Some(crate::ui::controls::SCRIM.into()),
-					..Default::default()
-				}),
-		)
 		.on_press(msg(Action::CloseLeg))
-		.on_scroll(|_| Message::Ignored);
+		.style(crate::ui::controls::secondary);
 
-	let foreground = container(
-		mouse_area(card)
-			.on_press(Message::Ignored)
-			.on_scroll(|_| Message::Ignored),
+	container(
+		column![crate::ui::controls::scrollable(body).height(Fill), close]
+			.spacing(metrics.spacing)
+			.height(Fill),
 	)
-	.padding(16)
-	.center_x(Fill)
-	.center_y(Fill);
-
-	stack![backdrop, foreground].into()
+	.padding(metrics.padding)
+	.width(Fill)
+	.height(Fill)
+	.style(crate::ui::controls::surface)
+	.into()
 }
 
 fn leg_details<'a>(

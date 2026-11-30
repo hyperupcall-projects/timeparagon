@@ -367,6 +367,7 @@ pub(super) fn update(state: &mut State, message: SystemMessage) -> Task<Message>
 					return Task::none();
 				}
 				state.calendar.open_event = None;
+				state.travel.open = None;
 				state.calendar.edit_draft = None;
 				state.calendar.detail_event = None;
 				return crate::timeblocking::close(state);

@@ -7,7 +7,9 @@ use iced_test::{Error, Simulator as Sim};
 
 use timeparagon::app::NavigationMessage;
 use timeparagon::app::Popup;
-use timeparagon::app::{self, Message, Screen, State};
+use timeparagon::app::{
+	self, CalendarView, EventDraftMessage, EventMessage, Message, Pane, Screen, State,
+};
 use timeparagon::calendar::{Store, sample_snapshot};
 use timeparagon::config::TravelMode;
 use timeparagon::travel::{Action, Found, Leg, PickTarget, Route, RouteKey};
@@ -236,7 +238,7 @@ fn clicking_a_connection_opens_its_details() -> Result<(), Error> {
 	Ok(())
 }
 
-/// The card for a trip says where it goes, offers all four methods, and
+/// The pane for a trip says where it goes, offers every method, and
 /// choosing one changes how the trip is made.
 #[test]
 fn the_trip_card_offers_every_method() -> Result<(), Error> {
@@ -254,7 +256,10 @@ fn the_trip_card_offers_every_method() -> Result<(), Error> {
 			)),
 		);
 
-		let mut ui = render(&state, Size::new(width, 900.0));
+		let mut ui = at(
+			Size::new(width, 900.0),
+			timeparagon::ui::editor_window(&state),
+		);
 		for label in ["Travel", "Home", "Office", "Walk", "Bike", "Car", "Close"] {
 			assert!(ui.find(label).is_ok(), "{label:?} is missing at {width}px");
 		}
@@ -266,6 +271,108 @@ fn the_trip_card_offers_every_method() -> Result<(), Error> {
 		)));
 	}
 	Ok(())
+}
+
+#[test]
+fn travel_uses_the_event_details_pane_in_day_and_week_views() {
+	for view in [CalendarView::Day, CalendarView::Week] {
+		let (mut state, home, office, _) = state();
+		state.main_window = Some(iced::window::Id::unique());
+		state.main_size = Size::new(300.0, 900.0);
+		state.view = view;
+		state.week_anchor = state.calendar.day;
+		let main = state.main_window;
+		let leg = Leg {
+			from: home,
+			to: office,
+		};
+
+		let _ = app::update(
+			&mut state,
+			Message::Event(EventMessage::EventOpened("standup".into())),
+		);
+		let _ = app::update(&mut state, Message::Travel(Action::OpenLeg(leg, None)));
+		assert!(state.calendar.open_event.is_none());
+		assert!(state.calendar.edit_draft.is_none());
+		assert!(state.calendar_details_open());
+		assert_eq!(state.main_window, main);
+		assert_eq!(state.main_size, Size::new(300.0, 900.0));
+		assert_eq!(
+			state.overlay_panes(),
+			if view == CalendarView::Day {
+				vec![Pane::Detail]
+			} else {
+				vec![Pane::Week]
+			}
+		);
+		assert!(state.editor_window.is_some());
+
+		let mut main_ui = render(&state, state.main_size);
+		assert!(
+			main_ui.find("Travel method").is_err(),
+			"trip covered the main view"
+		);
+		drop(main_ui);
+		let size = Size::new(
+			if view == CalendarView::Day {
+				420.0
+			} else {
+				1400.0
+			},
+			900.0,
+		);
+		let mut editor = at(size, timeparagon::ui::editor_window(&state));
+		for label in [
+			"From",
+			"Home",
+			"To",
+			"Office",
+			"Travel method",
+			"Recalculate",
+			"Open in Maps",
+		] {
+			assert!(editor.find(label).is_ok(), "{label:?} missing in {view:?}");
+		}
+		editor.click("Close").unwrap();
+		let close = messages(editor)
+			.into_iter()
+			.find(|message| matches!(message, Message::Travel(Action::CloseLeg)))
+			.unwrap();
+		let _ = app::update(&mut state, close);
+		assert!(!state.calendar_details_open());
+		assert_eq!(state.editor_window.is_none(), view == CalendarView::Day);
+
+		let _ = app::update(&mut state, Message::Travel(Action::OpenLeg(leg, None)));
+		let _ = app::update(
+			&mut state,
+			Message::Event(EventMessage::EventOpened("standup".into())),
+		);
+		assert!(state.travel.open.is_none());
+		assert_eq!(state.calendar.open_event.as_deref(), Some("standup"));
+		let _ = app::update(&mut state, Message::Travel(Action::OpenLeg(leg, None)));
+		let _ = app::update(&mut state, Message::Event(EventMessage::EventClosed));
+		assert!(
+			!state.calendar_details_open(),
+			"clicking empty grid space should dismiss the trip"
+		);
+
+		let _ = app::update(&mut state, Message::Travel(Action::OpenLeg(leg, None)));
+		let event = state.calendar.event("standup").unwrap().clone();
+		state
+			.calendar
+			.begin_draft(event.calendar_id, event.start, event.end);
+		let _ = app::update(
+			&mut state,
+			Message::EventDraft(EventDraftMessage::EventDraftKindSelected(
+				timeparagon::calendar::DraftKind::Event,
+			)),
+		);
+		assert!(
+			state.travel.open.is_none(),
+			"a new event should replace the trip"
+		);
+		assert!(state.calendar.open_event.is_some());
+	}
 }
 
 #[test]

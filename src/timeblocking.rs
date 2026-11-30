@@ -464,6 +464,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			state.timeblocking.focus = Some(id);
 			state.work_tracking.work_now = Some(crate::clock::utc_now());
 			state.calendar.open_event = None;
+			state.travel.open = None;
 			state.clear_calendar_overlays();
 			let unfocus = iced::advanced::widget::operate(
 				iced::advanced::widget::operation::focusable::unfocus(),
@@ -475,6 +476,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				return Task::none();
 			}
 			state.calendar.open_event = None;
+			state.travel.open = None;
 			state.calendar.detail_event = None;
 			state.close_calendar_popup();
 			return open(state, id);

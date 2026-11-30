@@ -237,6 +237,12 @@ pub(super) enum HoverPart {
 	Checkbox(Rectangle),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum HoverTarget {
+	Event(usize, HoverPart),
+	Travel(usize),
+}
+
 /// Geometry for the grid, the events and their labels, reused while scrolling.
 ///
 /// The labels are traced into glyph outlines by [`fill_glyphs`], and that
@@ -250,7 +256,7 @@ pub(super) struct DrawState {
 	/// Whether Ctrl is held, which turns the wheel into a zoom.
 	pub(super) zoom_held: std::cell::Cell<bool>,
 	/// Event and control under the pointer. Kept out of the grid cache.
-	pub(super) hovered: std::cell::Cell<Option<(usize, HoverPart)>>,
+	pub(super) hovered: std::cell::Cell<Option<HoverTarget>>,
 	/// The drag in progress, if any. Kept out of the grid cache so the preview
 	/// can follow the pointer without retracing the day.
 	pub(super) drag: std::cell::RefCell<Option<Drag>>,
@@ -735,9 +741,9 @@ impl canvas::Program<Message> for DayCanvas {
 		} else if let Some(drag) = drag {
 			self.draw_drag(&mut overlay, &drag);
 		} else if !self.external_drag
-			&& let Some((index, part)) = self.hover_at(cursor.position_in(bounds), bounds.width)
+			&& let Some(target) = self.hover_at(cursor.position_in(bounds), bounds.width)
 		{
-			self.draw_hover(&mut overlay, index, part);
+			self.draw_hover(&mut overlay, target);
 		}
 
 		vec![grid, overlay.into_geometry()]
@@ -1175,21 +1181,38 @@ impl DayCanvas {
 		);
 	}
 
-	pub(super) fn draw_hover(&self, frame: &mut Frame, index: usize, part: HoverPart) {
-		let Some(block) = self.blocks.get(index) else {
-			return;
+	pub(super) fn draw_hover(&self, frame: &mut Frame, target: HoverTarget) {
+		let (bounds, radius) = match target {
+			HoverTarget::Event(index, _) => {
+				let Some(block) = self.blocks.get(index) else {
+					return;
+				};
+				(self.block_rect(block, frame.width()), block.radius())
+			}
+			HoverTarget::Travel(index) => {
+				let Some(trip) = self.travel.get(index) else {
+					return;
+				};
+				(
+					self.travel_rect(trip, frame.width()),
+					joined_radius(trip.joined),
+				)
+			}
 		};
-		let ink = on_color(block.color);
 		let border = event_border(true);
-		let bounds = self.block_rect(block, frame.width());
 		frame.stroke(
-			&Path::rounded_rectangle(bounds.position(), bounds.size(), block.radius()),
+			&Path::rounded_rectangle(bounds.position(), bounds.size(), radius),
 			Stroke {
 				style: Style::Solid(border.color),
 				width: border.width,
 				..Stroke::default()
 			},
 		);
+		let HoverTarget::Event(index, part) = target else {
+			return;
+		};
+		let block = &self.blocks[index];
+		let ink = on_color(block.color);
 		match part {
 			HoverPart::Body => {}
 			HoverPart::Action(bounds) => {
@@ -1478,10 +1501,17 @@ impl DayCanvas {
 		Some(canvas::Action::request_redraw())
 	}
 
-	fn hover_at(&self, local: Option<Point>, width: f32) -> Option<(usize, HoverPart)> {
+	fn hover_at(&self, local: Option<Point>, width: f32) -> Option<HoverTarget> {
 		let point = local?;
-		if self.alarm_at(point, width).is_some() || self.travel_at(point, width).is_some() {
+		if self.alarm_at(point, width).is_some() {
 			return None;
+		}
+		if let Some(index) = self
+			.travel
+			.iter()
+			.rposition(|trip| self.travel_rect(trip, width).contains(point))
+		{
+			return Some(HoverTarget::Travel(index));
 		}
 		let index = self.hit(Some(point), width)?;
 		let block = &self.blocks[index];
@@ -1503,16 +1533,16 @@ impl DayCanvas {
 		};
 		for action in actions.into_iter().flatten() {
 			if action.contains(point) {
-				return Some((index, HoverPart::Action(action)));
+				return Some(HoverTarget::Event(index, HoverPart::Action(action)));
 			}
 		}
 		if block.completion().is_some() {
 			let checkbox = completion_bounds(label).1;
 			if checkbox.contains(point) {
-				return Some((index, HoverPart::Checkbox(checkbox)));
+				return Some(HoverTarget::Event(index, HoverPart::Checkbox(checkbox)));
 			}
 		}
-		Some((index, HoverPart::Body))
+		Some(HoverTarget::Event(index, HoverPart::Body))
 	}
 
 	pub(super) fn hit(&self, local: Option<Point>, width: f32) -> Option<usize> {

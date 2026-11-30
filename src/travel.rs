@@ -333,8 +333,12 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		}
 
 		Action::OpenLeg(leg, between) => {
+			let close =
+				crate::app::dispatch(state, Message::Event(crate::app::EventMessage::EventClosed));
+			let block = crate::timeblocking::close(state);
+			state.clear_calendar_overlays();
 			state.travel.open = Some(Open { leg, between });
-			Task::none()
+			Task::batch([close, block])
 		}
 
 		Action::CloseLeg => {

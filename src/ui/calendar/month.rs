@@ -310,8 +310,8 @@ pub(super) fn range_layers<'a>(
 	content: Element<'a, Message>,
 ) -> Element<'a, Message> {
 	let mut layers: Vec<Element<'a, Message>> = vec![content];
-	if state.calendar.open_event.is_some() || state.timeblocking.block.is_some() {
-		let details = state.calendar.open_event.is_some();
+	if state.calendar_details_open() || state.timeblocking.block.is_some() {
+		let details = state.calendar_details_open();
 		let dismiss = if details {
 			Message::Event(EventMessage::EventClosed)
 		} else {

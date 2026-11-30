@@ -439,6 +439,7 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 			state.two_week_more = None;
 			let close = if state.range_view_active() {
 				state.calendar.open_event = None;
+				state.travel.open = None;
 				crate::timeblocking::close(state)
 			} else {
 				Task::none()
@@ -493,6 +494,7 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 				calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour());
 			let close = if state.range_view_active() {
 				state.calendar.open_event = None;
+				state.travel.open = None;
 				crate::timeblocking::close(state)
 			} else {
 				Task::none()
@@ -574,6 +576,7 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 		CalendarMessage::CalendarMonthDayPicked(MonthPicker::Overview, day) => {
 			state.two_week_more = None;
 			state.calendar.open_event = None;
+			state.travel.open = None;
 			let close = crate::timeblocking::close(state);
 			state.week_anchor = day;
 			// A day picked away from today is a place to stay, so the day

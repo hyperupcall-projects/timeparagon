@@ -1331,6 +1331,32 @@ fn clicking_a_travel_box_opens_the_trip_and_not_the_event() {
 }
 
 #[test]
+fn travel_hover_tracks_the_topmost_trip_and_clears_when_the_pointer_leaves() {
+	let mut canvas = canvas_with_one_block();
+	canvas.travel = vec![trip_before_standup(25), trip_before_standup(25)];
+	let mut state = DrawState::default();
+	let bounds = Rectangle::with_size(Size::new(600.0, 1440.0));
+	let trip = mouse::Cursor::Available(Point::new(200.0, 9.0 * 60.0 - 10.0));
+	assert!(canvas.track_hover(&mut state, bounds, trip).is_some());
+	assert_eq!(state.hovered.get(), Some(HoverTarget::Travel(1)));
+	assert!(canvas.track_hover(&mut state, bounds, trip).is_none());
+
+	let event = mouse::Cursor::Available(Point::new(200.0, 9.0 * 60.0 + 15.0));
+	assert!(canvas.track_hover(&mut state, bounds, event).is_some());
+	assert_eq!(
+		state.hovered.get(),
+		Some(HoverTarget::Event(0, HoverPart::Body))
+	);
+	assert!(canvas.track_hover(&mut state, bounds, trip).is_some());
+	assert!(
+		canvas
+			.track_hover(&mut state, bounds, mouse::Cursor::Unavailable)
+			.is_some()
+	);
+	assert_eq!(state.hovered.get(), None);
+}
+
+#[test]
 fn the_trips_of_a_day_become_boxes_on_the_events_they_lead_to() {
 	let mut state = State::blank();
 	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());

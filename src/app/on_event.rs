@@ -306,6 +306,7 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 		}
 		EventMessage::EventClosed => {
 			state.calendar.open_event = None;
+			state.travel.open = None;
 			if state.timeblocking.block.is_none() && state.timeblocking.focus.is_none() {
 				state.calendar.edit_draft = None;
 			}

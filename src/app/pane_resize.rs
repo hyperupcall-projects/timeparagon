@@ -123,7 +123,7 @@ impl State {
 			panes.push(Pane::Life);
 		} else if visible && self.habit_panel_open() {
 			panes.push(Pane::Habit);
-			if self.calendar.open_event.is_some() {
+			if self.calendar_details_open() {
 				panes.push(Pane::Detail);
 			}
 		} else if self.range_view_active()
