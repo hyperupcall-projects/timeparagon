@@ -25,17 +25,18 @@ jobs:
       # Same version as rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
       # Keep the generated, signed Android project out of the Rust cache.
       - uses: Swatinem/rust-cache@v2
         with:
           cache-targets: false
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
+          problem-matcher: true
       - name: Cache Gradle downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           # Compiled Gradle scripts can contain signing passwords. Only cache
           # downloaded dependencies and distributions, never the full caches.
@@ -71,13 +72,13 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-binstall
-      - run: cargo binstall --no-confirm dioxus-cli@0.7.10
+      - run: cargo binstall --no-confirm dioxus-cli@0.7.11
       - name: Build signed release APK
         run: scripts/build-android.sh --release --abi arm64 --output dist
       - name: Name release asset
         run: |
           mv dist/timeparagon-arm64-v8a-release.apk "dist/timeparagon-arm64-v8a-${GITHUB_REF_NAME}.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android
           path: dist/*.apk
@@ -95,7 +96,7 @@ jobs:
       # Same version as rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
       - uses: Swatinem/rust-cache@v2
       - name: Install native dependencies
         run: |
@@ -122,7 +123,7 @@ jobs:
           cp -aL "$cef/." "pkg/$name/lib/timeparagon/cef/"
           cp target/release/timeparagon "dist/$name"
           tar -C pkg -czf "dist/$name.tar.gz" "$name"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/*
@@ -136,7 +137,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

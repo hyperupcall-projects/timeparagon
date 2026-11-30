@@ -202,7 +202,7 @@ concurrent builds are rejected while signing settings are in use.
 - `dx` from Dioxus CLI 0.7:
 
   ```sh
-  cargo binstall dioxus-cli@0.7.10
+  cargo binstall dioxus-cli@0.7.11
   ```
 
 The Android build does **not** compile iced or any desktop-only crates; it uses

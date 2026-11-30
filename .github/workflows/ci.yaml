@@ -20,7 +20,7 @@ jobs:
       # Same version as rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           components: rustfmt
       # Explicit packages avoid traversing excluded vendored dependencies.
       - run: cargo fmt -p timeparagon -p timeparagon-core -p timeparagon-dioxus -- --check
@@ -38,7 +38,7 @@ jobs:
       # Same version as rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
       # Includes compiled dependencies and CEF's download in target/*/build.
       - uses: Swatinem/rust-cache@v2
         with:
@@ -70,7 +70,7 @@ jobs:
   #     # Same version as rust-toolchain.toml.
   #     - uses: dtolnay/rust-toolchain@master
   #       with:
-  #         toolchain: 1.100.0
+  #         toolchain: 1.100.1
   #         components: clippy
   #     - name: Install native dependencies
   #       run: |
@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version: "26"
           cache: npm
           cache-dependency-path: slack/package-lock.json
       - run: npm ci --no-audit --no-fund

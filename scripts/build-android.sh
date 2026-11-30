@@ -24,7 +24,7 @@
 #   - Android SDK with platform-tools, platforms;android-34,
 #     build-tools;34.0.0 and an NDK
 #   - `dx` from Dioxus CLI 0.7:
-#       cargo binstall dioxus-cli@0.7.10
+#       cargo binstall dioxus-cli@0.7.11
 #   - Java 17 or newer (JAVA_HOME is detected when possible)
 #
 # Environment:
@@ -143,7 +143,7 @@ esac
 version_code=$((version_major * 1000000 + version_minor * 1000 + version_patch))
 
 command -v dx >/dev/null 2>&1 || fail \
-    "dx was not found. Install it with: cargo binstall dioxus-cli@0.7.10"
+    "dx was not found. Install it with: cargo binstall dioxus-cli@0.7.11"
 
 # --- Android SDK -----------------------------------------------------------
 sdk=
