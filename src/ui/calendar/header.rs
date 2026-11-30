@@ -3,8 +3,8 @@
 use super::*;
 use iced::widget::column;
 
-/// The top of the calendar: the month picker, View (the Calendars and Filter
-/// tabs) and Actions (Sync now and Set alarm).
+/// The top of the calendar: the month picker, back/today/forward, View (the
+/// Calendars and Filter tabs) and Actions (Sync now and Set alarm).
 ///
 /// In the day view the picker is labelled with the day in view; in the week
 /// view it is labelled with the range on screen, and the picker is the way to
@@ -62,14 +62,16 @@ pub(super) fn header<'a>(
 	let view = view_button(state, metrics);
 	let actions = actions_button(state, metrics);
 
+	let steps = step_buttons(metrics);
+
 	if header_lines(metrics, weekly) == 1 {
-		row![month, view, actions, Space::new().width(Fill)]
+		row![month, steps, view, actions, Space::new().width(Fill)]
 			.spacing(metrics.spacing)
 			.align_y(Alignment::Center)
 			.into()
 	} else {
 		column![
-			row![month, Space::new().width(Fill)]
+			row![month, steps, Space::new().width(Fill)]
 				.spacing(metrics.spacing)
 				.align_y(Alignment::Center),
 			row![view, actions, Space::new().width(Fill)]
@@ -82,10 +84,10 @@ pub(super) fn header<'a>(
 }
 
 /// The narrowest a week view can be and still hold the range picker, View
-/// and Actions on one line.
-pub(super) const SINGLE_LINE_HEADER: f32 = 420.0;
-/// The narrowest a calendar can be and still hold all three buttons on one line.
-pub(super) const TWO_LINE_HEADER: f32 = 320.0;
+/// and Actions on one line, with back, today and forward beside the picker.
+pub(super) const SINGLE_LINE_HEADER: f32 = 500.0;
+/// The narrowest a calendar can be and still hold its header on one line.
+pub(super) const TWO_LINE_HEADER: f32 = 360.0;
 
 /// How many lines the header takes. The week view's picker carries a whole
 /// range, so its buttons split onto two lines sooner than the day view's.
@@ -98,19 +100,61 @@ pub(super) fn header_lines(metrics: &Metrics, weekly: bool) -> u8 {
 	if metrics.size.width >= single { 1 } else { 2 }
 }
 
-/// A square button for stepping a day or a month at a time.
-pub(super) fn nav_button<'a>(
-	label: &'a str,
+/// A square button for stepping back, to today or forward, `size` across.
+pub(super) fn step_button<'a>(
+	step: crate::ui::step_icon::Step,
 	message: Message,
-	metrics: &Metrics,
+	size: f32,
 ) -> Element<'a, Message> {
-	button(text(label).size(metrics.label()).center())
-		.width(Length::Fixed(metrics.icon_button()))
-		.height(Length::Fixed(metrics.icon_button()))
-		.padding(0.0)
-		.on_press(message)
-		.style(crate::ui::controls::secondary)
-		.into()
+	let icon = (size * 0.5).round();
+	iced::widget::tooltip(
+		container(
+			button(
+				container(crate::ui::step_icon::view(step, icon))
+					.center_x(Fill)
+					.center_y(Fill),
+			)
+			.width(Length::Fixed(size))
+			.height(Length::Fixed(size))
+			.padding(0.0)
+			.on_press(message)
+			.style(crate::ui::controls::secondary),
+		)
+		.id(iced::widget::Id::new(step.id())),
+		container(text(step.label()).size(12))
+			.padding([2, 6])
+			.style(crate::ui::controls::surface),
+		iced::widget::tooltip::Position::Bottom,
+	)
+	.into()
+}
+
+/// Back, today and forward beside the picker. They step by whatever the view
+/// shows: a day, a week, two weeks, a month or the schedule's page. A little
+/// smaller than the buttons around them, so the header still fits one line.
+pub(super) fn step_buttons<'a>(metrics: &Metrics) -> Element<'a, Message> {
+	use crate::ui::step_icon::Step;
+	let size = metrics.icon_button() - 6.0;
+	row![
+		step_button(
+			Step::Back,
+			Message::Calendar(CalendarMessage::CalendarStep(-1)),
+			size
+		),
+		step_button(
+			Step::Today,
+			Message::Calendar(CalendarMessage::CalendarToday),
+			size
+		),
+		step_button(
+			Step::Forward,
+			Message::Calendar(CalendarMessage::CalendarStep(1)),
+			size
+		),
+	]
+	.spacing(2)
+	.align_y(Alignment::Center)
+	.into()
 }
 
 /// The vertical space the header row takes, so an overlay can start below

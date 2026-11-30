@@ -461,6 +461,32 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 			};
 			Task::batch([close, scroll, show_calendar(state)])
 		}
+		CalendarMessage::CalendarStep(steps) => {
+			let days = match state.view {
+				CalendarView::Month => {
+					return dispatch(
+						state,
+						Message::Calendar(CalendarMessage::CalendarViewMonthShift(steps)),
+					);
+				}
+				CalendarView::Day => 1,
+				CalendarView::Week => i64::from(state.config.calendar.weekly_step()),
+				CalendarView::TwoWeek => 14,
+				CalendarView::Schedule => calendar::schedule::DAYS,
+			};
+			dispatch(
+				state,
+				Message::Calendar(CalendarMessage::CalendarDayShift(days * i64::from(steps))),
+			)
+		}
+		CalendarMessage::CalendarToday => {
+			let today =
+				calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour());
+			dispatch(
+				state,
+				Message::Calendar(CalendarMessage::CalendarDaySelected(today)),
+			)
+		}
 		CalendarMessage::CalendarDaySelected(day) => {
 			state.two_week_more = None;
 			let today =

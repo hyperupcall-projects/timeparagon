@@ -32,6 +32,7 @@ mod rounded_clip;
 pub mod routines;
 pub mod settings;
 pub mod source_icon;
+mod step_icon;
 mod task_drag;
 pub(crate) mod task_drop;
 mod task_input;

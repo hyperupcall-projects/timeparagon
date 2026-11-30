@@ -1565,6 +1565,75 @@ fn selecting_today_makes_the_view_follow_it_again() {
 }
 
 #[test]
+fn the_header_arrows_step_by_what_each_view_shows() {
+	let start = chrono::NaiveDate::from_ymd_opt(2026, 10, 17).unwrap();
+	let step = |view: CalendarView, steps: i32| {
+		let mut state = State::blank();
+		state.view = view;
+		state.calendar.day = start;
+		state.week_anchor = start;
+		let _ = update(
+			&mut state,
+			Message::Calendar(CalendarMessage::CalendarStep(steps)),
+		);
+		if view == CalendarView::Day {
+			state.calendar.day
+		} else {
+			state.week_anchor
+		}
+	};
+	let days = |n: i64| start + chrono::Duration::days(n);
+	let week = i64::from(State::blank().config.calendar.weekly_step());
+
+	assert_eq!(step(CalendarView::Day, 1), days(1));
+	assert_eq!(step(CalendarView::Day, -1), days(-1));
+	assert_eq!(step(CalendarView::Week, 1), days(week));
+	assert_eq!(step(CalendarView::Week, -1), days(-week));
+	assert_eq!(step(CalendarView::TwoWeek, 1), days(14));
+	assert_eq!(step(CalendarView::TwoWeek, -1), days(-14));
+	assert_eq!(
+		step(CalendarView::Month, 1),
+		chrono::NaiveDate::from_ymd_opt(2026, 11, 1).unwrap()
+	);
+	assert_eq!(
+		step(CalendarView::Month, -1),
+		chrono::NaiveDate::from_ymd_opt(2026, 9, 1).unwrap()
+	);
+	assert_eq!(
+		step(CalendarView::Schedule, 1),
+		days(calendar::schedule::DAYS)
+	);
+}
+
+#[test]
+fn the_header_today_button_returns_every_view_to_today() {
+	for view in [
+		CalendarView::Day,
+		CalendarView::Week,
+		CalendarView::TwoWeek,
+		CalendarView::Month,
+		CalendarView::Schedule,
+	] {
+		let mut state = State::blank();
+		let today = calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour());
+		state.view = view;
+		state.calendar.day = today - chrono::Duration::days(40);
+		state.week_anchor = state.calendar.day;
+		state.calendar.follow_today = false;
+
+		let _ = update(
+			&mut state,
+			Message::Calendar(CalendarMessage::CalendarToday),
+		);
+
+		assert_eq!(state.calendar.day, today, "{view:?}");
+		if view != CalendarView::Day {
+			assert_eq!(state.week_anchor, today, "{view:?}");
+		}
+	}
+}
+
+#[test]
 fn the_month_picker_opens_on_the_month_of_the_day_in_view() {
 	let mut state = State::blank();
 	state.calendar.day = chrono::NaiveDate::from_ymd_opt(2026, 10, 17).unwrap();

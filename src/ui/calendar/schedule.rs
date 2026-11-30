@@ -140,21 +140,6 @@ pub fn schedule_view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Mes
 		format!("{} ▾", state.week_anchor.format("%b %-d, %Y")),
 		metrics,
 	);
-	let navigation = row![
-		nav_button(
-			"‹",
-			Message::Calendar(CalendarMessage::CalendarDayShift(-30)),
-			metrics
-		),
-		text("Schedule").size(metrics.label()),
-		nav_button(
-			"›",
-			Message::Calendar(CalendarMessage::CalendarDayShift(30)),
-			metrics
-		),
-	]
-	.spacing(8)
-	.align_y(Alignment::Center);
 	let list = crate::ui::controls::scrollable(days)
 		.id(iced::widget::Id::new(RANGE_SCROLL))
 		.height(Fill)
@@ -162,7 +147,7 @@ pub fn schedule_view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Mes
 	range_layers(
 		state,
 		metrics,
-		column![heading, navigation, list]
+		column![heading, list]
 			.spacing(metrics.spacing)
 			.padding(metrics.padding)
 			.height(Fill)

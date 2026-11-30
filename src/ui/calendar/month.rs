@@ -268,29 +268,24 @@ pub fn monthly_view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Mess
 	range_layers(state, metrics, content.into())
 }
 
-/// The month picker, Today, View and Actions above a month-shaped grid, all at
-/// the left. Moving through the calendar is done from the picker.
+/// The month picker, back/today/forward, View and Actions above a
+/// month-shaped grid, all at the left.
 pub(super) fn range_heading<'a>(
 	state: &'a State,
 	label: String,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
-	let today = calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour());
 	let title = button(text(label).size(metrics.label()))
 		.on_press(Message::Calendar(CalendarMessage::CalendarMonthToggled(
 			MonthPicker::Overview,
 		)))
 		.style(crate::ui::controls::secondary);
-	let today = button(text("Today").size(metrics.label()))
-		.on_press(Message::Calendar(CalendarMessage::CalendarDaySelected(
-			today,
-		)))
-		.style(crate::ui::controls::secondary);
+	let steps = step_buttons(metrics);
 	let view = view_button(state, metrics);
 	let actions = actions_button(state, metrics);
 	if metrics.size.width < TWO_LINE_HEADER {
 		column![
-			row![title, today, Space::new().width(Fill)]
+			row![title, steps, Space::new().width(Fill)]
 				.spacing(metrics.spacing)
 				.align_y(Alignment::Center),
 			row![view, actions, Space::new().width(Fill)]
@@ -300,7 +295,7 @@ pub(super) fn range_heading<'a>(
 		.spacing(metrics.spacing)
 		.into()
 	} else {
-		row![title, today, view, actions, Space::new().width(Fill)]
+		row![title, steps, view, actions, Space::new().width(Fill)]
 			.spacing(metrics.spacing)
 			.align_y(Alignment::Center)
 			.into()
@@ -433,21 +428,24 @@ pub(super) fn month_overlay<'a>(
 				..Font::DEFAULT
 			})
 			.width(Fill),
-		nav_button(
-			"◀",
-			Message::Calendar(CalendarMessage::CalendarMonthShift(picker, -1)),
-			metrics
-		),
-		nav_button(
-			"●",
-			Message::Calendar(CalendarMessage::CalendarMonthDayPicked(picker, today)),
-			metrics
-		),
-		nav_button(
-			"▶",
-			Message::Calendar(CalendarMessage::CalendarMonthShift(picker, 1)),
-			metrics
-		),
+		row![
+			step_button(
+				crate::ui::step_icon::Step::Back,
+				Message::Calendar(CalendarMessage::CalendarMonthShift(picker, -1)),
+				metrics.icon_button(),
+			),
+			step_button(
+				crate::ui::step_icon::Step::Today,
+				Message::Calendar(CalendarMessage::CalendarMonthDayPicked(picker, today)),
+				metrics.icon_button(),
+			),
+			step_button(
+				crate::ui::step_icon::Step::Forward,
+				Message::Calendar(CalendarMessage::CalendarMonthShift(picker, 1)),
+				metrics.icon_button(),
+			),
+		]
+		.spacing(2),
 	]
 	.spacing(metrics.spacing)
 	.align_y(Alignment::Center);

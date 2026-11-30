@@ -726,6 +726,11 @@ pub enum CalendarMessage {
 	CalendarDayShift(i64),
 	/// Jump the day in view to a specific date, from the month picker.
 	CalendarDaySelected(chrono::NaiveDate),
+	/// Step back (negative) or forward by what the view shows: a day, a
+	/// week, two weeks, a month or a page of the schedule.
+	CalendarStep(i32),
+	/// Go back to today, in whichever view is showing.
+	CalendarToday,
 	/// Open or close a month picker.
 	CalendarMonthToggled(MonthPicker),
 	/// Move a month picker by a number of months, positive or negative.
