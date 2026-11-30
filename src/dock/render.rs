@@ -812,7 +812,7 @@ impl Renderer {
 				cards.len() - 1
 			}
 		};
-		let blocks = &cards[index].1;
+		let blocks = &mut cards[index].1;
 
 		let content: f32 = blocks.iter().map(|block| block.height).sum::<f32>()
 			+ BLOCK_GAP * blocks.len().saturating_sub(1) as f32;
@@ -895,7 +895,7 @@ impl Renderer {
 			} else {
 				Weight::NORMAL
 			};
-			let block = text_block(
+			let mut block = text_block(
 				font_system,
 				layout,
 				&label,
@@ -904,14 +904,15 @@ impl Renderer {
 				text_color(palette.text),
 				text_width,
 			);
+			let text_y = row_y + (row_h - block.height) / 2.0;
 			draw_block(
 				pixmap,
 				layout,
 				font_system,
 				swash,
-				&block,
+				&mut block,
 				text_x,
-				row_y + (row_h - block.height) / 2.0,
+				text_y,
 			);
 		}
 
@@ -1054,7 +1055,7 @@ fn draw_block(
 	layout: &Layout,
 	font_system: &mut FontSystem,
 	swash: &mut SwashCache,
-	block: &Block,
+	block: &mut Block,
 	x: f32,
 	y: f32,
 ) {
@@ -1130,9 +1131,8 @@ fn text_block(
 ) -> Block {
 	let metrics = Metrics::new(layout.physical(size), layout.physical(size * LINE_SPACING));
 	let mut buffer = Buffer::new(font_system, metrics);
-	buffer.set_size(font_system, Some(layout.physical(width)), None);
+	buffer.set_size(Some(layout.physical(width)), None);
 	buffer.set_text(
-		font_system,
 		text,
 		&Attrs::new().family(Family::SansSerif).weight(weight),
 		Shaping::Advanced,
