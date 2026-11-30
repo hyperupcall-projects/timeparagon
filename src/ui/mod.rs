@@ -38,6 +38,7 @@ mod step_icon;
 mod task_drag;
 pub(crate) mod task_drop;
 mod task_input;
+pub mod time_span;
 pub mod timeblocking;
 mod timeblocking_focus;
 pub mod travel;

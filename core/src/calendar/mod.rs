@@ -23,6 +23,7 @@ pub mod search;
 pub mod series;
 pub mod sleep;
 pub mod sources;
+pub mod span;
 pub mod task_metadata;
 pub mod task_sort;
 pub mod time_format;
@@ -811,6 +812,17 @@ impl EditDraft {
 		}
 		self.end_text = text;
 		self.infer_sleep_bedtime_date();
+	}
+
+	/// Moves the end to `minutes` after the start, onto another day if the
+	/// span reaches past midnight. Only a timed span has a length to set.
+	pub fn set_duration(&mut self, minutes: i64) {
+		if self.all_day || minutes <= 0 {
+			return;
+		}
+		self.end = self.start + chrono::Duration::minutes(minutes);
+		self.end_text = clock_label(self.end);
+		self.end_date_text = self.end.date_naive().to_string();
 	}
 
 	/// A night ends on its wake-up day; later clock readings belong to the
@@ -3455,6 +3467,21 @@ mod tests {
 			(at_clock(day(10), 9, 30), at_clock(day(12), 11, 0))
 		);
 		assert_eq!(draft.end_date_text, "2026-11-12");
+	}
+
+	#[test]
+	fn setting_a_drafts_length_moves_its_end_past_midnight() {
+		let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
+		let mut draft = timed_draft(at_clock(day(6), 23, 0), at_clock(day(6), 23, 30));
+		draft.set_duration(90);
+		assert_eq!(draft.end, at_clock(day(7), 0, 30));
+		assert_eq!(draft.end_text, "00:30");
+		assert_eq!(draft.end_date_text, "2026-11-07");
+		// Whole days have no clock length to set.
+		draft.set_all_day(true);
+		let end = draft.end;
+		draft.set_duration(30);
+		assert_eq!(draft.end, end);
 	}
 
 	#[test]

@@ -14,6 +14,7 @@ pub(super) fn anchored_menu<'a>(
 		open,
 		dismiss,
 		width: None,
+		left: false,
 	})
 }
 
@@ -32,6 +33,26 @@ pub(super) fn anchored_dropdown<'a>(
 		open,
 		dismiss,
 		width: Some(width),
+		left: false,
+	})
+}
+
+/// A popover `width` wide that opens under its button, starting at its left
+/// edge.
+pub(super) fn anchored_popover<'a>(
+	content: impl Into<Element<'a, Message>>,
+	menu: impl Into<Element<'a, Message>>,
+	open: bool,
+	dismiss: Message,
+	width: f32,
+) -> Element<'a, Message> {
+	Element::new(AnchoredMenu {
+		content: content.into(),
+		menu: menu.into(),
+		open,
+		dismiss,
+		width: Some(width),
+		left: true,
 	})
 }
 
@@ -42,6 +63,8 @@ struct AnchoredMenu<'a> {
 	dismiss: Message,
 	/// None matches the button's width.
 	width: Option<f32>,
+	/// Line up the menu's left edge with the button's, not its right.
+	left: bool,
 }
 
 impl iced::advanced::widget::Widget<Message, Theme, Renderer> for AnchoredMenu<'_> {
@@ -164,6 +187,7 @@ impl iced::advanced::widget::Widget<Message, Theme, Renderer> for AnchoredMenu<'
 					anchor: layout.bounds() + translation,
 					dismiss: self.dismiss.clone(),
 					width: self.width,
+					left: self.left,
 				},
 			)))
 		} else {
@@ -184,6 +208,7 @@ struct MenuOverlay<'a, 'b> {
 	anchor: Rectangle,
 	dismiss: Message,
 	width: Option<f32>,
+	left: bool,
 }
 
 impl iced::advanced::Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_> {
@@ -204,7 +229,7 @@ impl iced::advanced::Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_> {
 		} else {
 			(self.anchor.y - size.height - 4.0).max(0.0)
 		};
-		let x = if self.width.is_some() {
+		let x = if self.width.is_some() && !self.left {
 			self.anchor.x + self.anchor.width - size.width
 		} else {
 			self.anchor.x

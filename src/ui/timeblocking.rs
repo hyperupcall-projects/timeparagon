@@ -656,36 +656,77 @@ fn due_fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 		body = body.push(all_day);
 	}
 	let id = task.id.clone();
-	body = body.push(super::controls::date(
-		time_format,
-		&schedule.date,
-		true,
-		false,
-		!busy,
-		size,
-		move |value| msg(crate::task_editor::Action::DueDate(id.clone(), value)),
-	));
-	if dated && !task.all_day {
-		let (start, end) = (task.id.clone(), task.id.clone());
-		body = body
-			.push(field_label("Start Time", metrics))
-			.push(super::controls::time(
+	let change_date = move |value| msg(crate::task_editor::Action::DueDate(id.clone(), value));
+	if !dated || task.all_day {
+		return body
+			.push(super::controls::date(
 				time_format,
-				&schedule.start_time,
+				&schedule.date,
+				true,
+				false,
 				!busy,
 				size,
-				move |value| msg(crate::task_editor::Action::DueStart(start.clone(), value)),
+				change_date,
 			))
-			.push(field_label("End Time", metrics))
-			.push(super::controls::time(
-				time_format,
-				&schedule.end_time,
+			.into();
+	}
+	let clock =
+		|end: &str, value: &str, change: fn(String, String) -> crate::task_editor::Action| {
+			let id = task.id.clone();
+			let key = format!("{id}:{end}");
+			let open = state.clock_open.as_deref() == Some(key.as_str());
+			super::controls::clock(time_format, value, key, open, !busy, size, move |value| {
+				msg(change(id.clone(), value))
+			})
+		};
+	let minutes = |text: &str| {
+		crate::calendar::parse_clock(text).map(|(hour, minute)| i64::from(hour * 60 + minute))
+	};
+	// A task starts and ends on its one day.
+	let length = minutes(&schedule.start_time)
+		.zip(minutes(&schedule.end_time))
+		.filter(|(start, end)| end > start)
+		.map(|(start, end)| {
+			let id = task.id.clone();
+			super::time_span::length(
+				end - start,
+				Some(24 * 60 - 1 - start),
 				!busy,
 				size,
-				move |value| msg(crate::task_editor::Action::DueEnd(end.clone(), value)),
-			));
-	}
-	body.into()
+				move |length| {
+					let end = start + length;
+					msg(crate::task_editor::Action::DueEnd(
+						id.clone(),
+						format!("{:02}:{:02}", end / 60, end % 60),
+					))
+				},
+			)
+		});
+	body.push(super::time_span::view(
+		super::time_span::Endpoint {
+			label: "Start",
+			date: Some(
+				super::controls::date_chip(&schedule.date, true, !busy, size, change_date).into(),
+			),
+			time: Some(clock(
+				"start",
+				&schedule.start_time,
+				crate::task_editor::Action::DueStart,
+			)),
+		},
+		length,
+		Some(super::time_span::Endpoint {
+			label: "End",
+			date: None,
+			time: Some(clock(
+				"end",
+				&schedule.end_time,
+				crate::task_editor::Action::DueEnd,
+			)),
+		}),
+		metrics,
+	))
+	.into()
 }
 
 /// The day a task has to be done by, with an optional time.
@@ -2085,7 +2126,10 @@ mod tests {
 			fields(&state, task, &metrics),
 		);
 		assert!(ui.find(reason).is_err());
-		let _ = ui.click("Oct 29, 2026").unwrap();
+		let day = crate::ui::controls::day_caption(
+			chrono::NaiveDate::from_ymd_opt(2026, 10, 29).unwrap(),
+		);
+		let _ = ui.click(day.as_str()).unwrap();
 		assert!(ui.into_messages().next().is_some());
 
 		let task = state.calendar.event_mut("task:deep").unwrap();
@@ -2098,7 +2142,7 @@ mod tests {
 		);
 		assert!(ui.find(reason).is_ok());
 		assert!(ui.find("Repeat from this day").is_err());
-		let _ = ui.click("Oct 29, 2026");
+		let _ = ui.click(day.as_str());
 		assert!(
 			ui.into_messages()
 				.all(|message| matches!(message, Message::Ignored))
@@ -2336,7 +2380,7 @@ mod tests {
 			Size::new(450.0, 900.0),
 			due_fields(&state, task, &metrics),
 		);
-		for label in ["Due Date", "All day", "Start Time", "End Time"] {
+		for label in ["Due Date", "All day", "Start", "End", "30 min"] {
 			assert!(ui.find(label).is_ok(), "{label}");
 		}
 		for gone in ["Schedule Day", "Schedule Time", "Reset Time", "Save time"] {
@@ -2356,7 +2400,7 @@ mod tests {
 			Size::new(450.0, 900.0),
 			due_fields(&state, task, &metrics),
 		);
-		assert!(ui.find("Start Time").is_err());
+		assert!(ui.find("Start").is_err());
 		drop(ui);
 
 		// Nor does one without a day.
@@ -2376,8 +2420,12 @@ mod tests {
 		let state = dated_task_state();
 		let metrics = Metrics::of(Size::new(450.0, 900.0));
 		let task = state.calendar.event("task:deep").unwrap();
+		// The timed task's day is the compact chip beside its start.
+		let due = crate::ui::controls::day_caption(
+			chrono::NaiveDate::from_ymd_opt(2026, 10, 29).unwrap(),
+		);
 		for (field, day, with_time) in [
-			(due_fields(&state, task, &metrics), "Oct 29, 2026", false),
+			(due_fields(&state, task, &metrics), due.as_str(), false),
 			(deadline_field(&state, task, &metrics), "Oct 30, 2026", true),
 		] {
 			let mut ui = iced_test::Simulator::with_size(

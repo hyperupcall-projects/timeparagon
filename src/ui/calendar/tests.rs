@@ -701,8 +701,54 @@ fn an_open_event_is_edited_in_the_pane_without_an_edit_popup() {
 		Size::new(300.0, 800.0),
 		details_pane(&state, &metrics),
 	);
-	assert!(ui.find("Start Time").is_ok());
-	assert!(ui.find("End Time").is_ok());
+	assert!(ui.find("Start").is_ok());
+	assert!(ui.find("End").is_ok());
+	assert!(ui.find("30 min").is_ok());
+	// The stepper between the ends lengthens by a quarter hour.
+	let _ = ui.click("+").unwrap();
+	assert!(ui.into_messages().any(|message| matches!(
+		message,
+		Message::EventEdit(EventEditMessage::EventEditLengthChanged(45))
+	)));
+	// The start's time is one field that opens a popover of its hours and
+	// minutes.
+	let start = state
+		.calendar
+		.edit_draft
+		.as_ref()
+		.unwrap()
+		.start_text
+		.clone();
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(300.0, 800.0),
+		details_pane(&state, &metrics),
+	);
+	assert!(ui.find("Hour").is_err());
+	let _ = ui.click(start.as_str()).unwrap();
+	assert!(ui.into_messages().any(|message| matches!(
+		message,
+		Message::Picker(crate::ui::controls::Action::Clock(Some(key))) if key == "standup:start"
+	)));
+	state.clock_open = Some("standup:start".into());
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(300.0, 800.0),
+		details_pane(&state, &metrics),
+	);
+	let minute = &start[3..];
+	let _ = ui.click("21").unwrap();
+	assert!(ui.into_messages().any(|message| matches!(
+		message,
+		Message::EventEdit(EventEditMessage::EventEditStartChanged(value))
+			if value == format!("21:{minute}")
+	)));
+	state.clock_open = None;
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(300.0, 800.0),
+		details_pane(&state, &metrics),
+	);
 	// A one-off event has nothing to scope a save or delete to.
 	assert!(ui.find("Save").is_ok());
 	assert!(ui.find("Delete").is_ok());
@@ -772,14 +818,14 @@ fn habit_details_show_start_day_repeat_projects_and_location() {
 	);
 	for label in [
 		"Projects",
-		"Start day",
+		"Start",
 		"Repeat",
 		"Location",
 		"Save current event",
 	] {
 		assert!(ui.find(label).is_ok(), "{label}");
 	}
-	assert!(ui.find("End Time").is_err());
+	assert!(ui.find("End").is_err());
 	assert!(ui.find("Calendar").is_err());
 }
 
@@ -827,16 +873,10 @@ fn a_habit_planned_in_a_block_opens_with_habit_details() {
 			metrics.size,
 			details_pane(&state, &metrics),
 		);
-		for label in [
-			"Habit",
-			"Start day",
-			"Repeat",
-			"Record habit",
-			"Mark as done",
-		] {
+		for label in ["Habit", "Start", "Repeat", "Record habit", "Mark as done"] {
 			assert!(ui.find(label).is_ok(), "{label}, focus={focus}");
 		}
-		assert!(ui.find("End Time").is_err());
+		assert!(ui.find("End").is_err());
 		assert!(ui.find("Ignore Task").is_err());
 		assert!(ui.find("Deadline").is_err());
 		ui.click("Record habit").unwrap();

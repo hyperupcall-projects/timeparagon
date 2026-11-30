@@ -180,41 +180,6 @@ pub fn event_editor<'a>(
 	// Habits and time blocks are always timed, so only a plain event can be
 	// switched to whole days.
 	let can_be_all_day = !event.is_habit() && !block;
-	let mut start = column![label(if event.is_habit() {
-		"Start day"
-	} else if draft.all_day {
-		"Start Date"
-	} else {
-		"Start Time"
-	})]
-	.spacing(6)
-	.width(Fill);
-	if can_be_all_day {
-		start = start.push(
-			crate::ui::controls::checkbox(draft.all_day)
-				.label("All day")
-				.text_size(metrics.label())
-				.on_toggle(|v0| Message::EventEdit(EventEditMessage::EventEditAllDayToggled(v0))),
-		);
-	}
-	start = start.push(super::super::controls::date(
-		state.config.appearance.time_format,
-		&draft.date_text,
-		false,
-		false,
-		true,
-		metrics.label(),
-		|v0| Message::EventEdit(EventEditMessage::EventEditDateChanged(v0)),
-	));
-	if !draft.all_day {
-		start = start.push(super::super::controls::time(
-			state.config.appearance.time_format,
-			&draft.start_text,
-			true,
-			metrics.label(),
-			|v0| Message::EventEdit(EventEditMessage::EventEditStartChanged(v0)),
-		));
-	}
 	let targets = state.calendar.move_targets(event, &state.config.calendar);
 	let source: Option<Element<'a, Message>> = if targets.is_empty() || event.is_calendar_task() {
 		None
@@ -240,39 +205,66 @@ pub fn event_editor<'a>(
 			Message::EventEdit(EventEditMessage::EventEditCalendarDropdownToggled),
 		))
 	};
-	let mut scheduling = column![start].spacing(metrics.spacing).width(Fill);
-	if !event.is_habit() {
-		// An all-day end date is the last day covered, not Google's
-		// exclusive end.
-		let mut end = column![
-			label(if draft.all_day {
-				"End Date"
-			} else {
-				"End Time"
-			}),
-			super::super::controls::date(
-				state.config.appearance.time_format,
-				&draft.end_date_text,
-				false,
-				false,
-				true,
-				metrics.label(),
-				|v0| Message::Event(EventMessage::EventEndDateChanged(v0))
-			),
-		]
-		.spacing(6)
-		.width(Fill);
-		if !draft.all_day {
-			end = end.push(super::super::controls::time(
-				state.config.appearance.time_format,
-				&draft.end_text,
-				true,
-				metrics.label(),
-				|v0| Message::EventEdit(EventEditMessage::EventEditEndChanged(v0)),
-			));
-		}
-		scheduling = scheduling.push(end);
+	let format = state.config.appearance.time_format;
+	let size = metrics.label();
+	let mut scheduling = column![].spacing(metrics.spacing).width(Fill);
+	if can_be_all_day {
+		scheduling = scheduling.push(
+			crate::ui::controls::checkbox(draft.all_day)
+				.label("All day")
+				.text_size(size)
+				.on_toggle(|v0| Message::EventEdit(EventEditMessage::EventEditAllDayToggled(v0))),
+		);
 	}
+	let clock = |end: &str, value: &str, change: fn(String) -> EventEditMessage| {
+		let key = format!("{}:{end}", draft.id);
+		let open = state.clock_open.as_deref() == Some(key.as_str());
+		(!draft.all_day).then(|| {
+			crate::ui::controls::clock(format, value, key, open, !draft.saving, size, move |v| {
+				Message::EventEdit(change(v))
+			})
+		})
+	};
+	let start = crate::ui::time_span::Endpoint {
+		label: "Start",
+		date: Some(
+			crate::ui::controls::date_chip(&draft.date_text, false, true, size, |v0| {
+				Message::EventEdit(EventEditMessage::EventEditDateChanged(v0))
+			})
+			.into(),
+		),
+		time: clock(
+			"start",
+			&draft.start_text,
+			EventEditMessage::EventEditStartChanged,
+		),
+	};
+	// A habit's length is not edited here. An all-day end date is the last
+	// day covered, not Google's exclusive end.
+	let end = (!event.is_habit()).then(|| crate::ui::time_span::Endpoint {
+		label: "End",
+		date: Some(
+			crate::ui::controls::date_chip(&draft.end_date_text, false, true, size, |v0| {
+				Message::Event(EventMessage::EventEndDateChanged(v0))
+			})
+			.into(),
+		),
+		time: clock(
+			"end",
+			&draft.end_text,
+			EventEditMessage::EventEditEndChanged,
+		),
+	});
+	let length = (end.is_some() && !draft.all_day).then(|| {
+		crate::ui::time_span::length(
+			(draft.end - draft.start).num_minutes(),
+			None,
+			!draft.saving,
+			size,
+			|minutes| Message::EventEdit(EventEditMessage::EventEditLengthChanged(minutes)),
+		)
+	});
+	scheduling = scheduling.push(crate::ui::time_span::view(start, length, end, metrics));
 	scheduling = scheduling.push(super::super::recurrence::editor(
 		&draft.rule,
 		draft.start.date_naive(),
@@ -888,21 +880,57 @@ pub(super) fn sleep_editor<'a>(
 	let mut preview = event.clone();
 	preview.start = draft.start;
 	preview.end = draft.end;
-	let field = |label: &'static str, day: NaiveDate, time: Element<'a, Message>| {
-		column![
-			crate::ui::controls::field_label(label, metrics.label()),
-			text(format!(
-				"{}, {}",
-				calendar::month_day_label(day),
-				day.year()
-			))
-			.size(metrics.label())
-			.style(text::secondary),
-			time,
-		]
-		.spacing(4)
-		.width(Fill)
+	let format = state.config.appearance.time_format;
+	let size = metrics.label();
+	// The days follow from the times, so they are shown rather than chosen.
+	let end = |label: &'static str,
+	           day: NaiveDate,
+	           value: &'a str,
+	           change: fn(String) -> EventEditMessage| {
+		let key = format!("{}:{label}", draft.id);
+		let open = state.clock_open.as_deref() == Some(key.as_str());
+		crate::ui::time_span::Endpoint {
+			label,
+			date: Some(
+				text(crate::ui::controls::day_caption(day))
+					.size(size)
+					.style(text::secondary)
+					.into(),
+			),
+			time: Some(crate::ui::controls::clock(
+				format,
+				value,
+				key,
+				open,
+				!draft.saving,
+				size,
+				move |v| Message::EventEdit(change(v)),
+			)),
+		}
 	};
+	let times = crate::ui::time_span::view(
+		end(
+			"Bedtime",
+			draft.start.date_naive(),
+			&draft.start_text,
+			EventEditMessage::EventEditStartChanged,
+		),
+		Some(crate::ui::time_span::length(
+			(draft.end - draft.start).num_minutes(),
+			// The clocks alone have to place the night within a day.
+			Some(24 * 60 - calendar::span::STEP_MINUTES),
+			!draft.saving,
+			size,
+			|minutes| Message::EventEdit(EventEditMessage::EventEditLengthChanged(minutes)),
+		)),
+		Some(end(
+			"Wake-up",
+			draft.end.date_naive(),
+			&draft.end_text,
+			EventEditMessage::EventEditEndChanged,
+		)),
+		metrics,
+	);
 	let mut body = column![
         titled(state, event, text("Sleep").size(metrics.label() + 6.0).font(Font {
             weight: Weight::Bold,
@@ -914,26 +942,7 @@ pub(super) fn sleep_editor<'a>(
         } else { "Recorded sleep. These times are preserved when your schedule changes." }).size(metrics.label() - 1.0).style(text::secondary),
         form_section(
             "Scheduling",
-            column![
-                field("Bedtime", draft.start.date_naive(),
-                    crate::ui::controls::time(
-                        state.config.appearance.time_format,
-                        &draft.start_text,
-                        !draft.saving,
-                        metrics.label(),
-                        |v0| Message::EventEdit(EventEditMessage::EventEditStartChanged(v0)),
-                    )),
-                field("Wake-up time", draft.end.date_naive(),
-                    crate::ui::controls::time(
-                        state.config.appearance.time_format,
-                        &draft.end_text,
-                        !draft.saving,
-                        metrics.label(),
-                        |v0| Message::EventEdit(EventEditMessage::EventEditEndChanged(v0)),
-                    )),
-            ]
-            .spacing(metrics.spacing)
-            .width(Fill),
+            times,
             metrics,
         ),
     ].spacing(metrics.spacing).width(Fill);

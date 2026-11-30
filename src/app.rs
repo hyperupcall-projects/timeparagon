@@ -331,6 +331,8 @@ impl Popup {
 
 pub struct State {
 	pub picker: Option<crate::ui::controls::Picker>,
+	/// The time field whose hour and minute popover is open, by its key.
+	pub clock_open: Option<String>,
 	/// The popup on show, if any.
 	pub popup: Option<Popup>,
 	/// Background work under way, and the log of what it has done.
@@ -895,6 +897,8 @@ pub enum EventEditMessage {
 	EventEditStartChanged(String),
 	/// The edited event's end field was edited, as `HH:MM`.
 	EventEditEndChanged(String),
+	/// The edited event's length was stepped, in minutes; the end follows.
+	EventEditLengthChanged(i64),
 	/// The edited event was switched between all-day and timed.
 	EventEditAllDayToggled(bool),
 	/// A change was made in the edited event's shared repeat controls.
@@ -938,6 +942,7 @@ impl State {
 
 		Self {
 			picker: None,
+			clock_open: None,
 			activity: crate::activity::Activity::default(),
 			database_unsent: 0,
 			draft_kind_focus: None,

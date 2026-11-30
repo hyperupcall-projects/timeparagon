@@ -50,7 +50,7 @@ fn sleep_opens_its_editor_with_its_times() {
 		"Bedtime",
 		"8h",
 		"Nov. 4, 2030",
-		"Wake-up time",
+		"Wake-up",
 		"Scheduling",
 		"Actual sleep",
 		"Wake up at",

@@ -153,6 +153,17 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			}
 			Task::none()
 		}
+		EventEditMessage::EventEditLengthChanged(minutes) => {
+			if let Some(draft) = state
+				.calendar
+				.edit_draft
+				.as_mut()
+				.filter(|draft| !draft.saving && !draft.loading)
+			{
+				draft.set_duration(minutes);
+			}
+			Task::none()
+		}
 		EventEditMessage::EventEditCalendarSelected(id) => {
 			let allowed = state
 				.calendar
