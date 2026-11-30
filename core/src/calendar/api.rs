@@ -68,14 +68,37 @@ fn faked_google(
 const CALENDAR_LIST: &str = "https://www.googleapis.com/calendar/v3/users/me/calendarList";
 pub const EVENTS: &str = "https://www.googleapis.com/calendar/v3/calendars";
 
+/// The shared HTTP agent.
+///
+/// HTTP error statuses come back as ordinary responses rather than as
+/// `ureq::Error`, because callers read the body of a refusal for Google's
+/// reason and `Retry-After`. Check `response.status()` before using one.
 pub fn agent() -> &'static ureq::Agent {
 	static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
 	AGENT.get_or_init(|| {
-		ureq::AgentBuilder::new()
-			.timeout_connect(std::time::Duration::from_secs(10))
-			.timeout(std::time::Duration::from_secs(30))
+		ureq::Agent::config_builder()
+			.timeout_connect(Some(std::time::Duration::from_secs(10)))
+			.timeout_global(Some(std::time::Duration::from_secs(30)))
+			.http_status_as_error(false)
 			.build()
+			.into()
 	})
+}
+
+/// Sends a request whose method is only known at run time, such as `"PATCH"`.
+///
+/// A `body` of `()` sends none; `""` sends an empty one with `Content-Length: 0`.
+pub fn run(
+	method: &str,
+	url: &str,
+	headers: &[(&str, &str)],
+	body: impl ureq::AsSendBody,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+	let mut request = ureq::http::Request::builder().method(method).uri(url);
+	for &(name, value) in headers {
+		request = request.header(name, value);
+	}
+	agent().run(request.body(body)?)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1031,12 +1054,13 @@ fn lookup_task(
 ) -> Result<Option<TaskEntry>, GoogleError> {
 	let result = agent()
 		.get(&task_item_url(list_id, task_id))
-		.set("Authorization", &format!("Bearer {access_token}"))
-		.set("Accept", "application/json")
+		.header("Authorization", &format!("Bearer {access_token}"))
+		.header("Accept", "application/json")
 		.call();
 	match google::send("Google Tasks", result) {
 		Ok(response) => response
-			.into_json()
+			.into_body()
+			.read_json()
 			.map(Some)
 			.map_err(|error| GoogleError::transport("Google Tasks response", error)),
 		Err(error) if error.status == Some(404) => Ok(None),
@@ -1324,12 +1348,13 @@ fn patch_event_changes(
 		};
 	}
 	let result = agent()
-		.request("PATCH", &address)
-		.set("Authorization", &format!("Bearer {access_token}"))
-		.set("Content-Type", "application/json")
-		.send_string(&changes.to_string());
+		.patch(&address)
+		.header("Authorization", &format!("Bearer {access_token}"))
+		.header("Content-Type", "application/json")
+		.send(&changes.to_string());
 	let response: serde_json::Value = google::send("Google Calendar", result)?
-		.into_json()
+		.into_body()
+		.read_json()
 		.map_err(|error| GoogleError::transport("Google Calendar response", error))?;
 	match super::meeting::conference_failure(&response) {
 		Some(reason) => Err(reason.to_owned().into()),
@@ -2611,11 +2636,12 @@ pub fn get<T: serde::de::DeserializeOwned>(
 	}
 	let result = agent()
 		.get(&url)
-		.set("Authorization", &format!("Bearer {access_token}"))
-		.set("Accept", "application/json")
+		.header("Authorization", &format!("Bearer {access_token}"))
+		.header("Accept", "application/json")
 		.call();
 	let mut value: serde_json::Value = google::send("Google Calendar", result)?
-		.into_json()
+		.into_body()
+		.read_json()
 		.map_err(|e| GoogleError::transport("Google Calendar response", e))?;
 	super::event_color::read(&url, access_token, &mut value)?;
 	serde_json::from_value(value).map_err(|e| GoogleError::transport("Google Calendar response", e))
@@ -2638,10 +2664,10 @@ pub fn patch(url: &str, access_token: &str, body: &str, context: &str) -> Result
 		return answer.map(|_| ());
 	}
 	let result = agent()
-		.request("PATCH", url)
-		.set("Authorization", &format!("Bearer {access_token}"))
-		.set("Content-Type", "application/json")
-		.send_string(body);
+		.patch(url)
+		.header("Authorization", &format!("Bearer {access_token}"))
+		.header("Content-Type", "application/json")
+		.send(body);
 
 	google::send(context, result).map(|_| ())
 }
@@ -2656,8 +2682,8 @@ fn delete(url: &str, access_token: &str, context: &str) -> Result<(), GoogleErro
 		return answer.map(|_| ());
 	}
 	let result = agent()
-		.request("DELETE", url)
-		.set("Authorization", &format!("Bearer {access_token}"))
+		.delete(url)
+		.header("Authorization", &format!("Bearer {access_token}"))
 		.call();
 
 	google::send(context, result).map(|_| ())
@@ -2685,12 +2711,13 @@ pub fn post(
 	}
 	let result = agent()
 		.post(url)
-		.set("Authorization", &format!("Bearer {access_token}"))
-		.set("Content-Type", "application/json")
-		.send_string(body);
+		.header("Authorization", &format!("Bearer {access_token}"))
+		.header("Content-Type", "application/json")
+		.send(body);
 
 	google::send(context, result)?
-		.into_string()
+		.into_body()
+		.read_to_string()
 		.map_err(|error| GoogleError::transport(context, error))
 }
 

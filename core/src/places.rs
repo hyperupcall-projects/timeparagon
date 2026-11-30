@@ -655,12 +655,11 @@ pub fn maps_url(app: MapApp, mode: TravelMode, from: &Place, to: &Place) -> Stri
 /// A GET against Mapbox. Blocking.
 pub fn get(url: &str) -> Result<Value, String> {
 	match crate::calendar::api::agent().get(url).call() {
-		Ok(response) => response
-			.into_json::<Value>()
-			.map_err(|error| format!("Mapbox: {error}")),
-		Err(ureq::Error::Status(code, response)) => {
+		Ok(response) if crate::calendar::google::is_refusal(&response) => {
+			let code = response.status().as_u16();
 			let detail = response
-				.into_json::<Value>()
+				.into_body()
+				.read_json::<Value>()
 				.ok()
 				.and_then(|body| {
 					body["message"]
@@ -672,8 +671,26 @@ pub fn get(url: &str) -> Result<Value, String> {
 				.unwrap_or_else(|| format!("HTTP {code}"));
 			Err(format!("Mapbox: {detail}"))
 		}
+		Ok(response) => response
+			.into_body()
+			.read_json::<Value>()
+			.map_err(|error| format!("Mapbox: {error}")),
 		// The URL carries the token, which must not end up in the settings page.
-		Err(ureq::Error::Transport(error)) => Err(format!("Mapbox: {}", error.kind())),
+		Err(error) => Err(format!("Mapbox: {}", transport_kind(&error))),
+	}
+}
+
+/// What went wrong, without the error's own text, which can quote the URL.
+fn transport_kind(error: &ureq::Error) -> &'static str {
+	match error {
+		ureq::Error::Timeout(_) => "timed out",
+		ureq::Error::HostNotFound => "host not found",
+		ureq::Error::ConnectionFailed | ureq::Error::Io(_) => "network error",
+		ureq::Error::Tls(_) | ureq::Error::Rustls(_) | ureq::Error::TlsRequired => "TLS error",
+		ureq::Error::BadUri(_) => "invalid URL",
+		ureq::Error::RedirectFailed | ureq::Error::TooManyRedirects => "redirect failed",
+		ureq::Error::Json(_) => "invalid JSON",
+		_ => "request failed",
 	}
 }
 

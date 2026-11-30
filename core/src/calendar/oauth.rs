@@ -337,16 +337,15 @@ fn post_token(body: &str) -> Result<TokenResponse, GoogleError> {
 	const CONTEXT: &str = "Google sign-in failed";
 	let result = super::api::agent()
 		.post(TOKEN_URL)
-		.set("Content-Type", "application/x-www-form-urlencoded")
-		.send_string(body);
+		.header("Content-Type", "application/x-www-form-urlencoded")
+		.send(body);
 
 	match result {
-		Ok(response) => response
-			.into_json()
-			.map_err(|error| GoogleError::transport("Google token response", error)),
-		Err(ureq::Error::Status(code, response)) => {
+		Ok(response) if super::google::is_refusal(&response) => {
+			let code = response.status().as_u16();
 			let detail = response
-				.into_json::<TokenError>()
+				.into_body()
+				.read_json::<TokenError>()
 				.map(|parsed| {
 					if parsed.error_description.is_empty() {
 						parsed.error
@@ -361,6 +360,10 @@ fn post_token(body: &str) -> Result<TokenResponse, GoogleError> {
 			}
 			Err(error)
 		}
+		Ok(response) => response
+			.into_body()
+			.read_json()
+			.map_err(|error| GoogleError::transport("Google token response", error)),
 		Err(error) => Err(GoogleError::transport(CONTEXT, error)),
 	}
 }

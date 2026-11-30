@@ -49,10 +49,11 @@ pub fn ask(
 	what: &str,
 	check: &str,
 ) -> anyhow::Result<Vec<Found>> {
-	let agent = ureq::AgentBuilder::new()
-		.timeout_connect(Duration::from_secs(5))
-		.timeout(Duration::from_secs(180))
-		.build();
+	let agent: ureq::Agent = ureq::Agent::config_builder()
+		.timeout_connect(Some(Duration::from_secs(5)))
+		.timeout_global(Some(Duration::from_secs(180)))
+		.build()
+		.into();
 	let mut request = agent.post(url);
 	if openrouter {
 		let token = crate::secrets::path()
@@ -63,17 +64,18 @@ pub fn ask(
 			})
 			.filter(|s: &String| !s.trim().is_empty())
 			.ok_or_else(|| anyhow::anyhow!("Save an OpenRouter token in Settings → AI"))?;
-		request = request.set("Authorization", &format!("Bearer {}", token.trim()));
+		request = request.header("Authorization", &format!("Bearer {}", token.trim()));
 	}
 	let response = request.send_json(body).map_err(|error| {
 		let status = match error {
-			ureq::Error::Status(code, _) => format!(" (HTTP {code})"),
-			ureq::Error::Transport(_) => String::new(),
+			ureq::Error::StatusCode(code) => format!(" (HTTP {code})"),
+			_ => String::new(),
 		};
 		anyhow::anyhow!("{what} model request failed{status}. Check {check} in Settings → AI.")
 	})?;
 	let mut raw = String::new();
 	response
+		.into_body()
 		.into_reader()
 		.take(2 * 1024 * 1024)
 		.read_to_string(&mut raw)?;

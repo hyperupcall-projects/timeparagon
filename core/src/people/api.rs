@@ -84,26 +84,28 @@ pub fn describe(error: GoogleError) -> Problem {
 fn get(url: &str, token: &str) -> Result<Value, GoogleError> {
 	let result = api::agent()
 		.get(url)
-		.set("Authorization", &format!("Bearer {token}"))
-		.set("Accept", "application/json")
+		.header("Authorization", &format!("Bearer {token}"))
+		.header("Accept", "application/json")
 		.call();
 	read(google::send(CONTEXT, result)?)
 }
 
 fn send(method: &str, url: &str, token: &str, body: &Value) -> Result<Value, Problem> {
-	let result = api::agent()
-		.request(method, url)
-		.set("Authorization", &format!("Bearer {token}"))
-		.set("Content-Type", "application/json")
-		.send_string(&body.to_string());
+	let authorization = format!("Bearer {token}");
+	let headers = [
+		("Authorization", authorization.as_str()),
+		("Content-Type", "application/json"),
+	];
+	let result = api::run(method, url, &headers, body.to_string());
 	google::send(CONTEXT, result)
 		.and_then(read)
 		.map_err(describe)
 }
 
-fn read(response: ureq::Response) -> Result<Value, GoogleError> {
+fn read(response: ureq::http::Response<ureq::Body>) -> Result<Value, GoogleError> {
 	response
-		.into_json()
+		.into_body()
+		.read_json()
 		.map_err(|error| GoogleError::transport(CONTEXT, error))
 }
 
@@ -210,23 +212,26 @@ const PROFILE: &str = "https://gmail.googleapis.com/gmail/v1/users/me/profile";
 pub fn profile_email(access_token: &str) -> Result<String, String> {
 	let result = api::agent()
 		.get(PROFILE)
-		.set("Authorization", &format!("Bearer {access_token}"))
-		.set("Accept", "application/json")
+		.header("Authorization", &format!("Bearer {access_token}"))
+		.header("Accept", "application/json")
 		.call();
 	match result {
+		Ok(response) if response.status() == 403 => {
+			Err("Turn on the Gmail API for your Google Cloud project, then try again".to_owned())
+		}
+		Ok(response) if google::is_refusal(&response) => {
+			Err(format!("Gmail: HTTP {}", response.status().as_u16()))
+		}
 		Ok(response) => {
 			let body: Value = response
-				.into_json()
+				.into_body()
+				.read_json()
 				.map_err(|error| format!("Gmail response: {error}"))?;
 			body["emailAddress"]
 				.as_str()
 				.map(str::to_owned)
 				.ok_or_else(|| "Gmail did not say which account this is".to_owned())
 		}
-		Err(ureq::Error::Status(403, _)) => {
-			Err("Turn on the Gmail API for your Google Cloud project, then try again".to_owned())
-		}
-		Err(ureq::Error::Status(status, _)) => Err(format!("Gmail: HTTP {status}")),
 		Err(error) => Err(format!("Gmail: {error}")),
 	}
 }

@@ -5,11 +5,14 @@ use std::{
 	sync::atomic::{AtomicBool, Ordering},
 	time::{Duration, Instant},
 };
+/// HTTP error statuses come back as responses, so their bodies can be logged.
 fn agent() -> ureq::Agent {
-	ureq::AgentBuilder::new()
-		.timeout_connect(Duration::from_secs(5))
-		.timeout(Duration::from_secs(180))
+	ureq::Agent::config_builder()
+		.timeout_connect(Some(Duration::from_secs(5)))
+		.timeout_global(Some(Duration::from_secs(180)))
+		.http_status_as_error(false)
 		.build()
+		.into()
 }
 /// Missing fields preserve existing values. Empty strings/arrays explicitly clear.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -59,24 +62,25 @@ pub fn extract(
 	);
 	let started = Instant::now();
 	let response = match agent().post(endpoint).send_json(request) {
-		Ok(response) => response,
-		Err(ureq::Error::Status(code, response)) => {
+		Ok(response) if response.status().as_u16() >= 400 => {
+			let code = response.status().as_u16();
 			log(
 				"Ollama HTTP error",
 				&format!(
 					"HTTP {code}\n{}",
-					response.into_string().unwrap_or_default()
+					response.into_body().read_to_string().unwrap_or_default()
 				),
 			);
 			anyhow::bail!("Ollama returned HTTP {code}; open model debug for details");
 		}
+		Ok(response) => response,
 		Err(error) => {
 			log("Ollama transport error", &error.to_string());
 			return Err(error.into());
 		}
 	};
-	let status = response.status();
-	let raw_response = response.into_string()?;
+	let status = response.status().as_u16();
+	let raw_response = response.into_body().read_to_string()?;
 	log(
 		"Ollama response",
 		&format!(
@@ -218,17 +222,20 @@ pub fn transcribe(settings: &Settings, wav: &[u8]) -> anyhow::Result<String> {
 	);
 	let response: Value = agent()
 		.post(&endpoint)
-		.set(
+		.header(
 			"Content-Type",
 			&format!("multipart/form-data; boundary={boundary}"),
 		)
-		.send_bytes(&body)
-		.map_err(|_| {
+		.send(&body)
+		.ok()
+		.filter(|response| response.status().is_success())
+		.ok_or_else(|| {
 			anyhow::anyhow!(
 				"Whisper request failed. Check the server URL and loaded model in Settings → AI."
 			)
 		})?
-		.into_json()?;
+		.into_body()
+		.read_json()?;
 	let text = response["text"].as_str().unwrap_or_default().trim();
 	anyhow::ensure!(!text.is_empty(), "Whisper returned no speech");
 	Ok(text.to_owned())

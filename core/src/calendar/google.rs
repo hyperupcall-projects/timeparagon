@@ -124,12 +124,15 @@ pub struct Refusal {
 }
 
 impl Refusal {
-	pub fn read(status: u16, response: ureq::Response) -> Self {
+	pub fn read(response: ureq::http::Response<ureq::Body>) -> Self {
+		let status = response.status().as_u16();
 		let retry_after = response
-			.header("Retry-After")
+			.headers()
+			.get("Retry-After")
+			.and_then(|value| value.to_str().ok())
 			.and_then(|value| value.trim().parse().ok())
 			.map(Duration::from_secs);
-		let body = response.into_string().unwrap_or_default();
+		let body = response.into_body().read_to_string().unwrap_or_default();
 		let json = serde_json::from_str::<Value>(&body).ok();
 		let error = json.as_ref().map(|json| &json["error"]);
 		let text = |value: &Value| value.as_str().map(str::to_owned);
@@ -168,17 +171,22 @@ impl Refusal {
 }
 
 /// Turns the outcome of a request into the response or a typed error.
+///
+/// Statuses of 400 and above are refusals, read for Google's reason.
 pub fn send(
 	context: &str,
-	result: Result<ureq::Response, ureq::Error>,
-) -> Result<ureq::Response, GoogleError> {
+	result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+) -> Result<ureq::http::Response<ureq::Body>, GoogleError> {
 	match result {
+		Ok(response) if is_refusal(&response) => Err(Refusal::read(response).into_error(context)),
 		Ok(response) => Ok(response),
-		Err(ureq::Error::Status(status, response)) => {
-			Err(Refusal::read(status, response).into_error(context))
-		}
 		Err(error) => Err(GoogleError::transport(context, error)),
 	}
+}
+
+/// Whether a response is an HTTP error (400 and above).
+pub fn is_refusal(response: &ureq::http::Response<ureq::Body>) -> bool {
+	response.status().as_u16() >= 400
 }
 
 /// Google signals several of these only in the wording of its message.

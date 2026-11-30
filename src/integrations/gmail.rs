@@ -219,17 +219,19 @@ fn subject(response: &Value, id: &Id) -> Option<String> {
 fn get(url: &str, token: &str) -> Result<Value, Failure> {
 	let result = api::agent()
 		.get(url)
-		.set("Authorization", &format!("Bearer {token}"))
-		.set("Accept", "application/json")
+		.header("Authorization", &format!("Bearer {token}"))
+		.header("Accept", "application/json")
 		.call();
 	match result {
-		Ok(response) => response
-			.into_json()
-			.map_err(|error| Failure::Other(format!("Gmail response: {error}"))),
-		Err(ureq::Error::Status(status, response)) => {
-			let detail = crate::calendar::google::Refusal::read(status, response).detail();
+		Ok(response) if google::is_refusal(&response) => {
+			let status = response.status().as_u16();
+			let detail = google::Refusal::read(response).detail();
 			Err(describe_error(status, &detail))
 		}
+		Ok(response) => response
+			.into_body()
+			.read_json()
+			.map_err(|error| Failure::Other(format!("Gmail response: {error}"))),
 		Err(error) => Err(Failure::Other(format!("Gmail: {error}"))),
 	}
 }

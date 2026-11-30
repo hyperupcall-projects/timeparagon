@@ -65,26 +65,27 @@ pub fn request(method: &str, url: &str, token: &str, body: Option<&Value>) -> Re
 			}),
 		};
 	}
-	let request = api::agent()
-		.request(method, url)
-		.set("Authorization", &format!("Bearer {token}"))
-		.set("Accept", "application/json");
+	let authorization = format!("Bearer {token}");
+	let headers = [
+		("Authorization", authorization.as_str()),
+		("Accept", "application/json"),
+	];
 	let result = match (method, body) {
-		(_, Some(body)) => request.send_json(body),
+		(_, Some(body)) => {
+			let headers = [headers[0], headers[1], ("Content-Type", "application/json")];
+			api::run(method, url, &headers, body.to_string())
+		}
 		// Tasks.move is a POST with an empty body. Google answers 411 unless
-		// that request carries Content-Length, and ureq's call() omits it.
-		("POST" | "PUT" | "PATCH", None) => request.send_string(""),
-		(_, None) => request.call(),
+		// that request carries Content-Length, which an empty body sends and no
+		// body does not.
+		("POST" | "PUT" | "PATCH", None) => api::run(method, url, &headers, ""),
+		(_, None) => api::run(method, url, &headers, ()),
 	};
 	match result {
 		Ok(response) if response.status() == 204 => Ok(Value::Null),
-		Ok(response) => response.into_json().map_err(|e| Error {
-			status: None,
-			message: format!("Google response: {e}"),
-			transport: true,
-		}),
-		Err(ureq::Error::Status(status, response)) => {
-			let detail = google::Refusal::read(status, response).detail();
+		Ok(response) if google::is_refusal(&response) => {
+			let status = response.status().as_u16();
+			let detail = google::Refusal::read(response).detail();
 			let message = if status == 403 && detail.to_lowercase().contains("scope") {
 				"Reconnect Google in Settings to allow task scheduling and calendar creation"
 					.to_owned()
@@ -97,6 +98,11 @@ pub fn request(method: &str, url: &str, token: &str, body: Option<&Value>) -> Re
 				transport: false,
 			})
 		}
+		Ok(response) => response.into_body().read_json().map_err(|e| Error {
+			status: None,
+			message: format!("Google response: {e}"),
+			transport: true,
+		}),
 		Err(error) => Err(Error {
 			status: None,
 			message: format!("Google: {error}"),

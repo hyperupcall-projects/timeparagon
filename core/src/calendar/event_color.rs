@@ -89,10 +89,10 @@ fn ensure_label(url: &str, token: &str, rgb: &str) -> Result<String, GoogleError
 	}
 
 	let mut request = api::agent()
-		.request("PUT", url)
-		.set("Authorization", &format!("Bearer {token}"));
+		.put(url)
+		.header("Authorization", &format!("Bearer {token}"));
 	if let Some(etag) = calendar["etag"].as_str() {
-		request = request.set("If-Match", etag);
+		request = request.header("If-Match", etag);
 	}
 	super::google::send(
 		"Create Google calendar color (calendar owner access required)",
