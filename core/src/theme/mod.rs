@@ -5,6 +5,7 @@
 //! into CSS variables, so a change here reaches both.
 
 pub mod palettes;
+pub mod settings_gear;
 
 use iced_core::Color;
 use iced_core::theme::Palette;

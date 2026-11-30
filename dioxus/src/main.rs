@@ -237,21 +237,21 @@ fn nav_tab(
 	}
 }
 
-/// Navbar icons use the same 24-unit line drawings as the desktop app.
+/// Navbar icons use the desktop's 24-unit drawings and brass settings gear.
 fn nav_icon(settings: bool) -> Element {
-	let gear_points = settings.then(|| {
-		(0..32)
-			.map(|i| {
-				let angle = (i as f32 - 0.5) * std::f32::consts::TAU / 32.0;
-				let radius = if i % 4 < 2 { 10.0 } else { 8.0 };
-				format!(
-					"{},{}",
-					12.0 + radius * angle.cos(),
-					12.0 + radius * angle.sin()
-				)
-			})
+	use look::settings_gear;
+
+	let gear_path = settings.then(|| {
+		let teeth = settings_gear::outline()
+			.into_iter()
+			.enumerate()
+			.map(|(i, (x, y))| format!("{}{x} {y}", if i == 0 { "M" } else { "L" }))
 			.collect::<Vec<_>>()
-			.join(" ")
+			.join(" ");
+		let r = settings_gear::HUB_RADIUS;
+		let left = 12.0 - r;
+		let across = r * 2.0;
+		format!("{teeth} Z M{left} 12 a{r} {r} 0 1 1 {across} 0 a{r} {r} 0 1 1 -{across} 0 Z")
 	});
 	rsx! {
 		svg {
@@ -259,9 +259,19 @@ fn nav_icon(settings: bool) -> Element {
 			fill: "none", stroke: "currentColor", stroke_width: "1.8",
 			stroke_linecap: "round", stroke_linejoin: "round",
 			"aria-hidden": "true", "focusable": "false",
-			if let Some(points) = gear_points {
-				polygon { points: "{points}" }
-				circle { cx: "12", cy: "12", r: "3" }
+			if let Some(path) = gear_path {
+				defs {
+					linearGradient {
+						id: "settings-gear", gradient_units: "userSpaceOnUse",
+						x1: "12", y1: "2", x2: "12", y2: "22",
+						stop { offset: "0", stop_color: "var(--settings-gear-top)" }
+						stop { offset: "1", stop_color: "var(--settings-gear-bottom)" }
+					}
+				}
+				path {
+					d: "{path}", fill: "url(#settings-gear)", fill_rule: "evenodd",
+					stroke_width: settings_gear::STROKE_WIDTH,
+				}
 			} else {
 				path { d: "M4 6h16 M4 12h16 M4 18h16" }
 			}

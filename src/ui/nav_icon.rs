@@ -5,6 +5,7 @@ use iced::widget::canvas::{
 	self, Fill, Frame, Geometry, LineCap, LineJoin, Path, Stroke, fill, gradient,
 };
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
+use timeparagon_core::theme::settings_gear;
 
 use crate::app::Message;
 
@@ -95,10 +96,8 @@ impl canvas::Program<Message> for NavIcon {
 				// A brass gear with a hole through its hub, outlined in the
 				// icon's ink so that it stands out on a lit tab too.
 				let outline = Path::new(|builder| {
-					for i in 0..32 {
-						let angle = (i as f32 - 0.5) * std::f32::consts::TAU / 32.0;
-						let radius = if i % 4 < 2 { 10.0 } else { 8.0 };
-						let p = point(12.0 + radius * angle.cos(), 12.0 + radius * angle.sin());
+					for (i, (x, y)) in settings_gear::outline().into_iter().enumerate() {
+						let p = point(x, y);
 						if i == 0 {
 							builder.move_to(p);
 						} else {
@@ -106,15 +105,14 @@ impl canvas::Program<Message> for NavIcon {
 						}
 					}
 					builder.close();
-					builder.circle(point(12.0, 12.0), 3.2 * scale);
+					builder.circle(point(12.0, 12.0), settings_gear::HUB_RADIUS * scale);
 				});
-				let top = hue(0xFFD77A, 0xFFDD8C);
-				let bottom = hue(0xE08A1E, 0xE89A32);
+				let [top, bottom] = settings_gear::colors(palette.is_dark);
 				frame.fill(&outline, lit(top, bottom, 2.0, 22.0));
 				frame.stroke(
 					&outline,
 					Stroke {
-						width: 1.5 * scale,
+						width: settings_gear::STROKE_WIDTH * scale,
 						..stroke
 					},
 				);

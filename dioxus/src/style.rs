@@ -30,7 +30,8 @@ fn shadow(elevation: Elevation, is_dark: bool) -> String {
 fn scheme_variables(scheme: Scheme) -> String {
 	let palette = scheme.extended();
 	let dark = palette.is_dark;
-	let colors: [(&str, Color); 27] = [
+	let [gear_top, gear_bottom] = look::settings_gear::colors(dark);
+	let colors: [(&str, Color); 29] = [
 		("bg", palette.background.base.color),
 		("text", palette.background.base.text),
 		("card", palette.background.weakest.color),
@@ -88,6 +89,8 @@ fn scheme_variables(scheme: Scheme) -> String {
 		("success", palette.success.base.color),
 		("warning-soft", palette.warning.weak.color),
 		("on-warning-soft", palette.warning.weak.text),
+		("settings-gear-top", gear_top),
+		("settings-gear-bottom", gear_bottom),
 	];
 	let shadows = [
 		("shadow-card", look::CARD),
