@@ -3337,3 +3337,29 @@ fn scheduled_task_deadline_follows_repeat_and_opens_the_original_task() {
 	let projects = ui.find("Projects").unwrap().bounds();
 	assert!(repeat.y < deadline.y && deadline.y < projects.y);
 }
+
+/// The week view widens its columns by exactly this much to fit the bar, so
+/// the day headings stay over their columns when the hour grid scrolls.
+#[test]
+fn a_scrolling_grid_gives_its_bar_exactly_the_reserved_space() {
+	use iced::advanced::renderer::Headless;
+	let renderer = iced::futures::executor::block_on(iced::Renderer::new(
+		iced::Font::DEFAULT,
+		iced::Pixels(16.0),
+		Some("tiny-skia"),
+	))
+	.unwrap();
+	let mut grid: Element<'_, Message> =
+		crate::ui::controls::scrollable(iced::widget::Space::new().width(Fill).height(600.0))
+			.direction(scrollable::Direction::Vertical(grid_scrollbar()))
+			.height(Fill)
+			.into();
+	let mut tree = iced::advanced::widget::Tree::new(&grid);
+	let limits = iced::advanced::layout::Limits::new(Size::ZERO, Size::new(200.0, 100.0));
+	grid.as_widget_mut().layout(&mut tree, &renderer, &limits);
+	let node = grid.as_widget_mut().layout(&mut tree, &renderer, &limits);
+	assert_eq!(
+		node.children()[0].size().width,
+		200.0 - GRID_SCROLLBAR_SPACE
+	);
+}

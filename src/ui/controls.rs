@@ -1338,8 +1338,8 @@ where
 		.menu_style(menu_style)
 }
 
-/// How wide a vertical scrollbar is drawn.
-const SCROLLBAR_WIDTH: f32 = 6.0;
+/// How wide a scrollbar is drawn.
+pub const SCROLLBAR_WIDTH: f32 = 6.0;
 /// The gap between a vertical scrollbar and the content it scrolls.
 const SCROLLBAR_SPACING: f32 = 4.0;
 /// The width a vertical scrollbar takes from its content while it is shown.
@@ -1361,6 +1361,10 @@ pub fn scrollable<'a, M: 'a>(
 		.style(scrollable_style)
 }
 
+/// The room on either side of a time grid's scrollbar, which runs to the edge
+/// of its card rather than of padding around it.
+pub const GRID_SCROLLBAR_MARGIN: f32 = 3.0;
+
 /// A vertical scroller whose bar floats over the content, for time grids
 /// whose columns have to stay lined up with headings outside the scroller.
 pub fn overlaid_scrollable<'a, M: 'a>(
@@ -1370,7 +1374,8 @@ pub fn overlaid_scrollable<'a, M: 'a>(
 		.direction(iced::widget::scrollable::Direction::Vertical(
 			iced::widget::scrollable::Scrollbar::new()
 				.width(SCROLLBAR_WIDTH)
-				.scroller_width(SCROLLBAR_WIDTH),
+				.scroller_width(SCROLLBAR_WIDTH)
+				.margin(GRID_SCROLLBAR_MARGIN),
 		))
 		.style(scrollable_style)
 }
