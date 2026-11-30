@@ -1319,7 +1319,35 @@ pub fn text_editor<'a, M: Clone + 'a>(
 	Theme,
 	iced::Renderer,
 > {
-	iced::widget::text_editor(content).style(editor_style)
+	use iced::keyboard::{Key, key::Named};
+	use iced::widget::text_editor::{Binding, Motion, Status};
+
+	iced::widget::text_editor(content)
+		.style(editor_style)
+		.key_binding(move |press| {
+			if matches!(press.status, Status::Focused { .. })
+				&& press.key == Key::Named(Named::Backspace)
+				&& press.modifiers.control()
+				&& !press.modifiers.alt()
+				&& !press.modifiers.logo()
+			{
+				let cursor = content.cursor();
+				if cursor
+					.selection
+					.is_some_and(|anchor| anchor != cursor.position)
+				{
+					Some(Binding::Backspace)
+				} else {
+					// Iced 0.14 lacks a word-delete binding; reuse its word motion.
+					Some(Binding::Sequence(vec![
+						Binding::Select(Motion::WordLeft),
+						Binding::Backspace,
+					]))
+				}
+			} else {
+				Binding::from_key_press(press)
+			}
+		})
 }
 
 pub fn pick_list<'a, T, L, V, M>(
