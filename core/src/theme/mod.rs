@@ -151,6 +151,15 @@ pub const BLOCK_PADDING_RIGHT: f32 = 4.0;
 pub const BLOCK_TOP: f32 = 3.0;
 /// The share of a time block taken by its label, beside its actions.
 pub const TIME_BLOCK_LABEL_SHARE: f32 = 0.6;
+/// The margin around a button drawn on an event, shrunk in tight spaces.
+pub const BLOCK_ACTION_INSET: f32 = 3.0;
+/// The corner radius of a button drawn on an event.
+pub const BLOCK_ACTION_RADIUS: f32 = 4.0;
+/// The widest a habit event's Record button gets. Habit events span their whole
+/// column, where a share of the width would make it far larger than its label.
+pub const HABIT_RECORD_WIDTH: f32 = 56.0;
+/// The widest a night's Start/Finish sleep button gets.
+pub const SLEEP_TIMER_WIDTH: f32 = 72.0;
 pub const NEEDLE_RADIUS: f32 = 5.5;
 /// The shortest a travel box is drawn, so its words fit in it.
 pub const TRAVEL_MIN_HEIGHT: f32 = 16.0;

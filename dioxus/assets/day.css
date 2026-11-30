@@ -626,8 +626,14 @@ textarea {
     text-overflow: ellipsis;
 }
 
-.grid-event.block {
+.grid-event.block,
+.grid-event.habit {
     padding: 0;
+}
+
+/* Its height is what the button's shading is measured against. */
+.grid-event.block {
+    container-type: size;
 }
 
 .block-filled {
@@ -641,25 +647,47 @@ textarea {
 
 .block-label {
     position: relative;
-    width: 60%;
+    width: calc(100% - var(--action-width));
     height: 100%;
     padding: 0 var(--event-pad-right) 0 var(--event-pad-left);
     overflow: hidden;
 }
 
-.block-plan {
+/* The buttons drawn on a time block, habit or night: inset from the event's
+   edges, with an edge of their own, as on the desktop. */
+.grid-event.habit {
+    --action-width: min(var(--action-share), var(--record-width));
+}
+
+.grid-event.sleep {
+    --action-width: min(var(--action-share), var(--sleep-timer-width));
+}
+
+.block-plan,
+.sleep-timer {
     position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: 40%;
+    top: var(--action-inset);
+    right: var(--action-inset);
+    bottom: var(--action-inset);
+    width: calc(var(--action-width) - 2 * var(--action-inset));
     display: flex;
     align-items: center;
     justify-content: center;
     overflow: hidden;
     font-size: 10px;
     background: var(--ev-action);
-    border-radius: var(--event-radius);
+    border: 0.5px solid var(--ev-action-edge);
+    border-radius: var(--action-radius);
+    box-shadow: 0 0 0 0.5px var(--ev-edge);
+}
+
+/* Where a time block's tasks fill it, the button is shaded with it. */
+.grid-event.block .block-plan {
+    background: linear-gradient(
+        to bottom,
+        var(--ev-action-filled) calc(var(--filled-share) * 1cqh - var(--action-inset)),
+        var(--ev-action) 0
+    );
 }
 
 /* Only there to read: a tap goes through to the event underneath. */
@@ -3517,19 +3545,19 @@ textarea {
 .sleep-open,
 .sleep-timer {
     appearance: none;
-    position: absolute;
-    top: 0;
-    bottom: 0;
     margin: 0;
-    border: none;
     color: inherit;
     font: inherit;
     cursor: pointer;
 }
 
 .sleep-open {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border: none;
     left: 0;
-    width: calc(100% - min(40%, 72px));
+    width: calc(100% - var(--action-width));
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
@@ -3542,13 +3570,7 @@ textarea {
 }
 
 .sleep-timer {
-    right: 0;
-    width: min(40%, 72px);
     padding: 0 2px;
-    overflow: hidden;
-    font-size: 10px;
-    background: var(--ev-action);
-    border-radius: var(--event-radius);
 }
 
 .sleep-timer:disabled {

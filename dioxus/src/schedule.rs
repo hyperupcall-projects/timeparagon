@@ -335,7 +335,7 @@ fn schedule_grid(
 									let is_habit = timed.event.is_habit() && !search.hides_details(&timed.event);
 									let edit_habit = timed.event.clone();
 									rsx! {
-										button { key: "{timed.event.id}", class: if is_block { "grid-event block" } else { "grid-event" }, "data-sending": timed.event.details.sending, disabled: timed.event.details.sending,
+										button { key: "{timed.event.id}", class: if is_block { "grid-event block" } else if is_habit { "grid-event habit" } else { "grid-event" }, "data-sending": timed.event.details.sending, disabled: timed.event.details.sending,
 											style: "{crate::event_style(timed, search)}",
 											"data-calendar-event": timed.event.id.clone(),
 											"data-event-calendar": timed.event.calendar_id.clone(),
@@ -349,6 +349,10 @@ fn schedule_grid(
 											onclick: move |_| { if is_block || is_habit { on_block.call(opened.clone()); } else { on_open.call(opened.clone()); } },
 											if is_habit {
 												div { class: "block-label", onclick: move |event| { event.stop_propagation(); on_open.call(edit_habit.clone()); },
+													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search)}
+												}
+											} else if is_block {
+												div { class: "block-label",
 													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search)}
 												}
 											} else {

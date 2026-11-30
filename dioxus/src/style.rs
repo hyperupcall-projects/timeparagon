@@ -192,9 +192,19 @@ fn fixed_variables() -> String {
 		("event-pad-right", look::BLOCK_PADDING_RIGHT),
 		("needle-radius", look::NEEDLE_RADIUS),
 		("gutter", look::GUTTER),
+		("action-inset", look::BLOCK_ACTION_INSET),
+		("action-radius", look::BLOCK_ACTION_RADIUS),
+		("record-width", look::HABIT_RECORD_WIDTH),
+		("sleep-timer-width", look::SLEEP_TIMER_WIDTH),
 	] {
 		let _ = write!(css, "--{name}:{value}px;");
 	}
+	// What a time block, habit or night leaves to its label beside its button.
+	let _ = write!(
+		css,
+		"--action-share:{:.1}%;",
+		(1.0 - look::TIME_BLOCK_LABEL_SHARE) * 100.0
+	);
 	for (name, color) in [
 		("scrim", look::SCRIM),
 		("event-edge", look::EVENT_EDGE),
@@ -211,7 +221,7 @@ fn fixed_variables() -> String {
 	// a gesture's preview, which has none, falls back to the plain overlays.
 	let _ = write!(
 		css,
-		"--ev-edge:var(--event-edge);--ev-time:currentColor;--ev-filled:{};--ev-action:{action};--ev-action-filled:{action};--ev-action-edge:var(--event-edge);",
+		"--ev-edge:var(--event-edge);--ev-time:currentColor;--ev-filled:{};--ev-action:{action};--ev-action-filled:{action};--ev-action-edge:var(--event-edge);--filled-share:0;--action-width:var(--action-share);",
 		css_color(look::BLOCK_FILLED),
 		action = css_color(look::BLOCK_ACTION),
 	);

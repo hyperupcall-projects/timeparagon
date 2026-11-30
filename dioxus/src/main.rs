@@ -771,7 +771,7 @@ fn timed_event_view(
 				"data-before-start": timed.event.start.timestamp(),
 				"data-before-end": timed.event.end.timestamp(),
 				disabled: timed.event.details.sending,
-				style: "{style}",
+				style: "{style}--filled-share:{filled:.2};",
 				title: "{tooltip}",
 				onclick: move |_| open.set(Some(id.clone())),
 				div { class: "block-filled", style: "height:{filled:.2}%;" }
@@ -784,7 +784,7 @@ fn timed_event_view(
 		rsx! {
 			button {
 				key: "{id}",
-				class: "grid-event",
+				class: "grid-event habit",
 				"data-sending": timed.event.details.sending,
 				"data-calendar-event": timed.event.id.clone(),
 				"data-event-calendar": timed.event.calendar_id.clone(),

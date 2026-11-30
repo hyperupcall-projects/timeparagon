@@ -69,7 +69,8 @@ pub(super) struct TravelBox {
 
 pub(super) use timeparagon_core::theme::TRAVEL_MIN_HEIGHT;
 use timeparagon_core::theme::{
-	BLOCK_ACTION, BLOCK_FILLED, EVENT_DROPS, HOUR_LINE, TIME_BLOCK_LABEL_SHARE, TRAVEL_EDGE,
+	BLOCK_ACTION, BLOCK_ACTION_INSET, BLOCK_ACTION_RADIUS, BLOCK_FILLED, EVENT_DROPS,
+	HABIT_RECORD_WIDTH, HOUR_LINE, SLEEP_TIMER_WIDTH, TIME_BLOCK_LABEL_SHARE, TRAVEL_EDGE,
 };
 
 /// The gray boxes for the day's trips, found from the blocks already laid out.
@@ -1554,10 +1555,6 @@ pub(super) fn block_actions(bounds: Rectangle) -> (Rectangle, Rectangle, Rectang
 	(label, inset_action(focus), inset_action(plan))
 }
 
-/// The widest a habit event's Record button gets. Habit events span their whole
-/// column, where a share of the width would make it far larger than its label.
-const HABIT_RECORD_WIDTH: f32 = 56.0;
-
 /// A habit event is split into the label on the left and an inset Record
 /// button on the right. Returns (label, record).
 pub(super) fn habit_actions(bounds: Rectangle) -> (Rectangle, Rectangle) {
@@ -1573,9 +1570,6 @@ pub(super) fn habit_actions(bounds: Rectangle) -> (Rectangle, Rectangle) {
 	};
 	(label, inset_action(record))
 }
-
-/// The widest a night's Start/Finish sleep button gets.
-const SLEEP_TIMER_WIDTH: f32 = 72.0;
 
 /// A night is split like a habit event, with a slightly wider button for the
 /// longer label. Returns (label, timer).
@@ -1595,12 +1589,11 @@ pub(super) fn sleep_actions(bounds: Rectangle) -> (Rectangle, Rectangle) {
 
 /// Leave a small margin around every event action, reducing it in tight spaces.
 fn inset_action(bounds: Rectangle) -> Rectangle {
-	let margin = 3.0_f32.min(bounds.width / 4.0).min(bounds.height / 4.0);
+	let margin = BLOCK_ACTION_INSET
+		.min(bounds.width / 4.0)
+		.min(bounds.height / 4.0);
 	bounds.shrink(margin)
 }
-
-/// The corner radius of a button drawn on a block.
-const BLOCK_ACTION_RADIUS: f32 = 4.0;
 
 /// One of the buttons drawn on a block.
 fn draw_action(frame: &mut Frame, rect: Rectangle, name: &str, ink: Color) {
