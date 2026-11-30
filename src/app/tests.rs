@@ -1702,6 +1702,40 @@ fn a_day_picked_in_one_month_picker_leaves_the_other_side_alone() {
 }
 
 #[test]
+fn a_month_picked_in_the_overview_stays_when_the_clock_ticks() {
+	for view in [CalendarView::Week, CalendarView::Month] {
+		let mut state = State::blank();
+		state.view = view;
+		let today = calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour());
+		state.calendar.set_day(today, today);
+		state.week_anchor = today;
+		let future = today + chrono::Duration::days(60);
+
+		let _ = update(
+			&mut state,
+			Message::Calendar(CalendarMessage::CalendarMonthDayPicked(
+				MonthPicker::Overview,
+				future,
+			)),
+		);
+		let _ = update(&mut state, Message::Calendar(CalendarMessage::CalendarTick));
+		assert_eq!(state.week_anchor, future);
+		assert_eq!(state.calendar.day, today);
+
+		// Putting the panel back on today leaves the overview where it is too.
+		let _ = update(
+			&mut state,
+			Message::Calendar(CalendarMessage::CalendarMonthDayPicked(
+				MonthPicker::Panel,
+				today,
+			)),
+		);
+		let _ = update(&mut state, Message::Calendar(CalendarMessage::CalendarTick));
+		assert_eq!(state.week_anchor, future);
+	}
+}
+
+#[test]
 fn a_panel_day_outside_the_range_is_fetched_on_its_own() {
 	let mut state = State::blank();
 	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());

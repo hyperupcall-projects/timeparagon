@@ -531,6 +531,11 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 			if !state.range_view_active() {
 				return show_calendar(state);
 			}
+			// The overview is what rolls over in a range view, so a panel day
+			// back on today must not pull an overview the user moved with it.
+			if state.week_anchor != today {
+				state.calendar.follow_today = false;
+			}
 			state.panel_day_wanted = state.calendar.is_signed_in()
 				&& !state.calendar.is_covered(day)
 				&& !state.calendar_dates().contains(&day);
@@ -545,6 +550,11 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 			state.calendar.open_event = None;
 			let close = crate::timeblocking::close(state);
 			state.week_anchor = day;
+			// A day picked away from today is a place to stay, so the day
+			// rolling over must not pull the overview back to today.
+			let today =
+				calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour());
+			state.calendar.follow_today = day == today && state.calendar.day == today;
 			state.week_hover = None;
 			state.week_scroll_x = 0.0;
 			state.overview_month_open = false;
