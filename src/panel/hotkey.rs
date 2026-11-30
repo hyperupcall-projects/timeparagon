@@ -11,6 +11,7 @@
 //! our config file.
 
 use anyhow::{Context, Result, anyhow};
+use futures_util::StreamExt;
 use std::sync::mpsc::Sender;
 
 use super::config::{Action, PanelConfig};
@@ -68,10 +69,7 @@ trait KGlobalAccel {
 	fn unregister(&self, component_unique: &str, action_unique: &str) -> zbus::Result<bool>;
 
 	#[zbus(name = "getComponent")]
-	fn get_component(
-		&self,
-		component_unique: &str,
-	) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
+	fn get_component(&self, component_unique: &str) -> zbus::Result<zbus::OwnedObjectPath>;
 }
 
 #[zbus::proxy(
@@ -92,31 +90,37 @@ trait Component {
 /// KGlobalAccel persists them across daemon restarts; startup deliberately
 /// respects those saved bindings.
 pub fn rebind(action: Action, specs: &[String]) -> Result<()> {
+	zbus::block_on(rebind_async(action, specs))
+}
+
+async fn rebind_async(action: Action, specs: &[String]) -> Result<()> {
 	let keys = encode_all(specs)?;
-	let conn = zbus::blocking::Connection::session()
+	let conn = zbus::Connection::session()
+		.await
 		.context("Could not connect to the desktop session")?;
-	let kga = KGlobalAccelProxyBlocking::new(&conn)?;
+	let kga = KGlobalAccelProxy::new(&conn).await?;
 	// Do not create an action owned by this temporary connection: the daemon
 	// must already own it and be listening for presses.
-	kga.get_component(COMPONENT).context(
+	kga.get_component(COMPONENT).await.context(
 		"Shortcut daemon unavailable. Start timeparagon-shortcuts.service and try again",
 	)?;
 	let id = action_id(action);
 	let previous = kga
 		.shortcut_keys(&id)
+		.await
 		.context("Could not read the current shortcuts")?;
 
-	let apply = || {
-		kga.set_shortcut_keys(&id, &keys, SET_PRESENT | NO_AUTOLOADING)
-			.context("Could not change the shortcuts")
-	};
-	let applied = apply()?;
+	let applied = kga
+		.set_shortcut_keys(&id, &keys, SET_PRESENT | NO_AUTOLOADING)
+		.await
+		.context("Could not change the shortcuts")?;
 	if same_keys(&applied, &keys) {
 		return Ok(());
 	}
 
-	let blocked = blocked_by(&kga, specs, &keys, &applied, &id);
+	let blocked = blocked_by(&kga, specs, &keys, &applied, &id).await;
 	kga.set_shortcut_keys(&id, &previous, SET_PRESENT | NO_AUTOLOADING)
+		.await
 		.context("Shortcut unavailable, and restoring the previous shortcuts failed")?;
 	if blocked.is_empty() {
 		anyhow::bail!(
@@ -127,8 +131,8 @@ pub fn rebind(action: Action, specs: &[String]) -> Result<()> {
 }
 
 /// Describes who owns each requested key that was not applied.
-fn blocked_by(
-	kga: &KGlobalAccelProxyBlocking<'_>,
+async fn blocked_by(
+	kga: &KGlobalAccelProxy<'_>,
 	specs: &[String],
 	wanted: &[(Vec<i32>,)],
 	applied: &[(Vec<i32>,)],
@@ -149,7 +153,7 @@ fn blocked_by(
 			continue;
 		}
 		seen.push(key);
-		let owner = kga.action(code).unwrap_or_default();
+		let owner = kga.action(code).await.unwrap_or_default();
 		let described = match owner.as_slice() {
 			[component, action, ..] if component == own[0] && action == own[1] => continue,
 			[_, _, component, action] => format!("{component} → {action}"),
@@ -195,7 +199,7 @@ pub fn spawn(sender: Sender<Action>, config: PanelConfig) -> Result<()> {
 	std::thread::Builder::new()
 		.name("kglobalaccel".into())
 		.spawn(move || {
-			if let Err(err) = run(sender, &config) {
+			if let Err(err) = zbus::block_on(run(sender, &config)) {
 				log::error!("global-shortcut listener stopped: {err:#}");
 			}
 		})
@@ -203,22 +207,25 @@ pub fn spawn(sender: Sender<Action>, config: PanelConfig) -> Result<()> {
 	Ok(())
 }
 
-fn run(sender: Sender<Action>, config: &PanelConfig) -> Result<()> {
-	let conn =
-		zbus::blocking::Connection::session().context("failed to connect to the session bus")?;
-	let kga = KGlobalAccelProxyBlocking::new(&conn)
+async fn run(sender: Sender<Action>, config: &PanelConfig) -> Result<()> {
+	let conn = zbus::Connection::session()
+		.await
+		.context("failed to connect to the session bus")?;
+	let kga = KGlobalAccelProxy::new(&conn)
+		.await
 		.context("KGlobalAccel is unavailable (is kglobalacceld running?)")?;
 
 	for action in Action::ALL {
 		let id = action_id(action);
 		kga.do_register(&id)
+			.await
 			.context("failed to register the component with KGlobalAccel")?;
 
 		let wanted = encode_all(config.shortcuts(action))?;
 
 		// A binding that is already saved (maybe edited in System Settings)
 		// wins over the config, which only fills in an action with none.
-		let saved = kga.shortcut_keys(&id).unwrap_or_default();
+		let saved = kga.shortcut_keys(&id).await.unwrap_or_default();
 		let keys = if !saved.is_empty() {
 			saved
 		} else {
@@ -227,11 +234,13 @@ fn run(sender: Sender<Action>, config: &PanelConfig) -> Result<()> {
 
 		let applied = kga
 			.set_shortcut_keys(&id, &keys, SET_PRESENT)
+			.await
 			.context("failed to set the global shortcut")?;
 
 		// Also record our binding as the action's default, so it shows up in
 		// System Settings → Shortcuts and can be restored there.
 		kga.set_shortcut_keys(&id, &wanted, IS_DEFAULT)
+			.await
 			.context("failed to set the default shortcut")?;
 
 		log::info!(
@@ -243,17 +252,19 @@ fn run(sender: Sender<Action>, config: &PanelConfig) -> Result<()> {
 
 	let path = kga
 		.get_component(COMPONENT)
+		.await
 		.context("failed to resolve the component object")?;
-	let component = ComponentProxyBlocking::builder(&conn)
-		.path(path.as_str())
-		.context("invalid component object path")?
+	let component = ComponentProxy::builder(&conn)
+		.path(path)
 		.build()
+		.await
 		.context("failed to build the component proxy")?;
 
-	let signals = component
+	let mut signals = component
 		.receive_global_shortcut_pressed()
+		.await
 		.context("failed to subscribe to globalShortcutPressed")?;
-	for signal in signals {
+	while let Some(signal) = signals.next().await {
 		let args = signal.args().context("failed to decode the signal")?;
 		if let Some(action) = Action::from_id(args.action_unique())
 			&& sender.send(action).is_err()
@@ -377,7 +388,8 @@ fn describe(applied: &[(Vec<i32>,)]) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use zbus::zvariant::{Endian, Type, serialized::Context, to_bytes};
+	use zbus::Type;
+	use zbus::wire::{Endian, serialized::Context, to_bytes};
 
 	#[test]
 	fn meta_f_parses_to_the_expected_combined_code() {
@@ -470,7 +482,7 @@ mod tests {
 	#[test]
 	fn keys_round_trip_with_four_ints() {
 		let keys: Vec<(Vec<i32>,)> = vec![(encode_sequence(0x1000_0055),)];
-		let ctxt = Context::new_dbus(Endian::Little, 0);
+		let ctxt = Context::new(Endian::Little, 0);
 		let data = to_bytes(ctxt, &keys).unwrap();
 		let (decoded, _): (Vec<(Vec<i32>,)>, usize) = data.deserialize().unwrap();
 		assert_eq!(decoded, keys);

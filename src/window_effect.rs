@@ -80,23 +80,34 @@ fn effects_dir() -> Option<PathBuf> {
 	Some(data.join("kwin/effects"))
 }
 
-fn connection() -> zbus::Result<zbus::blocking::Connection> {
-	zbus::blocking::connection::Builder::session()?
-		.method_timeout(std::time::Duration::from_secs(2))
-		.build()
-}
-
-fn proxy(connection: &zbus::blocking::Connection) -> zbus::Result<zbus::blocking::Proxy<'_>> {
-	zbus::blocking::Proxy::new(
-		connection,
-		"org.kde.KWin",
-		"/Effects",
-		"org.kde.kwin.Effects",
+fn connection() -> zbus::Result<zbus::Connection> {
+	zbus::block_on(
+		zbus::connection::Builder::session()
+			.method_timeout(std::time::Duration::from_secs(2))
+			.build(),
 	)
 }
 
+/// Calls `method` on KWin's effects interface, waiting for the reply.
+fn call<R>(connection: &zbus::Connection, method: &str, name: &str) -> zbus::Result<R>
+where
+	R: for<'d> zbus::wire::DynamicDeserialize<'d>,
+{
+	zbus::block_on(async {
+		zbus::Proxy::new(
+			connection,
+			"org.kde.KWin",
+			"/Effects",
+			"org.kde.kwin.Effects",
+		)
+		.await?
+		.call(method, &(name,))
+		.await
+	})
+}
+
 struct Effect {
-	connection: zbus::blocking::Connection,
+	connection: zbus::Connection,
 	directory: PathBuf,
 	name: String,
 	/// What the loaded script does; `None` when nothing is loaded.
@@ -139,7 +150,7 @@ impl Effect {
 			&metadata.to_string(),
 		)?;
 
-		let supported: bool = proxy(&effect.connection)?.call("isEffectSupported", &("scale",))?;
+		let supported: bool = call(&effect.connection, "isEffectSupported", "scale")?;
 		anyhow::ensure!(supported, "KWin does not support window animation effects");
 		effect.apply(Some(duration_ms))?;
 		Ok(effect)
@@ -157,16 +168,15 @@ impl Effect {
 		if self.loaded == wanted {
 			return Ok(());
 		}
-		let proxy = proxy(&self.connection)?;
 		if self.loaded.take().is_some() {
-			proxy.call::<_, _, ()>("unloadEffect", &(self.name.as_str(),))?;
+			call::<()>(&self.connection, "unloadEffect", &self.name)?;
 		}
 		if let Some(duration_ms) = wanted {
 			write_private(
 				&self.script_path(),
 				&script(std::process::id(), duration_ms),
 			)?;
-			if proxy.call("loadEffect", &(self.name.as_str(),))? {
+			if call(&self.connection, "loadEffect", &self.name)? {
 				self.loaded = wanted;
 			}
 		}
@@ -186,9 +196,7 @@ fn write_private(path: &std::path::Path, contents: &str) -> std::io::Result<()> 
 
 impl Drop for Effect {
 	fn drop(&mut self) {
-		if let Ok(proxy) = proxy(&self.connection) {
-			let _ = proxy.call::<_, _, ()>("unloadEffect", &(self.name.as_str(),));
-		}
+		let _ = call::<()>(&self.connection, "unloadEffect", &self.name);
 		let _ = std::fs::remove_dir_all(&self.directory);
 	}
 }
@@ -208,10 +216,8 @@ fn sweep_stale(root: &std::path::Path) {
 			continue;
 		};
 		if !std::path::Path::new(&format!("/proc/{pid}")).exists() {
-			if let Ok(connection) = connection()
-				&& let Ok(proxy) = proxy(&connection)
-			{
-				let _ = proxy.call::<_, _, ()>("unloadEffect", &(name(pid).as_str(),));
+			if let Ok(connection) = connection() {
+				let _ = call::<()>(&connection, "unloadEffect", &name(pid));
 			}
 			let _ = std::fs::remove_dir_all(entry.path());
 		}
