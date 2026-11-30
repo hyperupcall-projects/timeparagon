@@ -24,6 +24,33 @@ fn schedule_dates(
 	}
 }
 
+/// Where the arrows go from `anchor`: a day, the days shown, or a month.
+fn step(period: PlanView, days: u8, anchor: NaiveDate, forward: bool) -> NaiveDate {
+	let days = match period {
+		PlanView::Day => 1,
+		PlanView::MultiDay => i64::from(days),
+		PlanView::Month | PlanView::Schedule => {
+			let month = Months::new(1);
+			let moved = if forward {
+				anchor.checked_add_months(month)
+			} else {
+				anchor.checked_sub_months(month)
+			};
+			return moved.unwrap_or(anchor);
+		}
+	};
+	anchor + Duration::days(if forward { days } else { -days })
+}
+
+/// The arrows' names, which say how far they go.
+fn step_labels(period: PlanView, days: u8) -> (String, String) {
+	match period {
+		PlanView::Day => ("Previous day".into(), "Next day".into()),
+		PlanView::MultiDay => (format!("Previous {days} days"), format!("Next {days} days")),
+		PlanView::Month | PlanView::Schedule => ("Previous month".into(), "Next month".into()),
+	}
+}
+
 fn strip_dates(anchor: NaiveDate, expanded: bool, first: FirstDayOfWeek) -> Vec<NaiveDate> {
 	if expanded {
 		calendar::month_grid(anchor, first)
@@ -102,6 +129,7 @@ pub fn Planner(
 		settings.first_day_of_week,
 	);
 	let heading = calendar::month_heading(calendar::first_of_month(selected));
+	let (back_label, forward_label) = step_labels(period, days_count);
 	let raw_snapshot = use_memo(use_reactive!(|dates| loaded
 		.read()
 		.as_ref()
@@ -166,12 +194,19 @@ pub fn Planner(
 					"{heading} ▾"
 				}
 				div { class: "spacer" }
-				button { class: "btn icon", aria_label: "Previous month", title: "Previous month",
-					onclick: move |_| { if let Some(date) = anchor().checked_sub_months(Months::new(1)) { anchor.set(date); } }, "‹"
-				}
-				button { class: "btn small", onclick: move |_| anchor.set(today), "Today" }
-				button { class: "btn icon", aria_label: "Next month", title: "Next month",
-					onclick: move |_| { if let Some(date) = anchor().checked_add_months(Months::new(1)) { anchor.set(date); } }, "›"
+				div { class: "step-group", role: "group", aria_label: "Move through the calendar",
+					button { class: "btn step", aria_label: "{back_label}", title: "{back_label}",
+						onclick: move |_| anchor.set(step(period, days_count, anchor(), false)),
+						{crate::step_icon(crate::Step::Back)}
+					}
+					button { class: "btn step", aria_label: "Today", title: "Today",
+						onclick: move |_| anchor.set(today),
+						{crate::step_icon(crate::Step::Today)}
+					}
+					button { class: "btn step", aria_label: "{forward_label}", title: "{forward_label}",
+						onclick: move |_| anchor.set(step(period, days_count, anchor(), true)),
+						{crate::step_icon(crate::Step::Forward)}
+					}
 				}
 			}
 			if !full_month && !agenda_mode {
@@ -426,8 +461,13 @@ mod tests {
 			let mut dom = VirtualDom::new(app);
 			dom.rebuild_in_place();
 			let html = dioxus_ssr::render(&dom);
-			assert!(html.contains("Previous month"));
-			assert!(html.contains("Next month"));
+			if mode == "month" {
+				assert!(html.contains("Previous month"));
+				assert!(html.contains("Next month"));
+			} else {
+				assert!(html.contains("Previous 3 days"));
+				assert!(html.contains("Next 3 days"));
+			}
 			assert!(html.contains("Sunday, November 8, 2026"));
 			if mode == "month" {
 				assert!(html.contains("November 1, 2026"));

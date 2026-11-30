@@ -244,6 +244,42 @@ textarea {
     line-height: 1;
 }
 
+/* Back, today and forward: smaller than the buttons around them so a
+   phone's header still fits on one line. */
+.step-group {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+}
+
+.btn.step {
+    width: 32px;
+    min-height: 32px;
+    height: 32px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.step-icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+.btn.icon .step-icon {
+    width: 18px;
+    height: 18px;
+}
+
+.btn.icon:has(.step-icon) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
 .btn.primary {
     background: var(--accent);
     border-color: var(--accent-edge);

@@ -362,6 +362,59 @@ fn task_list(
 	}
 }
 
+/// Back, today and forward, as on the desktop: rounded chevrons either side
+/// of a ring with a dot at its centre, "you are here".
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+	Back,
+	Today,
+	Forward,
+}
+
+/// A step icon, drawn in the button's text color.
+fn step_icon(step: Step) -> Element {
+	let shape = match step {
+		Step::Back => rsx! { path { d: "M15 5 L8 12 L15 19" } },
+		Step::Forward => rsx! { path { d: "M9 5 L16 12 L9 19" } },
+		Step::Today => rsx! {
+			circle { cx: "12", cy: "12", r: "7.5", stroke_width: "2" }
+			circle { cx: "12", cy: "12", r: "3", fill: "currentColor", stroke: "none" }
+		},
+	};
+	rsx! {
+		svg {
+			class: "step-icon",
+			view_box: "0 0 24 24",
+			fill: "none", stroke: "currentColor", stroke_width: "2.4",
+			stroke_linecap: "round", stroke_linejoin: "round",
+			"aria-hidden": "true", "focusable": "false",
+			{shape}
+		}
+	}
+}
+
+/// Back a day, to today and forward a day, beside the day's picker. A
+/// little smaller than the buttons around them so the header fits a phone.
+fn day_steps(selected: NaiveDate, today: NaiveDate, nav: DayNav) -> Element {
+	let go = move |day: NaiveDate| nav.go_to(day, day == today);
+	rsx! {
+		div { class: "step-group", role: "group", aria_label: "Move through days",
+			button { class: "btn step", title: "Previous day", aria_label: "Previous day",
+				onclick: move |_| go(selected - chrono::Duration::days(1)),
+				{step_icon(Step::Back)}
+			}
+			button { class: "btn step", title: "Today", aria_label: "Today",
+				onclick: move |_| go(today),
+				{step_icon(Step::Today)}
+			}
+			button { class: "btn step", title: "Next day", aria_label: "Next day",
+				onclick: move |_| go(selected + chrono::Duration::days(1)),
+				{step_icon(Step::Forward)}
+			}
+		}
+	}
+}
+
 /// What picking a day in a month picker moves.
 #[derive(Clone, Copy)]
 enum Pick {
@@ -379,7 +432,7 @@ impl Pick {
 
 /// The picker button, labelled with what is in view, and the month it opens:
 /// the desktop's way between days and ranges. The month is named on the left,
-/// with a month back, today (●) and a month forward on the right; `preview`
+/// with a month back, today and a month forward on the right; `preview`
 /// marks the days of the range in view.
 #[allow(clippy::too_many_arguments)]
 fn month_picker(
@@ -442,7 +495,7 @@ fn month_picker(
 								shown.set(previous);
 							}
 						},
-						"‹"
+						{step_icon(Step::Back)}
 					}
 					button {
 						class: "btn icon",
@@ -452,7 +505,7 @@ fn month_picker(
 							open.set(false);
 							pick.pick(today, today);
 						},
-						"●"
+						{step_icon(Step::Today)}
 					}
 					button {
 						class: "btn icon",
@@ -463,7 +516,7 @@ fn month_picker(
 								shown.set(next);
 							}
 						},
-						"›"
+						{step_icon(Step::Forward)}
 					}
 				}
 				div { class: "month-grid",

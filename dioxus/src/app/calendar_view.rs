@@ -156,6 +156,7 @@ pub(super) fn DayHeader() -> Element {
 					month_shown,
 					Pick::Day(day_nav),
 				)}
+				{day_steps(selected_day, today, day_nav)}
 				HeaderActions {}
 				LoadingStatus {}
 			}
