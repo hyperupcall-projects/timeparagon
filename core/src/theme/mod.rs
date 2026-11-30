@@ -178,6 +178,19 @@ pub const BLOCK_FILLED: Color = Color::from_rgba(0.15, 0.15, 0.15, 0.28);
 /// A time block's action buttons, over the block's own color.
 pub const BLOCK_ACTION: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.27);
 
+/// A translucent `overlay` laid over an opaque `base`, as one opaque color.
+///
+/// The desktop's renderer blends in linear light, which leaves a translucent
+/// edge, fill or text lighter on a light color and brighter on a dark one
+/// than blending the sRGB values would. The phone's web view blends in sRGB,
+/// so it is handed what the desktop ends up drawing instead.
+pub fn over(base: Color, overlay: Color) -> Color {
+	let [r, g, b, _] = base.into_linear();
+	let [top_r, top_g, top_b, alpha] = overlay.into_linear();
+	let blend = |under: f32, top: f32| under + (top - under) * alpha;
+	Color::from_linear_rgba(blend(r, top_r), blend(g, top_g), blend(b, top_b), base.a)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -195,5 +208,19 @@ mod tests {
 		assert_eq!(CARD.color(false).a, 0.16);
 		assert!((CARD.color(true).a - 0.48).abs() < 1e-6);
 		assert_eq!(elevation(0.5, 0.0, 0.0).color(true).a, 0.6);
+	}
+
+	#[test]
+	fn an_overlay_is_blended_in_linear_light_like_the_desktop_draws_it() {
+		let yellow = Color::from_rgb8(251, 215, 91);
+		let rgb = |color: Color| {
+			let [r, g, b, a] = color.into_rgba8();
+			(r, g, b, a)
+		};
+		// What the desktop draws for a time block's buttons and edge.
+		assert_eq!(rgb(over(yellow, BLOCK_ACTION)), (252, 227, 159, 255));
+		assert_eq!(rgb(over(yellow, EVENT_EDGE)), (217, 186, 78, 255));
+		assert_eq!(rgb(over(yellow, Color::TRANSPARENT)), (251, 215, 91, 255));
+		assert_eq!(rgb(over(yellow, Color::BLACK)), (0, 0, 0, 255));
 	}
 }

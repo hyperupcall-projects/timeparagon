@@ -301,7 +301,7 @@ fn schedule_grid(
 								let color = day::display_color(event, settings, &model.calendars, search);
 								let title = day::display_title(event, search);
 								rsx! {
-									button { class: "all-day-chip", "data-sending": event.details.sending, disabled: event.details.sending, style: "background:{crate::css_color(color)};color:{crate::css_color(calendar::colors::on_color(color))};",
+									button { class: "all-day-chip", "data-sending": event.details.sending, disabled: event.details.sending, style: "{crate::event_colors(color)}",
 										onclick: move |_| on_open.call(opened.clone()), "{title}"
 									}
 								}

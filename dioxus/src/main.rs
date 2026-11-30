@@ -54,6 +54,8 @@ const EVENT_MIN_HEIGHT: f32 = 22.0;
 /// The line heights of an event's title and time in the stylesheet.
 const TITLE_LINE: f32 = 16.0;
 const TIME_LINE: f32 = 15.0;
+/// How strongly an event's time is drawn against its title, as on the desktop.
+const TIME_ALPHA: f32 = 0.85;
 
 const SCROLL_SCRIPT: &str = r#"
 await new Promise(resolve => requestAnimationFrame(resolve));
@@ -503,11 +505,7 @@ fn all_day_chip(
 	let mut editing = editing;
 	let opened = event.clone();
 	let color = day::display_color(event, settings, calendars, search);
-	let style = format!(
-		"background:{};color:{};",
-		css_color(color),
-		css_color(calendar::colors::on_color(color))
-	);
+	let style = event_colors(color);
 	let title = if event.completed && !search.hides_details(event) {
 		format!("✓ {}", event.title)
 	} else {
@@ -1023,11 +1021,28 @@ fn event_style(timed: &TimedEvent, search: &Search) -> String {
 	} else {
 		timed.color
 	};
-	let background = css_color(color);
-	let ink = css_color(calendar::colors::on_color(color));
+	let colors = event_colors(color);
 
+	format!("top:{top};height:{height};left:calc({left:.4}% + {inset}px);width:{width};{colors}")
+}
+
+/// An event's color and ink, and what the desktop lays over them: its edge,
+/// its dimmer time, the share of a time block its tasks fill, and the buttons
+/// drawn on it. Each is worked out the way the desktop blends it.
+fn event_colors(fill: timeparagon_core::Color) -> String {
+	let ink = calendar::colors::on_color(fill);
+	let filled = look::over(fill, look::BLOCK_FILLED);
+	let action = look::over(fill, look::BLOCK_ACTION);
 	format!(
-		"top:{top};height:{height};left:calc({left:.4}% + {inset}px);width:{width};background:{background};color:{ink};"
+		"background:{};color:{};--ev-edge:{};--ev-time:{};--ev-filled:{};--ev-action:{};--ev-action-filled:{};--ev-action-edge:{};",
+		css_color(fill),
+		css_color(ink),
+		css_color(look::over(fill, look::EVENT_EDGE)),
+		css_color(look::over(fill, ink.scale_alpha(TIME_ALPHA))),
+		css_color(filled),
+		css_color(action),
+		css_color(look::over(filled, look::BLOCK_ACTION)),
+		css_color(look::over(action, look::EVENT_EDGE)),
 	)
 }
 

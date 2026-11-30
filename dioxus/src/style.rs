@@ -104,12 +104,29 @@ fn scheme_variables(scheme: Scheme) -> String {
 	for (name, color) in colors {
 		let _ = write!(css, "--{name}:{};", css_color(color));
 	}
+	css.push_str(&grid_variables(palette.background.weakest.color));
 	for (name, elevation) in shadows {
 		let _ = write!(css, "--{name}:{};", shadow(elevation, dark));
 	}
 	css.push_str(&habit_variables(dark));
 	css.push_str(&more_variables(dark));
 	css
+}
+
+/// What the day grid lays over its card, already blended the way the
+/// desktop draws it (see [`look::over`]): the hour lines, the outer half of an
+/// event's edge, and the two offset copies that stand in for its shadow.
+fn grid_variables(card: Color) -> String {
+	let [(near_y, near_alpha), (far_y, far_alpha)] = look::EVENT_DROPS;
+	let far = look::over(card, Color::BLACK.scale_alpha(far_alpha));
+	let near = look::over(far, Color::BLACK.scale_alpha(near_alpha));
+	format!(
+		"--hour-line:{};--event-edge-out:{};--shadow-event:0 {near_y}px 0 {},0 {far_y}px 0 {};",
+		css_color(look::over(card, look::HOUR_LINE)),
+		css_color(look::over(card, look::EVENT_EDGE)),
+		css_color(near),
+		css_color(far),
+	)
 }
 
 /// Each More tile's color for one scheme, and the ink drawn on it.
@@ -163,7 +180,6 @@ fn habit_variables(dark: bool) -> String {
 
 /// What does not change with the theme.
 fn fixed_variables() -> String {
-	let [(near_y, near_alpha), (far_y, far_alpha)] = look::EVENT_DROPS;
 	// Each More tile replaces these with its own color.
 	let mut css = String::from(":root{--tile:var(--accent);--tile-ink:var(--on-accent);");
 	for (name, value) in [
@@ -181,11 +197,8 @@ fn fixed_variables() -> String {
 	}
 	for (name, color) in [
 		("scrim", look::SCRIM),
-		("hour-line", look::HOUR_LINE),
 		("event-edge", look::EVENT_EDGE),
-		("travel-edge", look::TRAVEL_EDGE),
-		("block-filled", look::BLOCK_FILLED),
-		("block-action", look::BLOCK_ACTION),
+		("travel-edge", look::over(colors::TRAVEL, look::TRAVEL_EDGE)),
 		("needle", colors::NEEDLE),
 		("alarm", colors::ALARM),
 		("gutter-text", colors::GUTTER_TEXT),
@@ -193,13 +206,15 @@ fn fixed_variables() -> String {
 	] {
 		let _ = write!(css, "--{name}:{};", css_color(color));
 	}
+	let _ = write!(css, "--shadow-chip:{};", shadow(look::EVENT_CHIP, false));
+	// Each event on the grid sets these for its own color (see `event_colors`);
+	// a gesture's preview, which has none, falls back to the plain overlays.
 	let _ = write!(
 		css,
-		"--shadow-event:0 {near_y}px 0 {},0 {far_y}px 0 {};",
-		css_color(Color::BLACK.scale_alpha(near_alpha)),
-		css_color(Color::BLACK.scale_alpha(far_alpha)),
+		"--ev-edge:var(--event-edge);--ev-time:currentColor;--ev-filled:{};--ev-action:{action};--ev-action-filled:{action};--ev-action-edge:var(--event-edge);",
+		css_color(look::BLOCK_FILLED),
+		action = css_color(look::BLOCK_ACTION),
 	);
-	let _ = write!(css, "--shadow-chip:{};", shadow(look::EVENT_CHIP, false));
 	// A habit's own color and the ink on it, which each habit sets for itself,
 	// and a streak's length against the longest, which each bar sets.
 	css.push_str("--hc:var(--accent);--hc-ink:var(--on-accent);--share:1;");
