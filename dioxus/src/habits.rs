@@ -504,6 +504,61 @@ pub fn HabitsScreen(
 	)
 }
 
+/// Records the day of a calendar occurrence with the same dialog as the habit page.
+#[component]
+pub fn RecordSheet(
+	event: Event,
+	today: NaiveDate,
+	time_format: TimeFormat,
+	revision: Signal<u32>,
+	events: Vec<Event>,
+	on_close: EventHandler<()>,
+	on_edit: EventHandler<Event>,
+) -> Element {
+	let saved = use_signal(|| read(timeparagon_core::task_db::path()));
+	let ui = use_signal(|| {
+		let saved = saved.peek();
+		Ui {
+			day: saved
+				.library
+				.habit_of(&event, [])
+				.and_then(|id| saved.library.habit(id))
+				.map(|habit| DayDialog::new(habit, event.start.date_naive(), time_format)),
+			..Ui::default()
+		}
+	});
+	let series = use_signal(Vec::<Series>::new);
+	let reload_series = use_signal(|| 0_u32);
+	let ctx = Ctx {
+		saved,
+		ui,
+		series,
+		reload_series,
+		revision,
+		today,
+		time_format,
+	};
+	let linked = saved.peek().library.habit_of(&event, []).is_some();
+	use_effect(move || {
+		if linked && ui.read().day.is_none() {
+			on_close.call(());
+		}
+	});
+	let library = saved.read().library.clone();
+	if !linked {
+		return rsx! {
+			div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
+				div { class: "modal", onclick: |event| event.stop_propagation(),
+					p { "Choose a habit in this event's editor to record it." }
+					button { class: "btn", onclick: move |_| { on_edit.call(event.clone()); on_close.call(()); }, "Edit event" }
+					button { class: "btn", onclick: move |_| on_close.call(()), "Close" }
+				}
+			}
+		};
+	}
+	rsx! { {day_dialog(ctx, &library, events)} }
+}
+
 /// What the tab shows, from the state in `ctx`.
 fn screen(
 	ctx: Ctx,
@@ -1765,7 +1820,9 @@ fn sync_occurrences(ctx: Ctx, id: &str, day: NaiveDate, events: &[Event]) {
 		return;
 	}
 	let mut ui = ctx.ui;
-	spawn(async move {
+	let mut revision = ctx.revision;
+	// Recording closes the sheet; the calendar write must outlive it.
+	dioxus::core::spawn_forever(async move {
 		let result = worker(move || {
 			for event in &writes {
 				calendar::set_habit_completed(event)?;
@@ -1775,10 +1832,13 @@ fn sync_occurrences(ctx: Ctx, id: &str, day: NaiveDate, events: &[Event]) {
 		.await;
 		match result {
 			Ok(()) => {
-				let mut revision = ctx.revision;
 				revision += 1;
 			}
-			Err(message) => ui.write().error = Some(message),
+			Err(message) => {
+				if let Ok(mut ui) = ui.try_write() {
+					ui.error = Some(message);
+				}
+			}
 		}
 	});
 }

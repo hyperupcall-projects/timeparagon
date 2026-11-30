@@ -58,6 +58,25 @@ pub(super) fn CalendarSheets() -> Element {
 		.zip(edit_context.as_ref())
 		.and_then(|(model, context)| {
 			let id = selected_block()?;
+			let event = snapshot
+				.as_ref()?
+				.events
+				.iter()
+				.find(|event| event.id == id)?;
+			if event.is_habit() {
+				return Some(rsx! {
+					habits::RecordSheet {
+						key: "{id}",
+						event: event.clone(),
+						today,
+						time_format: config.read().appearance.time_format,
+						revision,
+						events: snapshot.as_ref()?.events.clone(),
+						on_close: move |_| { let mut close = selected_block; close.set(None); },
+						on_edit: move |event| editing.set(Some(event)),
+					}
+				});
+			}
 			let block = model.blocks.iter().find(|block| block.event.id == id)?;
 			Some(time_block_modal(
 				block,

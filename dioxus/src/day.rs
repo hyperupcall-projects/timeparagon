@@ -774,6 +774,7 @@ fn is_time_block(
 	assigned_keys: &HashSet<String>,
 ) -> bool {
 	!event.is_task()
+		&& !event.is_habit()
 		&& !event.all_day
 		&& !event.is_calendar_task()
 		&& event.details.sleep.is_none()
@@ -2329,6 +2330,31 @@ mod tests {
 		let model = build_model(&snapshot, &settings);
 		assert_eq!(model.blocks.len(), 1);
 		assert_eq!(model.blocks[0].event.title, "Write");
+	}
+
+	#[test]
+	fn habits_on_the_app_calendar_are_not_time_blocks() {
+		for linked in [false, true] {
+			let mut habit = event("run", "scheduled", "Run", at(9, 0), at(10, 0));
+			habit.details.habit = !linked;
+			habit.details.habit_id = linked.then(|| "run".into());
+			let snapshot = Snapshot {
+				revision: 0,
+				calendars: vec![calendar("scheduled", "TimeParagon")],
+				events: vec![habit],
+				day: day(),
+				fetched_at: at(10, 0),
+				notice: None,
+			};
+			let settings = CalendarSettings {
+				app_calendar: Some("scheduled".into()),
+				..CalendarSettings::default()
+			};
+			let model = build_model(&snapshot, &settings);
+			assert!(model.blocks.is_empty());
+			assert_eq!(model.timed.len(), 1);
+			assert!(!model.timed[0].time_block);
+		}
 	}
 
 	#[test]

@@ -332,6 +332,8 @@ fn schedule_grid(
 								{
 									let opened = timed.event.clone();
 									let is_block = timed.time_block;
+									let is_habit = timed.event.is_habit() && !search.hides_details(&timed.event);
+									let edit_habit = timed.event.clone();
 									rsx! {
 										button { key: "{timed.event.id}", class: if is_block { "grid-event block" } else { "grid-event" }, "data-sending": timed.event.details.sending, disabled: timed.event.details.sending,
 											style: "{crate::event_style(timed, search)}",
@@ -344,9 +346,16 @@ fn schedule_grid(
 											"data-before-start": timed.event.start.timestamp(),
 											"data-before-end": timed.event.end.timestamp(),
 											title: "{day::display_title(&timed.event, search)}\n{crate::event_when(&timed.event, time_format)}",
-											onclick: move |_| { if is_block { on_block.call(opened.clone()); } else { on_open.call(opened.clone()); } },
-											{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search)}
+											onclick: move |_| { if is_block || is_habit { on_block.call(opened.clone()); } else { on_open.call(opened.clone()); } },
+											if is_habit {
+												div { class: "block-label", onclick: move |event| { event.stop_propagation(); on_open.call(edit_habit.clone()); },
+													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search)}
+												}
+											} else {
+												{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search)}
+											}
 											if is_block { span { class: "block-plan", "Plan" } }
+											if is_habit { span { class: "block-plan", "Record" } }
 										}
 									}
 								}

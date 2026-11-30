@@ -781,6 +781,29 @@ fn timed_event_view(
 				span { class: "block-plan", "Plan" }
 			}
 		}
+	} else if timed.event.is_habit() && !search.hides_details(&timed.event) {
+		let mut open = open_block;
+		rsx! {
+			button {
+				key: "{id}",
+				class: "grid-event",
+				"data-sending": timed.event.details.sending,
+				"data-calendar-event": timed.event.id.clone(),
+				"data-event-calendar": timed.event.calendar_id.clone(),
+				"data-draggable": calendar_gestures::can_drag(&timed.event).to_string(),
+				"data-start-min": timed.scheduled_start_min,
+				"data-end-min": timed.scheduled_end_min,
+				"data-duration": (timed.event.end - timed.event.start).num_minutes(),
+				"data-before-start": timed.event.start.timestamp(),
+				"data-before-end": timed.event.end.timestamp(),
+				disabled: timed.event.details.sending,
+				style: "{style}",
+				title: "{tooltip}",
+				onclick: move |_| open.set(Some(id.clone())),
+				div { class: "block-label", onclick: move |event| { event.stop_propagation(); editing.set(Some(opened.clone())); }, {label} }
+				span { class: "block-plan", "Record" }
+			}
+		}
 	} else if !search.hides_details(&timed.event)
 		&& let Some(timer) = calendar::sleep::timer(&timed.event, timeparagon_core::clock::now())
 	{
@@ -1468,6 +1491,61 @@ mod sheet_tests {
 		let editing = use_signal(|| None::<Event>);
 		let create = use_signal(|| false);
 		task_list(tab, &snapshot, config, false, revision, editing, create)
+	}
+
+	#[test]
+	fn the_calendar_offers_record_for_habits_and_plan_for_time_blocks() {
+		fn app() -> Element {
+			let start = Local.with_ymd_and_hms(2026, 11, 4, 9, 0, 0).unwrap();
+			let event = Event {
+				id: "run".into(),
+				calendar_id: "app".into(),
+				title: "Run".into(),
+				start,
+				end: start + chrono::Duration::hours(1),
+				all_day: false,
+				color: calendar::colors::DEFAULT_EVENT,
+				completed: false,
+				details: calendar::Details {
+					habit: true,
+					..Default::default()
+				},
+			};
+			let mut linked = event.clone();
+			linked.id = "linked".into();
+			linked.details.habit = false;
+			linked.details.habit_id = Some("run".into());
+			let mut block = event.clone();
+			block.id = "block".into();
+			block.details.habit = false;
+			let snapshot = calendar::Snapshot {
+				revision: 0,
+				calendars: vec![],
+				events: vec![event, linked, block],
+				day: today(),
+				fetched_at: start,
+				notice: None,
+			};
+			let settings = CalendarSettings {
+				app_calendar: Some("app".into()),
+				..Default::default()
+			};
+			let model = day::build_model(&snapshot, &settings);
+			let open = use_signal(|| None::<String>);
+			let editing = use_signal(|| None::<Event>);
+			let timer = SleepTimer {
+				busy: false,
+				press: EventHandler::new(|_| {}),
+			};
+			rsx! {
+				for timed in &model.timed {
+					{timed_event_view(timed, TimeFormat::TwelveHour, open, editing, timer, 1.0, &Search::default())}
+				}
+			}
+		}
+		let html = render(app);
+		assert_eq!(html.matches(">Record<").count(), 2, "{html}");
+		assert_eq!(html.matches(">Plan<").count(), 1, "{html}");
 	}
 
 	#[test]
