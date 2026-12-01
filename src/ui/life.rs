@@ -2194,12 +2194,12 @@ fn objective_projects<'a>(
 		);
 	}
 	let options: Vec<Choice<u64>> = projects
-		.sorted()
+		.sorted_paths()
 		.into_iter()
-		.filter(|project| !objective.projects.contains(&project.id))
-		.map(|project| Choice {
+		.filter(|(project, _)| !objective.projects.contains(&project.id))
+		.map(|(project, name)| Choice {
 			id: project.id,
-			name: projects.project_path(project),
+			name,
 		})
 		.collect();
 	if !options.is_empty() {

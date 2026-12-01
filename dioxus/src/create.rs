@@ -672,9 +672,9 @@ fn TaskDetails(
 	disabled: bool,
 ) -> Element {
 	let project_choices: Vec<_> = projects
-		.sorted()
+		.sorted_paths()
 		.into_iter()
-		.map(|project| (project.id, projects.project_path(project)))
+		.map(|(project, path)| (project.id, path))
 		.collect();
 	rsx! {
 		details { class:"ai-task-details", open: !draft().due.is_empty() || !draft().deadline.is_empty() || draft().metadata != Default::default(),

@@ -840,10 +840,9 @@ fn project_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Eleme
 		let available: Vec<_> = state
 			.config
 			.projects
-			.sorted()
+			.sorted_paths()
 			.into_iter()
-			.filter(|project| !projects.contains(&project.id))
-			.map(|project| (project, state.config.projects.project_path(project)))
+			.filter(|(project, _)| !projects.contains(&project.id))
 			.filter(|(_, name)| name.to_lowercase().contains(&query))
 			.collect();
 

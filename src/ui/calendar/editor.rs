@@ -908,10 +908,9 @@ pub(super) fn event_projects<'a>(
 		let available: Vec<_> = state
 			.config
 			.projects
-			.sorted()
+			.sorted_paths()
 			.into_iter()
-			.filter(|p| !selection.ids.contains(&p.id))
-			.map(|p| (p, state.config.projects.project_path(p)))
+			.filter(|(p, _)| !selection.ids.contains(&p.id))
 			.filter(|(_, name)| name.to_lowercase().contains(&query))
 			.collect();
 		if available.is_empty() {

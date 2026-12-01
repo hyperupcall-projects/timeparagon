@@ -539,6 +539,19 @@ impl ProjectsSettings {
 		projects
 	}
 
+	/// Every project with its [`project_path`](Self::project_path), in
+	/// alphabetical order of that path, ignoring case. Lists that mix
+	/// projects from all life areas show the path, so they sort by it.
+	pub fn sorted_paths(&self) -> Vec<(&Project, String)> {
+		let mut projects: Vec<_> = self
+			.items
+			.iter()
+			.map(|project| (project, self.project_path(project)))
+			.collect();
+		projects.sort_by_cached_key(|(project, path)| (path.to_lowercase(), project.id));
+		projects
+	}
+
 	pub fn get(&self, id: u64) -> Option<&Project> {
 		self.items.iter().find(|project| project.id == id)
 	}
@@ -1691,6 +1704,35 @@ mod tests {
 		] {
 			assert_eq!(cargo_test_executable(Path::new(path)), test, "{path}");
 		}
+	}
+
+	#[test]
+	fn projects_from_all_areas_sort_by_their_path() {
+		let mut projects = ProjectsSettings::default();
+		let health = projects.add_area("Health".into());
+		let zoo = projects.add_area("zoo".into());
+		let gym = projects.add("Gym".into());
+		let animals = projects.add("Animals".into());
+		for (id, area) in [(gym, health), (animals, zoo)] {
+			projects.items.iter_mut().find(|p| p.id == id).unwrap().area = Some(area);
+		}
+		let paths: Vec<_> = projects
+			.sorted_paths()
+			.into_iter()
+			.map(|(_, path)| path)
+			.collect();
+		assert_eq!(
+			paths,
+			[
+				"Health/Gym",
+				"Personal/Personal",
+				"Personal/Personal/Chores",
+				"Personal/School/Calculus",
+				"Personal/School/Homework",
+				"Personal/Work",
+				"zoo/Animals",
+			]
+		);
 	}
 
 	#[test]

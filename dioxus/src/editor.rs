@@ -2323,16 +2323,10 @@ pub(crate) fn ProjectsField(
 	};
 	let needle = query().trim().to_lowercase();
 	let available: Vec<_> = projects
-		.sorted()
+		.sorted_paths()
 		.into_iter()
-		.filter(|project| !selected.contains(&project.id))
-		.map(|project| {
-			(
-				project.id,
-				projects.project_path(project),
-				color(Some(project)),
-			)
-		})
+		.filter(|(project, _)| !selected.contains(&project.id))
+		.map(|(project, path)| (project.id, path, color(Some(project))))
 		.filter(|(_, name, _)| name.to_lowercase().contains(&needle))
 		.collect();
 	let none_message = if projects.items.is_empty() {
