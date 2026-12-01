@@ -1,74 +1,18 @@
-//! Phone-local wake-up alarms. Android owns recurrence and ringing even when
+//! Shared wake-up alarms. Android owns recurrence and ringing even when
 //! the WebView, network and widget refresh job are unavailable.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]
 
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "android", test))]
+use std::path::Path;
+#[cfg(any(target_os = "android", test))]
+use std::path::PathBuf;
 
 use chrono::{Datelike, Timelike};
 use dioxus::prelude::*;
-use serde::{Deserialize, Serialize};
+#[cfg(any(target_os = "android", test))]
+use serde::Deserialize;
+use timeparagon_core::sleep_alarms::{Alarm, Settings};
 use timeparagon_core::{calendar::sleep, config::Config, reminders::Sound};
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-struct Alarm {
-	id: u64,
-	enabled: bool,
-	/// Negative before wake-up, zero on time, positive afterwards.
-	offset_minutes: i32,
-	sound: Sound,
-	volume: u8,
-}
-
-impl Default for Alarm {
-	fn default() -> Self {
-		Self {
-			id: 1,
-			enabled: true,
-			offset_minutes: 0,
-			sound: Sound::Default,
-			volume: 80,
-		}
-	}
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-struct Settings {
-	alarms: Vec<Alarm>,
-}
-
-fn path() -> Option<PathBuf> {
-	Some(
-		timeparagon_core::config::project_dirs()?
-			.data_local_dir()
-			.join("sleep-alarm-settings.json"),
-	)
-}
-
-fn load() -> Result<Settings, String> {
-	let Some(path) = path() else {
-		return Err("Cannot locate the sleep alarm settings".into());
-	};
-	match std::fs::read(path) {
-		Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
-		Err(error) => Err(error.to_string()),
-	}
-}
-
-pub fn any_enabled() -> bool {
-	load().is_ok_and(|settings| settings.alarms.iter().any(|alarm| alarm.enabled))
-}
-
-fn save_at(path: &Path, settings: &Settings) -> Result<(), String> {
-	let bytes = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
-	if let Some(parent) = path.parent() {
-		std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-	}
-	timeparagon_core::fsutil::write_atomic(path, &bytes, timeparagon_core::fsutil::Kind::Private)
-		.map_err(|error| format!("Could not save sleep alarms: {error}"))
-}
 
 /// Persist a wall-clock weekly schedule and dated changes, rather than a finite
 /// list of timestamps. Native code can advance it indefinitely without Rust.
@@ -130,9 +74,6 @@ pub fn publish(_config: &Config) {
 		return;
 	};
 	let target = PathBuf::from(home).join("sleep-alarms.json");
-	let Ok(settings) = load() else {
-		return;
-	};
 	// Read after acquiring the lock, so a delayed publisher cannot restore an
 	// older setting or night after another publisher has saved its replacement.
 	let config = Config::load();
@@ -142,7 +83,7 @@ pub fn publish(_config: &Config) {
 	let Ok(events) = timeparagon_core::calendar::repository::all_events(&database) else {
 		return;
 	};
-	let Ok(bytes) = serde_json::to_vec(&plan(&settings, &config, events)) else {
+	let Ok(bytes) = serde_json::to_vec(&plan(&config.sleep_alarms, &config, events)) else {
 		return;
 	};
 	if std::fs::read(&target).is_ok_and(|old| old == bytes) {
@@ -259,12 +200,12 @@ pub fn record_wakeups(config: &Config) -> Result<(), String> {
 	result
 }
 
-#[cfg(target_os = "android")]
-fn picked_sounds(settings: &Settings) -> Result<Option<Settings>, String> {
+#[cfg(any(target_os = "android", test))]
+fn picked_sounds() -> Result<Option<Settings>, String> {
 	let Some(home) = std::env::var_os("HOME") else {
 		return Ok(None);
 	};
-	let mut next = settings.clone();
+	let mut next = Config::load().sleep_alarms;
 	let mut consumed = Vec::new();
 	for alarm in &mut next.alarms {
 		let file = PathBuf::from(&home).join(format!("sleep-alarm-pick-{}.json", alarm.id));
@@ -289,16 +230,22 @@ fn picked_sounds(settings: &Settings) -> Result<Option<Settings>, String> {
 				.ok_or("No audio file returned")?
 				.into(),
 		};
-		consumed.push(file);
+		consumed.push((alarm.id, file));
 	}
 	if consumed.is_empty() {
 		return Ok(None);
 	}
-	save_at(
-		&path().ok_or("Cannot locate the sleep alarm settings")?,
-		&next,
-	)?;
-	for file in consumed {
+	timeparagon_core::config::update(|config| {
+		for alarm in &mut config.sleep_alarms.alarms {
+			if consumed.iter().any(|(id, _)| *id == alarm.id)
+				&& let Some(picked) = next.alarms.iter().find(|picked| picked.id == alarm.id)
+			{
+				alarm.sound = picked.sound.clone();
+			}
+		}
+	})
+	.map_err(|error| format!("Could not save sleep alarms: {error}"))?;
+	for (_, file) in consumed {
 		let _ = std::fs::remove_file(file);
 	}
 	Ok(Some(next))
@@ -367,19 +314,17 @@ fn AlarmPermissionStatus(state: crate::reminders::DeviceInfo) -> Element {
 }
 
 #[component]
-pub fn SleepAlarms(config: Signal<Config>) -> Element {
-	let initial = use_hook(load);
-	let mut settings = use_signal(|| initial.clone().unwrap_or_default());
-	let mut error = use_signal(|| initial.err());
+pub fn SleepAlarms(mut config: Signal<Config>) -> Element {
+	let mut error = use_signal(|| None::<String>);
 	let mut editing = use_signal(|| None::<u64>);
 	#[cfg(target_os = "android")]
 	use_future(move || async move {
 		loop {
 			tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-			let picked = picked_sounds(&settings.peek());
+			let picked = picked_sounds();
 			match picked {
-				Ok(Some(next)) => {
-					settings.set(next);
+				Ok(Some(_)) => {
+					config.set(Config::load());
 					error.set(None);
 					crate::reminders::republish(&config.peek());
 				}
@@ -388,32 +333,29 @@ pub fn SleepAlarms(config: Signal<Config>) -> Element {
 			}
 		}
 	});
-	let mut apply = move |change: Box<dyn FnOnce(&mut Settings)>| {
-		let mut next = settings.peek().clone();
-		change(&mut next);
-		let result = path()
-			.ok_or_else(|| "Cannot locate the sleep alarm settings".to_owned())
-			.and_then(|path| save_at(&path, &next));
-		match result {
+	let mut apply =
+		move |change: Box<dyn FnOnce(&mut Settings)>| match timeparagon_core::config::update(
+			|config| change(&mut config.sleep_alarms),
+		) {
 			Ok(()) => {
-				settings.set(next);
+				config.set(Config::load());
 				error.set(None);
 				crate::reminders::republish(&config.peek());
 				true
 			}
 			Err(message) => {
-				error.set(Some(message));
+				error.set(Some(format!("Could not save sleep alarms: {message}")));
 				false
 			}
-		}
-	};
-	let rows = settings().alarms.into_iter().map(|alarm| {
+		};
+	let rows = config().sleep_alarms.alarms.into_iter().map(|alarm| {
 		let id = alarm.id;
 		rsx! {
 			AlarmRow { key: "{id}", alarm, on_edit: move |_| editing.set(Some(id)) }
 		}
 	});
-	let edited = settings()
+	let edited = config()
+		.sleep_alarms
 		.alarms
 		.into_iter()
 		.find(|alarm| Some(alarm.id) == editing());
@@ -425,11 +367,15 @@ pub fn SleepAlarms(config: Signal<Config>) -> Element {
 		div { class: "sleep-alarm-list", {rows} }
 		div { class: "state-actions sleep-alarm-actions",
 			button { class: "btn primary", r#type: "button", onclick: move |_| {
-				let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
-				let id = now.max(settings.peek().alarms.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1));
-				if apply(Box::new(move |s| s.alarms.push(Alarm { id, ..Alarm::default() }))) {
+				match timeparagon_core::config::update(|config| config.sleep_alarms.add()) {
+				Ok(id) => {
+					config.set(Config::load());
+					error.set(None);
+					crate::reminders::republish(&config.peek());
 					editing.set(Some(id));
 					request_permission();
+				}
+				Err(message) => error.set(Some(format!("Could not save sleep alarms: {message}"))),
 				}
 			}, "Add sleep alarm" }
 		}
@@ -462,7 +408,7 @@ fn AlarmHeading() -> Element {
 			details { class: "settings-info",
 				summary { aria_label: "About Sleep Alarms", title: "About Sleep Alarms", "ⓘ" }
 				p {
-					"Alarms ring only on this phone and follow your sleep schedule or current sleep target. "
+					"Alarm settings sync between devices. Alarms ring on your phone and follow your sleep schedule or current sleep target. "
 					"Stopping a morning alarm records your wake-up time and cancels later alarms that night. "
 					"Volume is relative to your phone’s alarm volume. Allow Do Not Disturb access and keep Alarms allowed in every mode you use. Test with that mode on."
 				}
@@ -473,16 +419,7 @@ fn AlarmHeading() -> Element {
 
 #[component]
 fn AlarmRow(alarm: Alarm, on_edit: EventHandler<()>) -> Element {
-	let when = match alarm.offset_minutes {
-		0 => "On wake up".to_owned(),
-		minutes => format!(
-			"{} minute{} {} wake up",
-			minutes.unsigned_abs(),
-			if minutes.unsigned_abs() == 1 { "" } else { "s" },
-			if minutes < 0 { "before" } else { "after" }
-		),
-	};
-	let summary = format!("{when}, play {}", alarm.sound.label());
+	let summary = alarm.summary();
 	rsx! {
 		div { class: "sleep-alarm-row", "data-enabled": "{alarm.enabled}",
 			span { class: "sleep-alarm-summary", title: "{summary}", "{summary}" }
@@ -772,8 +709,8 @@ mod tests {
 		let html = dioxus_ssr::render(&dom);
 		for summary in [
 			"20 minutes before wake up, play Morning",
-			"On wake up, play Device default",
-			"10 minutes after wake up, play Device default",
+			"On wake up, play Mobile device default",
+			"10 minutes after wake up, play Mobile device default",
 		] {
 			assert!(html.contains(summary), "{html}");
 		}
@@ -903,9 +840,15 @@ mod tests {
 			],
 		};
 		let directory = tempfile::tempdir().unwrap();
-		let path = directory.path().join("local/sleep.json");
-		save_at(&path, &settings).unwrap();
-		let read: Settings = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+		let path = directory.path().join("settings.sqlite3");
+		timeparagon_core::settings::update(&path, |config: &mut Config| {
+			config.sleep_alarms = settings.clone()
+		})
+		.unwrap();
+		let read = timeparagon_core::settings::load::<Config>(&path, |_| {})
+			.unwrap()
+			.value
+			.sleep_alarms;
 		assert_eq!(read, settings);
 		let plan = plan(&read, &Config::default(), vec![]);
 		assert_eq!(plan["alarms"][0]["sound"]["kind"], "device");

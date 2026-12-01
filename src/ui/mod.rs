@@ -35,6 +35,7 @@ mod rounded_clip;
 pub mod routines;
 mod section_icon;
 pub mod settings;
+pub mod sleep_alarms;
 pub mod source_icon;
 mod step_icon;
 mod task_drag;
@@ -246,6 +247,9 @@ fn repeat_preview<'a>(state: &'a State, metrics: &Metrics) -> Option<Element<'a,
 
 /// Keep the dialog list shared so each host renders the same supporting dialogs.
 fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, metrics: &Metrics) {
+	if state.screen == Screen::Settings && state.sleep_alarm_editor.is_some() {
+		layers.push(sleep_alarms::editor_overlay(state, metrics));
+	}
 	if state.timeblocking.pending_recurring.is_some() {
 		layers.push(timeblocking::recurring_confirmation(state, metrics));
 	}

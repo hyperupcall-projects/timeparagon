@@ -39,6 +39,7 @@ pub mod panel;
 pub mod people;
 pub mod reminders;
 pub mod routines;
+pub mod sleep_alarms;
 pub mod theme;
 pub mod travel;
 pub mod ui;

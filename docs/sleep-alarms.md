@@ -1,18 +1,27 @@
-# Sleep Alarms on Android
+# Sleep Alarms
 
-**Settings → Sleep Alarms** is between **Sleep** and **Travel**. These alarms
-are only active on the phone where they are configured. Their settings and
-chosen audio files stay on that device, independently of database sync and
-ordinary bedtime reminders.
+**Settings → Sleep Alarms** is between **Sleep** and **Travel** in both apps.
+Alarm settings sync between desktop and phone through database sync. Alarms
+ring on the phone, following its sleep schedule or current sleep target;
+ordinary bedtime reminders are separate.
+
+On desktop, add or edit alarms to change their timing, sound, volume and
+enabled state, or delete them. Changes take effect on the phone after sync.
+Choose phone alarm sounds and audio files, grant permissions, and test alarms
+on the phone. Audio files stay on the phone where they were selected; another
+phone that cannot open a selected sound uses its default alarm sound.
+Existing phone-local alarm settings are imported automatically once, keeping
+their timing, sound and volume. The old file is retained with `.imported` added
+to its name.
 
 The **ⓘ** beside the title opens a short note about scheduling, recording
 wake-up times and phone volume. This information stays hidden until opened.
 
 Each alarm has one compact row, such as **20 minutes before wake up, play
-Morning** or **On wake up, play Device default**, with **Edit** on the right.
+Morning** or **On wake up, play Mobile device default**, with **Edit** on the right.
 Press **Add sleep alarm** to add an alarm and open its editor. **Edit** opens
-the same popup, with timing, sound, volume, enable/disable, test and delete
-controls. Changes save immediately; **Done** closes the popup. Disabled alarms
+the same popup, with timing, sound, volume, enable/disable and delete controls.
+On the phone it also includes test and stop controls. Changes save immediately; **Done** closes the popup. Disabled alarms
 show **Off** in their row. Choose from TimeParagon's tones, the
 phone's alarm sounds, or **Choose audio file…** to open Android's file picker.
 Selected files (up to 32 MB) are copied into private app storage, so moving the

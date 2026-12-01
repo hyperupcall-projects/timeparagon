@@ -47,6 +47,7 @@ pub struct Config {
 		skip_serializing_if = "timeparagon_core::reminders::ReminderSettings::is_default"
 	)]
 	pub reminders: timeparagon_core::reminders::ReminderSettings,
+	pub sleep_alarms: timeparagon_core::sleep_alarms::Settings,
 	pub database_sync: DatabaseSyncSettings,
 	/// Where the notes are kept. Left out of the file while unset.
 	#[serde(

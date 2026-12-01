@@ -1481,6 +1481,62 @@ mod tests {
 	}
 
 	#[test]
+	fn sleep_alarms_sync_to_the_phone_and_merge_edits_and_deletions() {
+		use crate::config::Config;
+		use crate::reminders::Sound;
+		use crate::settings::{load, update};
+		let read = |path: &Path| load::<Config>(path, |_| {}).unwrap().value.sleep_alarms;
+		let sync = |server: &mut HashMap<String, Edit>, devices: [&Path; 2]| {
+			for path in devices {
+				send(path, server);
+			}
+			let remote: Vec<Edit> = server.values().cloned().collect();
+			for path in devices {
+				apply(path, &remote, None, now()).unwrap();
+			}
+		};
+		let (_a, desktop) = db();
+		let (_b, phone) = db();
+		let mut server = HashMap::new();
+		let id = update(&desktop, |config: &mut Config| config.sleep_alarms.add()).unwrap();
+		sync(&mut server, [&desktop, &phone]);
+		assert_eq!(read(&phone).alarms[0].id, id);
+		update(&desktop, |config: &mut Config| {
+			config.sleep_alarms.alarms[0].offset_minutes = -20;
+			config.sleep_alarms.alarms[0].volume = 25;
+		})
+		.unwrap();
+		update(&phone, |config: &mut Config| {
+			config.sleep_alarms.alarms[0].sound = Sound::Device {
+				name: "Morning".into(),
+				uri: "content://morning".into(),
+			};
+			config.sleep_alarms.add();
+		})
+		.unwrap();
+		sync(&mut server, [&desktop, &phone]);
+		for path in [&desktop, &phone] {
+			let settings = read(path);
+			assert_eq!(settings.alarms.len(), 2);
+			assert_eq!(settings.alarms[0].offset_minutes, -20);
+			assert_eq!(settings.alarms[0].volume, 25);
+			assert_eq!(settings.alarms[0].sound.label(), "Morning");
+		}
+		update(&desktop, |config: &mut Config| {
+			config.sleep_alarms.alarms.remove(0);
+		})
+		.unwrap();
+		update(&phone, |config: &mut Config| {
+			config.sleep_alarms.alarms[0].enabled = false
+		})
+		.unwrap();
+		sync(&mut server, [&desktop, &phone]);
+		assert_eq!(read(&desktop), read(&phone));
+		assert_eq!(read(&phone).alarms.len(), 1);
+		assert_ne!(read(&phone).alarms[0].id, id);
+	}
+
+	#[test]
 	fn settings_rows_merge_column_by_column_between_devices() {
 		use crate::config::Config;
 		use crate::settings::{load, update};

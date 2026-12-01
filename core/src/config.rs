@@ -35,6 +35,7 @@ pub struct Config {
 	pub notepad: NotepadText,
 	pub brain_dump: crate::brain_dump::Dumps,
 	pub reminders: crate::reminders::ReminderSettings,
+	pub sleep_alarms: crate::sleep_alarms::Settings,
 }
 
 /// A setting of this device read on its own, or empty when it is not set or
@@ -1643,6 +1644,13 @@ impl Config {
 	}
 
 	fn load_from(database: &Path) -> Self {
+		if let Some(dirs) = project_dirs()
+			&& let Err(error) = crate::settings::import_sleep_alarms(
+				database,
+				&dirs.data_local_dir().join("sleep-alarm-settings.json"),
+			) {
+			log::warn!("could not import sleep alarms: {error}");
+		}
 		// The desktop's settings are not this type's, so they are not reported.
 		match crate::settings::load::<Self>(database, |_| {}) {
 			Ok(loaded) => {

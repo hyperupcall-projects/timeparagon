@@ -325,7 +325,7 @@ fn refresh() -> bool {
 		snapshot.fetched_at,
 		|event| marks.of(event, &config.calendar, &search),
 	)));
-	if config.reminders.any_enabled() || crate::sleep_alarms::any_enabled() {
+	if config.reminders.any_enabled() || config.sleep_alarms.any_enabled() {
 		refresh_reminders(&config, today);
 	}
 	true

@@ -288,6 +288,62 @@ where
 	Ok(result)
 }
 
+/// Moves the old phone-local alarm file into shared settings once per device.
+/// The marker and alarms commit together, so retrying cannot restore deleted
+/// alarms or overwrite edits already synced from another device.
+pub fn import_sleep_alarms(path: &Path, legacy: &Path) -> io::Result<()> {
+	if !legacy.try_exists()? {
+		return Ok(());
+	}
+	let mut db = Database::open(path).map_err(other)?;
+	let tx = db
+		.connection()
+		.transaction_with_behavior(TransactionBehavior::Immediate)
+		.map_err(other)?;
+	let marker = crate::task_db::keys::SLEEP_ALARMS_IMPORTED;
+	let imported: bool = tx
+		.query_row(
+			"SELECT EXISTS(SELECT 1 FROM device_state WHERE key=?1)",
+			[marker],
+			|row| row.get(0),
+		)
+		.map_err(other)?;
+	if imported {
+		return Ok(());
+	}
+	let old: crate::sleep_alarms::Settings =
+		serde_json::from_slice(&std::fs::read(legacy)?).map_err(invalid)?;
+	let mut config: crate::config::Config = decode(read_tree(&tx, path)?, |_| {}).value;
+	let before = tree_of(&config)?;
+	for alarm in old.alarms {
+		if !config
+			.sleep_alarms
+			.alarms
+			.iter()
+			.any(|saved| saved.id == alarm.id)
+		{
+			config.sleep_alarms.alarms.push(alarm);
+		}
+	}
+	let stored = write_tree(
+		&tx,
+		path,
+		&before,
+		&tree_of(&config)?,
+		&tree_of(&crate::config::Config::default())?,
+	)?;
+	tx.execute(
+		"INSERT INTO device_state (key, value) VALUES (?1, 'true')",
+		[marker],
+	)
+	.map_err(other)?;
+	tx.commit().map_err(other)?;
+	stored.remember(path);
+	// The marker remains authoritative if renaming the backup fails.
+	let _ = std::fs::rename(legacy, legacy.with_extension("json.imported"));
+	Ok(())
+}
+
 /// Whether `a` and `b` are stored the same. Lists whose order storage does
 /// not keep (hidden calendars, places, …) may differ in order and still be
 /// the same. A process can tell its own save coming back this way.

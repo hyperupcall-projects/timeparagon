@@ -366,6 +366,7 @@ pub struct State {
 	/// The alarms set on the calendar, and the state of setting them.
 	pub alarms: alarms::Alarms,
 	pub reminders: crate::reminders::Reminders,
+	pub sleep_alarm_editor: Option<crate::sleep_alarms::Editor>,
 
 	pub screen: Screen,
 	pub view: CalendarView,
@@ -499,6 +500,7 @@ pub enum Message {
 	People(crate::people::Action),
 	Alarms(alarms::Action),
 	Reminders(crate::reminders::Action),
+	SleepAlarms(crate::sleep_alarms::Action),
 	Life(crate::life::Action),
 	Travel(crate::travel::Action),
 	Habits(crate::habits::Action),
@@ -961,6 +963,7 @@ impl State {
 			sidebar: None,
 			alarms: alarms::Alarms::default(),
 			reminders: crate::reminders::Reminders::default(),
+			sleep_alarm_editor: None,
 			screen: Screen::Calendar,
 			view: CalendarView::default(),
 			plan_view: CalendarView::Day,
@@ -1644,6 +1647,7 @@ pub(crate) fn dispatch(state: &mut State, message: Message) -> Task<Message> {
 		Message::People(action) => crate::people::update(state, action),
 		Message::Alarms(action) => alarms::update(state, action),
 		Message::Reminders(action) => crate::reminders::update(state, action),
+		Message::SleepAlarms(action) => crate::sleep_alarms::update(state, action),
 		Message::Life(action) => crate::life::update(state, action),
 		Message::Travel(action) => crate::travel::update(state, action),
 		Message::Habits(action) => crate::habits::update(state, action),
@@ -2058,6 +2062,9 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 				.map(|kind| Message::EventDraft(EventDraftMessage::EventDraftKindSelected(kind))),
 			_ => None,
 		};
+	}
+	if state.screen == Screen::Settings && state.sleep_alarm_editor.is_some() {
+		return escape(Message::SleepAlarms(crate::sleep_alarms::Action::Close));
 	}
 	if state.travel.map.active {
 		return escape(Message::Travel(crate::travel::Action::Map(

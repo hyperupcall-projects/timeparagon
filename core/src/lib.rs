@@ -36,6 +36,7 @@ pub mod routines;
 pub mod secrets;
 pub mod settings;
 pub mod shared_data;
+pub mod sleep_alarms;
 pub mod sounds;
 pub mod task_db;
 pub mod task_edit;

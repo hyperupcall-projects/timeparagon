@@ -137,7 +137,7 @@ pub enum Sound {
 impl Sound {
 	pub fn label(&self) -> String {
 		match self {
-			Self::Default => "Device default".to_owned(),
+			Self::Default => "Mobile device default".to_owned(),
 			Self::Device { name, .. } => name.clone(),
 			Self::Tone { tone } => tone.to_string(),
 			Self::Silent => "Silent".to_owned(),

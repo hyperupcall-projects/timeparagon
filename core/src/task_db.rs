@@ -25,6 +25,7 @@ pub mod keys {
 	pub const THEME: &str = "dioxus_theme";
 	/// When this database imported `config.toml`: see `settings::import`.
 	pub const SETTINGS_IMPORTED_AT: &str = "settings_imported_at";
+	pub const SLEEP_ALARMS_IMPORTED: &str = "sleep_alarms_imported";
 	/// When a shared section last changed: see `shared_data`.
 	pub const SHARED_MODIFIED: &str = "shared_data_modified_ms";
 	/// Writes to Google in progress: see `calendar::operations`.
@@ -36,9 +37,10 @@ pub mod keys {
 	pub const CACHED: [&str; 2] = [CONTACTS, SYNC_STATE];
 	/// Kept in `device_state`: what this device keeps about itself and its
 	/// own writes in progress. Never replicated, and not rebuilt if lost.
-	pub const DEVICE: [&str; 5] = [
+	pub const DEVICE: [&str; 6] = [
 		THEME,
 		SETTINGS_IMPORTED_AT,
+		SLEEP_ALARMS_IMPORTED,
 		SHARED_MODIFIED,
 		GOOGLE_DELETES,
 		GOOGLE_SERIES_EDITS,

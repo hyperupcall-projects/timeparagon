@@ -171,6 +171,12 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			metrics
 		),
 		section_with_info("Sleep", SLEEP_INFO, sleep(state, metrics), metrics),
+		section_with_info(
+			"Sleep Alarms",
+			super::sleep_alarms::INFO,
+			super::sleep_alarms::settings_section(state, metrics),
+			metrics,
+		),
 		section(
 			"Travel",
 			super::travel::settings_section(state, metrics),
