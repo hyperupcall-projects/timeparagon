@@ -2831,6 +2831,14 @@ mod tests {
 		Local.with_ymd_and_hms(2026, 10, 26, hour, 0, 0).unwrap()
 	}
 
+	/// Pins the clock to the year `at` falls in, well clear of its day, so
+	/// dates are written without their year whenever the tests run.
+	fn same_year() -> timeparagon_core::clock::Frozen {
+		timeparagon_core::clock::freeze(
+			(at(12) - chrono::Duration::days(60)).with_timezone(&chrono::Utc),
+		)
+	}
+
 	fn event(id: &str, calendar_id: &str, title: &str) -> Event {
 		Event {
 			id: id.to_owned(),
@@ -3101,6 +3109,7 @@ mod tests {
 
 	#[test]
 	fn an_event_offers_every_field_with_plain_save_and_delete() {
+		let _clock = same_year();
 		let mut meeting = event("m1", "work", "Standup");
 		meeting.details.organizer = "boss@example.com".into();
 		meeting.details.attendees = vec!["pat@example.com".into()];
@@ -3375,6 +3384,7 @@ mod tests {
 
 	#[test]
 	fn sleep_offers_its_times_and_confidence() {
+		let _clock = same_year();
 		let mut night = event("s1", "blocks", "Sleep");
 		night.details.sleep = Some(sleep::Record::planned(at(9).date_naive()));
 		let html = render(night);

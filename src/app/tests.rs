@@ -1352,7 +1352,18 @@ fn the_footer_returns_to_logs_as_soon_as_a_day_sync_result_arrives() {
 		)),
 	);
 	assert_eq!(state.calendar.sync, SyncState::Idle);
-	assert_eq!(state.activity.label(), crate::activity::IDLE_LABEL);
+	// Tests running alongside may have their own writes in flight, which the
+	// footer counts process-wide, so only check that loading is gone.
+	assert!(!loading(&state));
+	assert_ne!(state.activity.label(), "Loading from cloud");
+}
+
+/// Whether the footer counts a calendar fetch among its activities.
+fn loading(state: &State) -> bool {
+	state
+		.current_activities()
+		.iter()
+		.any(|current| current.kind == crate::activity::Kind::LoadingFromCloud)
 }
 
 #[test]
@@ -1364,14 +1375,11 @@ fn a_queued_fetch_does_not_keep_the_footer_on_loading() {
 	// Days waiting for a free moment are not a request in flight.
 	state.calendar_fetch_pending = vec![state.calendar.day];
 
-	assert!(
-		state.current_activities().is_empty(),
-		"a queued fetch is not loading yet"
-	);
+	assert!(!loading(&state), "a queued fetch is not loading yet");
 	state
 		.activity
 		.observe(state.current_activities(), Instant::now());
-	assert_eq!(state.activity.label(), crate::activity::IDLE_LABEL);
+	assert_ne!(state.activity.label(), "Loading from cloud");
 }
 
 #[test]
