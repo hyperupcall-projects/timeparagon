@@ -504,18 +504,6 @@ pub(crate) fn rendered<'a>(body: &str, size: f32) -> Element<'a, Message> {
 
 // ------------------------------------------------------------------ section
 
-#[derive(Debug, Clone, PartialEq)]
-struct NoteChoice {
-	id: String,
-	title: String,
-}
-
-impl std::fmt::Display for NoteChoice {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str(&self.title)
-	}
-}
-
 /// The notes connected to something, for its details: an event's, a time
 /// block's, a task's or a habit's.
 pub fn section<'a>(state: &'a State, target: Link, metrics: &Metrics) -> Element<'a, Message> {
@@ -575,45 +563,111 @@ fn notes_section<'a>(
 			.style(note_surface(note.color)),
 		);
 	}
-	let new_note = button(text("New note").size(size).center().width(Fill))
-		.width(Fill)
-		.on_press(msg(if draft.is_some() {
-			Action::NewFromEditor(target.clone())
+	let open = state
+		.notes
+		.attach_target
+		.as_ref()
+		.is_some_and(|link| link.same_target(&target));
+	let attach = button(text("Attach note").size(size))
+		.padding([7, 9])
+		.on_press(msg(Action::AttachPicker((!open).then(|| target.clone()))))
+		.style(if open {
+			crate::ui::controls::subtle_primary
 		} else {
-			Action::NewFor(target.clone())
-		}))
-		.style(crate::ui::controls::secondary);
-	list = list.push(new_note);
+			crate::ui::controls::secondary
+		});
+	let picker: Element<'a, Message> = if open {
+		attachment_picker(state, target, draft, size, metrics.size.height)
+	} else {
+		Space::new().into()
+	};
+	list = list.push(super::anchored_menu::anchored_popover(
+		attach,
+		picker,
+		open,
+		msg(Action::AttachPicker(None)),
+		300.0,
+	));
+	list.into()
+}
 
-	let others: Vec<NoteChoice> = library
-		.search("")
+/// Uses the clock's anchored surface, keeping creation and search visible
+/// while only the existing notes scroll.
+fn attachment_picker<'a>(
+	state: &'a State,
+	target: Link,
+	draft: Option<&'a timeparagon_core::calendar::EditDraft>,
+	size: f32,
+	height: f32,
+) -> Element<'a, Message> {
+	let library = &state.notes.library;
+	let shown = |note: &Note| {
+		draft
+			.and_then(|draft| draft.staged_note(&note.id))
+			.unwrap_or_else(|| note.is_linked(&target))
+	};
+	let matches: Vec<_> = library
+		.search(&state.notes.attach_query)
 		.into_iter()
 		.filter(|note| !shown(note))
-		.map(|note| NoteChoice {
-			id: note.id.clone(),
-			title: note.display_title().to_owned(),
-		})
 		.collect();
-	if !others.is_empty() {
-		let staged = draft.is_some();
-		list = list.push(
-			crate::ui::controls::pick_list(
-				others,
-				None::<NoteChoice>,
-				move |choice: NoteChoice| {
-					msg(if staged {
-						Action::Stage(choice.id, true)
+	let mut choices = column![].spacing(6).width(Fill);
+	if matches.is_empty() {
+		let message = if !state.notes.attach_query.trim().is_empty() {
+			"No notes match your search."
+		} else if library.notes.is_empty() {
+			"No notes yet. Create your first note."
+		} else {
+			"All notes are already attached."
+		};
+		choices = choices.push(text(message).size(size).style(text::secondary));
+	}
+	for note in matches {
+		let preview = markdown::plain(&note.body, 90);
+		let mut content = column![text(note.display_title()).size(size)].spacing(3);
+		if !preview.is_empty() {
+			content = content.push(text(preview).size((size - 1.0).max(11.0)).color(FADED_INK));
+		}
+		choices = choices.push(
+			container(
+				button(content.width(Fill))
+					.width(Fill)
+					.padding([8, 10])
+					.on_press(msg(if draft.is_some() {
+						Action::Stage(note.id.clone(), true)
 					} else {
-						Action::Connect(choice.id, target.clone())
-					})
-				},
+						Action::Connect(note.id.clone(), target.clone())
+					}))
+					.style(on_note),
 			)
-			.placeholder("Connect a note…")
-			.text_size(size)
-			.width(Fill),
+			.width(Fill)
+			.style(note_surface(note.color)),
 		);
 	}
-	list.into()
+	container(
+		column![
+			button(text("New note").size(size).center().width(Fill))
+				.width(Fill)
+				.padding([7, 9])
+				.on_press(msg(if draft.is_some() {
+					Action::NewFromEditor(target)
+				} else {
+					Action::NewFor(target)
+				}))
+				.style(crate::ui::controls::subtle_primary),
+			crate::ui::controls::text_input("Search notes", &state.notes.attach_query)
+				.id(iced::widget::Id::new("attach-note-search"))
+				.size(size)
+				.on_input(|query| msg(Action::AttachQueryChanged(query))),
+			container(crate::ui::controls::scrollable(choices).height(Length::Shrink))
+				.max_height((height - 180.0).clamp(80.0, 280.0)),
+		]
+		.spacing(10),
+	)
+	.padding(12)
+	.width(Fill)
+	.style(crate::ui::controls::surface)
+	.into()
 }
 
 #[cfg(test)]
@@ -621,6 +675,7 @@ mod tests {
 	use super::*;
 	use crate::app::{Screen, State};
 	use iced::Size;
+	use iced::widget::column;
 	use iced_test::Simulator;
 	use iced_test::core::Settings;
 	use timeparagon_core::notes::LinkKind;
@@ -629,10 +684,11 @@ mod tests {
 		view: Element<'a, Message>,
 		size: Size,
 	) -> Simulator<'a, Message, Theme, iced::Renderer> {
-		Simulator::with_settings(
+		Simulator::with_size(
 			Settings {
 				..Settings::default()
 			},
+			size,
 			container(view).width(size.width).height(size.height),
 		)
 	}
@@ -731,11 +787,23 @@ mod tests {
 			Size::new(300.0, 300.0),
 		);
 		assert!(ui.find("Reading list").is_err(), "not connected yet");
+		assert!(ui.find("New note").is_err(), "creation lives in the picker");
+		ui.click("Attach note").unwrap();
+		assert!(ui.into_messages().any(|message| matches!(
+			&message,
+			Message::Notes(Action::AttachPicker(Some(link))) if link.same_target(&target)
+		)));
+		state.notes.attach_target = Some(target.clone());
+		let mut ui = simulator(
+			section(&state, target.clone(), &metrics),
+			Size::new(300.0, 500.0),
+		);
 		ui.click("New note").unwrap();
 		assert!(ui.into_messages().any(|message| matches!(
 			&message,
 			Message::Notes(Action::NewFor(link)) if link.same_target(&target)
 		)));
+		state.notes.attach_target = None;
 
 		state.notes.library.connect(&id, target.clone());
 		let mut ui = simulator(section(&state, target, &metrics), Size::new(300.0, 300.0));
@@ -750,7 +818,7 @@ mod tests {
 	/// In an event's editor, connecting and disconnecting wait for Save.
 	#[test]
 	fn an_editor_shows_and_stages_its_notes_until_saved() {
-		let (state, id) = state_with_note();
+		let (mut state, id) = state_with_note();
 		let mut event = crate::calendar::sample_snapshot().events.remove(0);
 		event.id = "e".into();
 		let target = crate::notes::target_of(&state, &event).unwrap();
@@ -764,21 +832,141 @@ mod tests {
 		assert!(ui.find("Reading list").is_ok(), "shown before it is saved");
 		assert!(state.notes.library.linked(&target).is_empty());
 		ui.click("×").unwrap();
-		ui.click("New note").unwrap();
 		let messages: Vec<_> = ui.into_messages().collect();
 		assert!(messages.iter().any(|message| matches!(
 			message,
 			Message::Notes(Action::Stage(note, false)) if *note == id
 		)));
-		assert!(messages.iter().any(|message| matches!(
+		state.notes.attach_target = Some(target.clone());
+		let mut ui = simulator(
+			staged_section(&state, target.clone(), &draft, &metrics),
+			Size::new(300.0, 500.0),
+		);
+		ui.click("New note").unwrap();
+		assert!(ui.into_messages().any(|message| matches!(
 			message,
 			Message::Notes(Action::NewFromEditor(link)) if link.same_target(&target)
 		)));
+		state.notes.attach_target = None;
 		draft.stage_note(&id, false);
 		let mut ui = simulator(
 			staged_section(&state, target, &draft, &metrics),
 			Size::new(300.0, 300.0),
 		);
 		assert!(ui.find("Reading list").is_err(), "hidden once disconnected");
+	}
+
+	#[test]
+	fn attachment_search_finds_note_text_and_attaches_without_opening_the_note() {
+		let (mut state, id) = state_with_note();
+		let target = Link {
+			kind: LinkKind::Habit,
+			occurrence: None,
+			id: "read".into(),
+			title: "Read".into(),
+			day: None,
+		};
+		state
+			.notes
+			.library
+			.create("Already attached", vec![target.clone()]);
+		state.notes.library.create("Shopping", Vec::new());
+		for width in [180.0, 300.0, 900.0] {
+			state.notes.attach_query = "DUNE".into();
+			let mut ui = simulator(
+				attachment_picker(&state, target.clone(), None, 13.0, 600.0),
+				Size::new(width, 500.0),
+			);
+			assert!(ui.find("Shopping").is_err());
+			assert!(ui.find("Already attached").is_err());
+			ui.click("Reading list").unwrap();
+			assert!(ui.into_messages().any(|message| matches!(message,
+				Message::Notes(Action::Connect(note, link)) if note == id && link.same_target(&target)
+			)));
+		}
+		state.notes.attach_query = "nothing matches this".into();
+		let mut ui = simulator(
+			attachment_picker(&state, target, None, 13.0, 600.0),
+			Size::new(300.0, 500.0),
+		);
+		ui.find("No notes match your search.").unwrap();
+		ui.find("New note").unwrap();
+	}
+
+	#[test]
+	fn choosing_an_existing_note_in_an_editor_stages_the_attachment() {
+		let (state, id) = state_with_note();
+		let event = crate::calendar::sample_snapshot().events.remove(0);
+		let target = crate::notes::target_of(&state, &event).unwrap();
+		let mut draft = timeparagon_core::calendar::EditDraft::from_event(&event);
+		let mut ui = simulator(
+			attachment_picker(&state, target.clone(), Some(&draft), 13.0, 600.0),
+			Size::new(300.0, 500.0),
+		);
+		ui.click("Reading list").unwrap();
+		assert!(ui.into_messages().any(|message| matches!(message,
+			Message::Notes(Action::Stage(note, true)) if note == id
+		)));
+		draft.stage_note(&id, true);
+		let mut ui = simulator(
+			attachment_picker(&state, target, Some(&draft), 13.0, 600.0),
+			Size::new(300.0, 500.0),
+		);
+		assert!(ui.find("Reading list").is_err());
+		ui.find("All notes are already attached.").unwrap();
+	}
+
+	#[test]
+	fn a_large_attachment_picker_stays_usable_at_narrow_widths() {
+		let mut state = State::blank();
+		let target = Link {
+			kind: LinkKind::Task,
+			occurrence: None,
+			id: "task:1".into(),
+			title: "Write report".into(),
+			day: None,
+		};
+		for n in 0..30 {
+			let id = state
+				.notes
+				.library
+				.create(&format!("Project notes {n:02}"), Vec::new());
+			state.notes.library.edit(&id, |note| {
+				note.body = "Research and ideas for the next milestone.".into()
+			});
+		}
+		state.notes.attach_target = Some(target.clone());
+		for width in [180.0, 300.0, 900.0] {
+			let metrics = metrics(width);
+			let mut ui = simulator(
+				container(
+					column![
+						text("Write report").size(20),
+						text("Notes for this task"),
+						Space::new().height(300),
+						section(&state, target.clone(), &metrics),
+					]
+					.spacing(10),
+				)
+				.padding(12)
+				.into(),
+				Size::new(width, 600.0),
+			);
+			ui.find("New note").unwrap();
+			ui.find("Project notes 29").unwrap();
+			if let Ok(directory) = std::env::var("TIMEPARAGON_NOTE_PREVIEW") {
+				ui.snapshot(&Theme::Light)
+					.unwrap()
+					.matches_image(
+						std::path::Path::new(&directory).join(format!("desktop-{}", width as u32)),
+					)
+					.unwrap();
+			}
+			ui.tap_key(iced::keyboard::key::Named::Escape);
+			assert!(
+				ui.into_messages()
+					.any(|message| matches!(message, Message::Notes(Action::AttachPicker(None))))
+			);
+		}
 	}
 }

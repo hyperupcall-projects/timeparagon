@@ -165,6 +165,7 @@ pub fn update(state: &mut State, action: Action) -> iced::Task<Message> {
 			}
 		}
 		Action::Clock(key) => {
+			state.notes.attach_target = None;
 			state.clock_open = key;
 			state.clock_minutes = false;
 		}

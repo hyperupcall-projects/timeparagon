@@ -60,7 +60,11 @@ Anything else, such as tables or HTML, shows as plain text.
 Notes connect to events, time blocks, tasks and habits.
 
 - Events, time blocks and tasks show their notes in their details panes. A
-  note can be created or connected from there.
+  single **Attach note** button below them opens a picker: **New note** at
+  the top, followed by search and a scrollable list of existing notes. Search
+  matches titles and text; already attached notes are omitted. On desktop the
+  picker opens beside the button like the clock picker; on mobile it opens
+  in a dialog. Choosing an existing note attaches it and closes the picker.
 - A habit's page shows its notes. A note attaches to the habit in
   **More → Habits**, not a calendar event, so it shows on every event series
   connected to that habit.

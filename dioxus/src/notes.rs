@@ -767,6 +767,10 @@ pub fn LinkedNotes(
 	/// already, so it is never left unconnected.
 	#[props(default)]
 	on_created: Option<EventHandler<String>>,
+	/// Existing attachments in an event editor wait for Save.
+	#[props(default)]
+	staged_notes: Vec<(String, bool)>,
+	#[props(default)] on_attach: Option<EventHandler<String>>,
 ) -> Element {
 	let Some(NoteOpening(mut opening)) = try_use_context::<NoteOpening>() else {
 		return rsx! {};
@@ -775,21 +779,25 @@ pub fn LinkedNotes(
 		return rsx! {};
 	};
 	let mut library = store.library;
+	let mut attaching = use_signal(|| false);
+	let mut attach_button = use_signal(|| None::<std::rc::Rc<MountedData>>);
+	let dismiss = use_callback(move |_| {
+		attaching.set(false);
+		if let Some(button) = attach_button.peek().clone() {
+			spawn(async move {
+				let _ = button.set_focus(true).await;
+			});
+		}
+	});
 	let new_target = target.clone();
-	let mut linked = library
+	let new_target_for_attach = target.clone();
+	let linked = library
 		.read()
-		.linked(&target)
+		.search("")
 		.into_iter()
+		.filter(|note| attached(note, &target, former.as_ref(), &staged_notes))
 		.cloned()
 		.collect::<Vec<_>>();
-	if let Some(former) = &former {
-		for note in library.read().linked(former) {
-			if !linked.iter().any(|own| own.id == note.id) {
-				linked.push(note.clone());
-			}
-		}
-		linked.sort_by_key(|note| std::cmp::Reverse(note.modified_ms));
-	}
 	let rows: Vec<Element> = linked
 		.iter()
 		.map(|note| {
@@ -810,18 +818,152 @@ pub fn LinkedNotes(
 	rsx! {
 		div { class: "editor-field",
 			span { class: "editor-label", "Notes" }
-			div { class: "note-cards", {rows.into_iter()} }
+			if !rows.is_empty() {
+				div { class: "note-cards", {rows.into_iter()} }
+			}
 			button {
-				class: "btn small",
-				onclick: move |_| {
-					let id = library.write().create("", vec![new_target.clone()]);
-					store.touched();
-					if let Some(created) = on_created {
-						created.call(id.clone());
-					}
-					opening.set(Some(id));
+				class: "btn small note-attach-button",
+				aria_haspopup: "dialog",
+				aria_expanded: attaching(),
+				onmounted: move |event| attach_button.set(Some(event.data())),
+				onclick: move |_| attaching.set(true),
+				"Attach note"
+			}
+			if attaching() {
+				AttachNoteDialog {
+					store, target, former, staged_notes,
+					on_create: move |_| {
+						attaching.set(false);
+						let id = library.write().create("", vec![new_target.clone()]);
+						store.touched();
+						if let Some(created) = on_created {
+							created.call(id.clone());
+						}
+						opening.set(Some(id));
+					},
+					on_attach: move |id: String| {
+						if let Some(attach) = on_attach {
+							attach.call(id);
+						} else {
+							library.write().connect(&id, new_target_for_attach.clone());
+							store.touched();
+						}
+						dismiss.call(());
+					},
+					on_close: move |_| dismiss.call(()),
+				}
+			}
+		}
+	}
+}
+
+fn attached(
+	note: &notes::Note,
+	target: &Link,
+	former: Option<&Link>,
+	staged: &[(String, bool)],
+) -> bool {
+	staged
+		.iter()
+		.find(|(id, _)| *id == note.id)
+		.map(|(_, connected)| *connected)
+		.unwrap_or_else(|| {
+			note.is_linked(target) || former.is_some_and(|link| note.is_linked(link))
+		})
+}
+
+#[component]
+fn AttachNoteDialog(
+	store: NotesStore,
+	target: Link,
+	former: Option<Link>,
+	staged_notes: Vec<(String, bool)>,
+	on_create: EventHandler<()>,
+	on_attach: EventHandler<String>,
+	on_close: EventHandler<()>,
+) -> Element {
+	let mut query = use_signal(String::new);
+	let library = store.library.read();
+	let choices: Vec<_> = library
+		.search(&query())
+		.into_iter()
+		.filter(|note| !attached(note, &target, former.as_ref(), &staged_notes))
+		.collect();
+	let empty = choices.is_empty();
+	let empty_message = if !query().trim().is_empty() {
+		"No notes match your search."
+	} else if library.notes.is_empty() {
+		"No notes yet. Create your first note."
+	} else {
+		"All notes are already attached."
+	};
+	rsx! {
+		div {
+			class: "modal-backdrop note-attach-backdrop",
+			onclick: move |event| { event.stop_propagation(); on_close.call(()); },
+			onpointerdown: move |event| event.stop_propagation(),
+			onkeydown: move |event| {
+				event.stop_propagation();
+				if event.key() == Key::Escape {
+					event.prevent_default();
+					on_close.call(());
+				}
+			},
+			div {
+				class: "modal note-attach-dialog",
+				role: "dialog", aria_modal: "true", aria_label: "Attach note",
+				onclick: move |event| event.stop_propagation(),
+				onmounted: move |_| {
+					document::eval(r#"
+						const dialog = document.querySelector('.note-attach-dialog');
+						dialog.addEventListener('keydown', event => {
+							if (event.key !== 'Tab') return;
+							const controls = dialog.querySelectorAll('button, input');
+							const first = controls[0], last = controls[controls.length - 1];
+							if (event.shiftKey && document.activeElement === first) {
+								event.preventDefault(); last.focus();
+							} else if (!event.shiftKey && document.activeElement === last) {
+								event.preventDefault(); first.focus();
+							}
+						});
+					"#);
 				},
-				"New note"
+				div { class: "modal-head",
+					h2 { class: "modal-title", "Attach note" }
+					button {
+						class: "modal-close", aria_label: "Close attach note",
+						onclick: move |_| on_close.call(()), "×"
+					}
+				}
+				div { class: "note-attach-controls",
+					button { class: "btn primary", onclick: move |_| on_create.call(()), "New note" }
+					input {
+						class: "client-input", r#type: "search",
+						placeholder: "Search notes", aria_label: "Search notes",
+						value: "{query}",
+						oninput: move |event| query.set(event.value()),
+						onmounted: move |event| async move { let _ = event.set_focus(true).await; },
+					}
+				}
+				div { class: "note-cards note-attach-list",
+					if empty { p { class: "empty-note", role: "status", "{empty_message}" } }
+					for note in choices {
+						{
+							let id = note.id.clone();
+							let style = pastel_css(note.color);
+							let title = note.display_title().to_owned();
+							let preview = markdown::plain(&note.body, 90);
+							rsx! {
+								button {
+									key: "{id}", class: "note-card", style: "{style}",
+									onclick: move |_| on_attach.call(id.clone()),
+									span { class: "note-card-title", "{title}" }
+									if !preview.is_empty() { span { class: "note-card-preview", "{preview}" } }
+								}
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -936,6 +1078,11 @@ mod tests {
 		};
 		let html = render(block, None);
 		assert!(html.contains("Block plan"), "{html}");
+		assert!(html.contains("Attach note"), "{html}");
+		assert!(
+			!html.contains("New note"),
+			"creation lives inside the picker"
+		);
 		assert!(!html.contains("Old task note"), "{html}");
 		let task = Link {
 			id: "7".into(),
@@ -943,6 +1090,129 @@ mod tests {
 		};
 		assert!(!render(task.clone(), None).contains("Old task note"));
 		assert!(render(task, Some(former)).contains("Old task note"));
+	}
+
+	#[test]
+	fn attachment_membership_includes_former_links_and_editor_changes() {
+		let target = Link {
+			kind: LinkKind::Task,
+			occurrence: None,
+			id: "7".into(),
+			title: "Task".into(),
+			day: None,
+		};
+		let former = Link {
+			id: "task:a".into(),
+			..target.clone()
+		};
+		let note = note(vec![former.clone()]);
+		assert!(!attached(&note, &target, None, &[]));
+		assert!(attached(&note, &target, Some(&former), &[]));
+		assert!(!attached(
+			&note,
+			&target,
+			Some(&former),
+			&[(note.id.clone(), false)]
+		));
+		assert!(attached(&note, &target, None, &[(note.id.clone(), true)]));
+	}
+
+	fn attachment_preview() -> Element {
+		let target = Link {
+			kind: LinkKind::Task,
+			occurrence: None,
+			id: "7".into(),
+			title: "Write report".into(),
+			day: None,
+		};
+		let initial_target = target.clone();
+		let (store, staged_notes) = use_hook(move || {
+			let mut library = Library::default();
+			library.create("Already attached", vec![initial_target]);
+			let staged = library.create("Waiting for Save", Vec::new());
+			for n in 0..30 {
+				let id = library.create(&format!("Project notes {n:02}"), Vec::new());
+				library.edit(&id, |note| {
+					note.body = "Research and ideas for the next milestone.".into()
+				});
+			}
+			(
+				NotesStore {
+					library: Signal::new(library),
+					directory: Signal::new(None),
+					fingerprint: Signal::new(None),
+					error: Signal::new(None),
+					edits: Signal::new(0),
+					saved_edits: Signal::new(0),
+				},
+				vec![(staged, true)],
+			)
+		});
+		rsx! {
+			div { class: "app",
+				div { class: "modal-backdrop editor-backdrop",
+					div { class: "modal editor",
+						div { class: "modal-head", h2 { class: "modal-title", "Write report" } }
+						div { class: "modal-body editor-body", span { class: "editor-label", "Notes" } button { class: "btn", "Attach note" } }
+					}
+				}
+				AttachNoteDialog { store, target, former: None, staged_notes, on_create: |_| {}, on_attach: |_| {}, on_close: |_| {} }
+			}
+		}
+	}
+
+	#[test]
+	fn attachment_dialog_lists_all_available_notes_below_creation_and_search() {
+		use dioxus::core::Mutation;
+		use std::{any::Any, rc::Rc};
+		set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+		let mut dom = VirtualDom::new(attachment_preview);
+		let mutations = dom.rebuild_to_vec();
+		let search = mutations
+			.edits
+			.iter()
+			.find_map(|edit| match edit {
+				Mutation::NewEventListener { name, id } if name == "input" => Some(*id),
+				_ => None,
+			})
+			.unwrap();
+		let html = dioxus_ssr::render(&dom);
+		assert!(html.contains("role=\"dialog\""));
+		assert!(html.contains("aria-modal=\"true\""));
+		assert!(html.find("New note").unwrap() < html.find("Search notes").unwrap());
+		assert!(html.find("Search notes").unwrap() < html.find("Project notes").unwrap());
+		assert_eq!(html.matches("note-card-title").count(), 30);
+		assert!(!html.contains("Already attached"));
+		assert!(!html.contains("Waiting for Save"));
+		if let Ok(directory) = std::env::var("TIMEPARAGON_NOTE_PREVIEW") {
+			std::fs::write(std::path::Path::new(&directory).join("mobile.html"), format!(
+				"<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{}</style>{html}",
+				crate::style::STYLESHEET.as_str()
+			)).unwrap();
+		}
+		for (query, expected) in [
+			("PROJECT NOTES 29", 1),
+			("RESEARCH", 30),
+			("no match here", 0),
+		] {
+			let event = dioxus::core::Event::new(
+				Rc::new(PlatformEventData::new(Box::new(SerializedFormData::new(
+					query.into(),
+					Vec::new(),
+				)))) as Rc<dyn Any>,
+				true,
+			);
+			dom.runtime().handle_event("input", event, search);
+			dom.render_immediate_to_vec();
+			let html = dioxus_ssr::render(&dom);
+			assert_eq!(
+				html.matches("note-card-title").count(),
+				expected,
+				"query: {query}"
+			);
+			assert!(html.contains("New note"));
+			assert_eq!(html.contains("No notes match your search."), expected == 0);
+		}
 	}
 
 	#[test]

@@ -191,6 +191,7 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 		}
 		EventMessage::EventOpened(id) => {
 			state.clock_open = None;
+			state.notes.attach_target = None;
 			let id = calendar::deadline::source_id(&id).to_owned();
 			if let Some(task) = state.calendar.event(&id)
 				&& task.task_ref().is_some()
@@ -307,6 +308,7 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 		}
 		EventMessage::EventClosed => {
 			state.clock_open = None;
+			state.notes.attach_target = None;
 			state.calendar.open_event = None;
 			state.travel.open = None;
 			if state.timeblocking.block.is_none() && state.timeblocking.focus.is_none() {

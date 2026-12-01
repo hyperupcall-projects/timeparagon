@@ -2259,6 +2259,48 @@ textarea {
 
 .note-card-title {
     font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.note-attach-button {
+    align-self: flex-start;
+}
+
+.note-attach-backdrop {
+    z-index: 90;
+    align-items: center;
+    padding: 16px;
+}
+
+.note-attach-dialog {
+    width: min(400px, 100%);
+    max-height: min(600px, 85dvh);
+}
+
+.note-attach-controls {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+}
+
+.note-attach-list {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 12px 12px;
+}
+
+.note-attach-list .note-card {
+    flex: none;
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.note-attach-dialog button:focus-visible {
+    outline: 2px solid var(--on-card);
+    outline-offset: -3px;
 }
 
 .note-card-preview,

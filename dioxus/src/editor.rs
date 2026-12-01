@@ -1277,6 +1277,8 @@ fn EventEditor(
 						target,
 						former: crate::notes::former_target_of(&source_event, &context.settings),
 						on_created: move |id: String| draft.write().stage_note(&id, true),
+						staged_notes: values.notes.clone(),
+						on_attach: move |id: String| draft.write().stage_note(&id, true),
 					}
 				}
 				if habit && !new {

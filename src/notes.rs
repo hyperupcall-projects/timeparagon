@@ -52,6 +52,9 @@ pub struct Store {
 	pub color_menu: Option<String>,
 	/// Finds something to connect the open note to.
 	pub connect_query: String,
+	/// The details section whose attachment picker is open.
+	pub attach_target: Option<Link>,
+	pub attach_query: String,
 	/// Deleting the open note is waiting for confirmation.
 	pub confirm_delete: bool,
 	/// Where the back button goes when a note was opened from elsewhere.
@@ -76,6 +79,8 @@ impl Default for Store {
 			query: String::new(),
 			color_menu: None,
 			connect_query: String::new(),
+			attach_target: None,
+			attach_query: String::new(),
 			confirm_delete: false,
 			return_to: None,
 			saving: false,
@@ -255,6 +260,8 @@ pub enum Action {
 	TitleChanged(String),
 	Edited(text_editor::Action),
 	QueryChanged(String),
+	AttachPicker(Option<Link>),
+	AttachQueryChanged(String),
 	ColorMenuToggled(String),
 	ColorChosen(String, Pastel),
 	ConnectQueryChanged(String),
@@ -325,6 +332,8 @@ fn open(state: &mut State, id: String) -> Task<Message> {
 	state.notes.open = Some(id);
 	state.notes.load_editor();
 	state.notes.color_menu = None;
+	state.notes.attach_target = None;
+	state.notes.attach_query.clear();
 	if state.screen == Screen::Notes {
 		Task::none()
 	} else {
@@ -418,6 +427,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			if let Some(draft) = &mut state.calendar.edit_draft {
 				draft.stage_note(&id, connect);
 			}
+			state.notes.attach_target = None;
 			Task::none()
 		}
 		Action::Open(id) => open(state, id),
@@ -457,6 +467,20 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			state.notes.query = query;
 			Task::none()
 		}
+		Action::AttachPicker(target) => {
+			state.notes.attach_target = target;
+			state.notes.attach_query.clear();
+			state.clock_open = None;
+			if state.notes.attach_target.is_some() {
+				iced::widget::operation::focus(iced::widget::Id::new("attach-note-search"))
+			} else {
+				Task::none()
+			}
+		}
+		Action::AttachQueryChanged(query) => {
+			state.notes.attach_query = query;
+			Task::none()
+		}
 		Action::ColorMenuToggled(id) => {
 			let store = &mut state.notes;
 			store.color_menu = (store.color_menu.as_deref() != Some(&id)).then_some(id);
@@ -482,6 +506,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		Action::Connect(id, link) => {
 			state.notes.library.connect(&id, link);
 			state.notes.connect_query.clear();
+			state.notes.attach_target = None;
 			state.notes.touched();
 			Task::none()
 		}

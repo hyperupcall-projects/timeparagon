@@ -75,6 +75,7 @@ pub(super) fn update(state: &mut State, message: NavigationMessage) -> Task<Mess
 
 /// Change sidebar content without changing the planning range.
 pub(super) fn select_screen(state: &mut State, screen: Screen) -> Task<Message> {
+	state.notes.attach_target = None;
 	state.view_layout_input = None;
 	// Choosing a destination puts any popup away.
 	state.popup = None;
