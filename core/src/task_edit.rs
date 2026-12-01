@@ -44,6 +44,18 @@ pub fn schedule_range(
 	Ok((start, end))
 }
 
+/// The end time that keeps a task's length when its start moves to `moved`,
+/// all as `HH:MM`. A length past midnight wraps round the clock.
+pub fn end_keeping_length(start: &str, end: &str, moved: &str) -> Option<String> {
+	const DAY: i64 = 24 * 60;
+	let minutes = |clock: &str| {
+		calendar::parse_clock(clock).map(|(hour, minute)| i64::from(hour) * 60 + i64::from(minute))
+	};
+	let length = (minutes(end)? - minutes(start)?).rem_euclid(DAY);
+	let total = (minutes(moved)? + length).rem_euclid(DAY);
+	Some(format!("{:02}:{:02}", total / 60, total % 60))
+}
+
 /// What a task still needs before it can leave the Inbox, if anything.
 pub fn triage_error(task: &Event, required: &TriageRequirements) -> Option<String> {
 	let metadata = metadata(task);

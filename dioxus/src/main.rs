@@ -24,12 +24,14 @@ mod notes;
 mod people;
 mod plan;
 mod reminders;
+mod repeat;
 mod schedule;
 mod scratch;
 mod search;
 mod setup;
 mod sleep;
 mod style;
+mod time_span;
 mod travel;
 mod warnings;
 #[cfg(any(target_os = "android", test))]

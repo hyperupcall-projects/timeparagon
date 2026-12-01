@@ -8,44 +8,74 @@
 //! A sheet stays open while a write is running, so the result always has
 //! somewhere to land. Closing during one waits for it to finish.
 
-use chrono::NaiveDate;
 use dioxus::prelude::*;
 use timeparagon_core::calendar::event_options::{
 	Action as OptionAction, Availability, EventOptions, Method, Unit, Visibility,
 };
-use timeparagon_core::calendar::first_day::FirstDayOfWeek;
 use timeparagon_core::calendar::meeting;
 use timeparagon_core::calendar::{self, EditDraft, Event, SaveScope};
 use timeparagon_core::config::{CalendarSettings, Config, ProjectsSettings};
 use timeparagon_core::places::{self, Found, Place, PlaceSettings};
-use timeparagon_core::recurrence::{self, EndKind, MonthlyMode, RepeatMode, Rule};
+use timeparagon_core::recurrence;
 use timeparagon_core::task_edit::{self, Change};
 use timeparagon_core::timeblocking as tb;
 
 use crate::css_color;
 use crate::day::{self, AssignedTask, EditContext, TaskFields, TimeBlock};
+use crate::repeat::RepeatEditor;
+use crate::time_span::{self, AllDay, DateChip, Length, TimeChip, TimeSpan};
 use timeparagon_core::calendar::colors::on_color;
-
-const NTH_LABELS: [(i8, &str); 6] = [
-	(1, "First"),
-	(2, "Second"),
-	(3, "Third"),
-	(4, "Fourth"),
-	(5, "Fifth"),
-	(-1, "Last"),
-];
 
 const NO_PROJECT_COLOR: &str = "#9a9a9e";
 
-/// Shared visual grouping for every editor except sleep.
+/// Shared visual grouping for every editor. The sections every item has are
+/// headed by the same icons as on the desktop.
 #[component]
 fn FormSection(title: &'static str, children: Element) -> Element {
 	rsx! {
 		section { class: "editor-section", aria_label: title,
-			h3 { class: "editor-section-title", "{title}" }
+			h3 { class: "editor-section-title",
+				{section_icon(title)}
+				"{title}"
+			}
 			{children}
 		}
 	}
+}
+
+/// The line icon beside a section's title, drawn in the title's color:
+/// a calendar page, an "i" in a circle, a folder, or two people.
+fn section_icon(title: &str) -> Option<Element> {
+	let shape = match title {
+		"Occurrence" => rsx! {
+			rect { x: "3", y: "4", width: "18", height: "17", rx: "2.5" }
+			path { d: "M8 2v4M16 2v4M3 10h18" }
+		},
+		"Information" => rsx! {
+			circle { cx: "12", cy: "12", r: "9.5" }
+			path { d: "M12 11v5.5" }
+			circle { cx: "12", cy: "7.6", r: "1.3", fill: "currentColor", stroke: "none" }
+		},
+		"Organization" => rsx! {
+			path { d: "M4.5 4H8.6L10.6 6.5H19.5Q21.5 6.5 21.5 8.5V18Q21.5 20 19.5 20H4.5Q2.5 20 2.5 18V6Q2.5 4 4.5 4Z" }
+		},
+		"Meeting" => rsx! {
+			circle { cx: "9", cy: "7.5", r: "3.5" }
+			path { d: "M2.5 20V19Q2.5 15 6.5 15H11.5Q15.5 15 15.5 19V20" }
+			path { d: "M15.5 4.2Q18.2 4.9 18.2 7.5Q18.2 10.1 15.5 10.8M18.5 15.2Q21.5 16 21.5 19V20" }
+		},
+		_ => return None,
+	};
+	Some(rsx! {
+		svg {
+			class: "section-icon",
+			view_box: "0 0 24 24",
+			fill: "none", stroke: "currentColor", stroke_width: "2",
+			stroke_linecap: "round", stroke_linejoin: "round",
+			"aria-hidden": "true", "focusable": "false",
+			{shape}
+		}
+	})
 }
 
 /// Runs a blocking write off the UI thread.
@@ -261,7 +291,6 @@ fn TaskEditor(
 			}
 		});
 	});
-	let mut editing_due_time = use_signal(|| false);
 	let timed_deadline =
 		calendar::deadline::get(&event).is_some_and(|deadline| deadline.time.is_some());
 	let mut editing_deadline_time = use_signal(move || timed_deadline);
@@ -371,6 +400,17 @@ fn TaskEditor(
 	let metadata = tb::metadata(&current);
 	let values = fields();
 	let is_busy = busy();
+	let dated = !values.date.trim().is_empty();
+	// Without a day, or for all of it, a task has no clock times.
+	let timed = dated && !current.all_day;
+	let clock_minutes = |text: &str| {
+		calendar::parse_clock(text).map(|(hour, minute)| i64::from(hour * 60 + minute))
+	};
+	// Where the task starts in its day, and how long it lasts.
+	let due_length = clock_minutes(&values.start)
+		.zip(clock_minutes(&values.end))
+		.filter(|(start, end)| timed && end > start)
+		.map(|(start, end)| (start, end - start));
 	let status = tb::task_status(&current);
 	let source = day::source_label(&current, &context);
 	let color = css_color(current.display_color(&context.settings, &context.calendars));
@@ -416,7 +456,7 @@ fn TaskEditor(
 					},
 				}
 			}
-			FormSection { title: "Scheduling",
+			FormSection { title: "Occurrence",
 				if tb::is_follower(&current) {
 					p { class: "hint",
 						"Repeats with its time block, on the block's days and at its time. Change it from the time block."
@@ -428,67 +468,85 @@ fn TaskEditor(
 						"Stop from this day"
 					}
 				} else {
+					// Each pick is saved as it is made, like the desktop's. Times
+					// only mean something once there is a day to put them on.
 					Field { label: "Due Date",
-						input {
-							class: "client-input",
-							r#type: "date",
-							disabled: is_busy,
-							value: "{values.date}",
-							oninput: move |event| fields.write().date = event.value(),
-						}
-						button {
-							class: "btn primary editor-wide",
-							disabled: is_busy,
-							onclick: move |_| submit(fields.peek().day_change()),
-							"Schedule Day"
-						}
-						div { class: "editor-row",
-							button {
-								class: "btn editor-grow",
-								disabled: is_busy,
-								onclick: move |_| editing_due_time.toggle(),
-								"Schedule Time"
-							}
-							button {
-								class: "btn editor-grow",
-								disabled: is_busy,
-								onclick: move |_| submit(fields.peek().day_change()),
-								"Reset Time"
-							}
-						}
-						if editing_due_time() {
-							div { class: "editor-row",
-								input {
-									class: "client-input",
-									r#type: "time",
-									aria_label: "Start time",
+						TimeSpan {
+							all_day: dated.then(|| rsx! {
+								AllDay {
+									on: current.all_day,
 									disabled: is_busy,
-									value: "{values.start}",
-									oninput: move |event| fields.write().start = event.value(),
+									on_toggle: move |all_day: bool| {
+										let estimate = tb::metadata(&task.peek()).minutes;
+										let fields = fields.peek();
+										submit(if all_day { fields.day_change() } else { fields.time_change(estimate) });
+									},
 								}
-								if metadata.minutes == 0 {
-									input {
-										class: "client-input",
-										r#type: "time",
-										aria_label: "End time",
+							}),
+							start_label: "Start",
+							start: rsx! {
+								DateChip {
+									value: values.date.clone(),
+									label: "Due date",
+									disabled: is_busy,
+									on_change: move |value: String| {
+										fields.write().date = value;
+										let estimate = tb::metadata(&task.peek()).minutes;
+										let fields = fields.peek();
+										submit(if timed && !fields.date.is_empty() { fields.time_change(estimate) } else { fields.day_change() });
+									},
+								}
+								if timed {
+									TimeChip {
+										value: values.start.clone(),
+										label: "Start time",
+										format: context.time_format,
 										disabled: is_busy,
-										value: "{values.end}",
-										oninput: move |event| fields.write().end = event.value(),
+										on_change: move |value: String| {
+											{
+												let mut fields = fields.write();
+												if let Some(end) = task_edit::end_keeping_length(&fields.start, &fields.end, &value) {
+													fields.end = end;
+												}
+												fields.start = value;
+											}
+											let estimate = tb::metadata(&task.peek()).minutes;
+											submit(fields.peek().time_change(estimate));
+										},
 									}
 								}
-							}
-							if metadata.minutes > 0 {
-								p { class: "hint", "Lasts {day::duration_label(metadata.minutes)}, its estimate." }
-							}
-							button {
-								class: "btn primary editor-wide",
-								disabled: is_busy,
-								onclick: move |_| {
-									let estimate = tb::metadata(&task.peek()).minutes;
-									submit(fields.peek().time_change(estimate));
-								},
-								"Save time"
-							}
+							},
+							length: due_length.map(|(start, length)| if metadata.minutes > 0 {
+								// The estimate sets how long it lasts.
+								rsx! { p { class: "hint", "Lasts {day::duration_label(metadata.minutes)}, its estimate." } }
+							} else {
+								rsx! {
+									Length {
+										minutes: length,
+										// A task starts and ends on its one day.
+										longest: Some(24 * 60 - 1 - start),
+										disabled: is_busy,
+										on_change: move |length: i64| {
+											let end = start + length;
+											fields.write().end = format!("{:02}:{:02}", end / 60, end % 60);
+											submit(fields.peek().time_change(0));
+										},
+									}
+								}
+							}),
+							end_label: timed.then_some("End"),
+							end: timed.then(|| rsx! {
+								TimeChip {
+									value: values.end.clone(),
+									label: "End time",
+									format: context.time_format,
+									disabled: is_busy || metadata.minutes > 0,
+									on_change: move |value: String| {
+										fields.write().end = value;
+										submit(fields.peek().time_change(0));
+									},
+								}
+							}),
 						}
 					}
 					if current.is_calendar_task() {
@@ -1196,57 +1254,73 @@ fn EventEditor(
 					oninput: move |event| draft.write().title = event.value(),
 				}
 			}
-			FormSection { title: "Scheduling",
+			FormSection { title: "Occurrence",
 				if assigned {
 					p { class: "hint", "Scheduled by its time block. Change it from the time block." }
 				}
-				Field { label: "Start Time",
-					div { class: "editor-row",
-						input {
-							class: "client-input",
-							r#type: "date",
-							aria_label: "Start date",
+				TimeSpan {
+					// Habits and time blocks are always timed, so only a plain
+					// event can be switched to whole days.
+					all_day: (!habit && !block).then(|| rsx! {
+						AllDay {
+							on: values.all_day,
 							disabled: is_busy || assigned,
-							value: "{values.date_text}",
-							oninput: move |event| draft.write().set_date_text(event.value()),
+							on_toggle: move |all_day| draft.write().set_all_day(all_day),
 						}
-						input {
-							class: "client-input",
-							r#type: "time",
-							aria_label: "Start time",
+					}),
+					start_label: "Start",
+					start: rsx! {
+						DateChip {
+							value: values.date_text.clone(),
+							label: "Start date",
 							disabled: is_busy || assigned,
-							value: "{values.start_text}",
-							oninput: move |event| {
-								let mut draft = draft.write();
-								draft.set_start_text(event.value());
-								draft.all_day = false;
-							},
+							on_change: move |value| draft.write().set_date_text(value),
 						}
-					}
-				}
-				Field { label: "End Time",
-					div { class: "editor-row",
-						input {
-							class: "client-input",
-							r#type: "date",
-							aria_label: "End date",
+						if !values.all_day {
+							TimeChip {
+								value: values.start_text.clone(),
+								label: "Start time",
+								format: context.time_format,
+								disabled: is_busy || assigned,
+								on_change: move |value| {
+									let mut draft = draft.write();
+									draft.set_start_text(value);
+									draft.all_day = false;
+								},
+							}
+						}
+					},
+					length: (!values.all_day).then(|| rsx! {
+						Length {
+							minutes: (values.end - values.start).num_minutes(),
 							disabled: is_busy || assigned,
-							value: "{values.end_date_text}",
-							oninput: move |event| draft.write().set_end_date_text(event.value()),
+							on_change: move |minutes| draft.write().set_duration(minutes),
 						}
-						input {
-							class: "client-input",
-							r#type: "time",
-							aria_label: "End time",
+					}),
+					// An all-day end date is the last day covered, not Google's
+					// exclusive end.
+					end_label: "End",
+					end: rsx! {
+						DateChip {
+							value: values.end_date_text.clone(),
+							label: "End date",
 							disabled: is_busy || assigned,
-							value: "{values.end_text}",
-							oninput: move |event| {
-								let mut draft = draft.write();
-								draft.set_end_text(event.value());
-								draft.all_day = false;
-							},
+							on_change: move |value| draft.write().set_end_date_text(value),
 						}
-					}
+						if !values.all_day {
+							TimeChip {
+								value: values.end_text.clone(),
+								label: "End time",
+								format: context.time_format,
+								disabled: is_busy || assigned,
+								on_change: move |value| {
+									let mut draft = draft.write();
+									draft.set_end_text(value);
+									draft.all_day = false;
+								},
+							}
+						}
+					},
 				}
 				RepeatEditor {
 					rule: values.rule.clone(),
@@ -1723,26 +1797,41 @@ fn SleepEditor(
 				p { class: "editor-error", role: "alert", "{message}" }
 			}
 			p { class: "editor-value", "{summary}" }
-			FormSection { title: "Scheduling",
-				Field { label: "Bedtime",
-					input {
-						class: "client-input",
-						r#type: "time",
-						aria_label: "Bedtime",
-						disabled: is_busy,
-						value: "{values.start_text}",
-						oninput: move |event| draft.write().set_start_text(event.value()),
-					}
-				}
-				Field { label: "Wake-up time",
-					input {
-						class: "client-input",
-						r#type: "time",
-						aria_label: "Wake-up time",
-						disabled: is_busy,
-						value: "{values.end_text}",
-						oninput: move |event| draft.write().set_end_text(event.value()),
-					}
+			// The days follow from the times, so they are shown rather than
+			// chosen.
+			FormSection { title: "Occurrence",
+				TimeSpan {
+					start_label: "Bedtime",
+					start: rsx! {
+						span { class: "span-day", "{time_span::day_caption(values.start.date_naive())}" }
+						TimeChip {
+							value: values.start_text.clone(),
+							label: "Bedtime",
+							format: time_format,
+							disabled: is_busy,
+							on_change: move |value| draft.write().set_start_text(value),
+						}
+					},
+					length: rsx! {
+						Length {
+							minutes: (values.end - values.start).num_minutes(),
+							// The clocks alone have to place the night within a day.
+							longest: 24 * 60 - calendar::span::STEP_MINUTES,
+							disabled: is_busy,
+							on_change: move |minutes| draft.write().set_duration(minutes),
+						}
+					},
+					end_label: "Wake-up",
+					end: rsx! {
+						span { class: "span-day", "{time_span::day_caption(values.end.date_naive())}" }
+						TimeChip {
+							value: values.end_text.clone(),
+							label: "Wake-up time",
+							format: time_format,
+							disabled: is_busy,
+							on_change: move |value| draft.write().set_end_text(value),
+						}
+					},
 				}
 			}
 			FormSection { title: "Actual sleep",
@@ -2473,214 +2562,6 @@ fn LocationField(
 	}
 }
 
-/// A small row of choices where the current one looks selected.
-#[component]
-fn Choice(label: String, selected: bool, busy: bool, onclick: EventHandler<()>) -> Element {
-	rsx! {
-		button {
-			class: if selected { "btn small primary" } else { "btn small" },
-			aria_pressed: selected.to_string(),
-			disabled: busy,
-			onclick: move |_| onclick.call(()),
-			"{label}"
-		}
-	}
-}
-
-/// The weekdays in the order the week shows them, each with its Monday-first
-/// index into the rule.
-fn weekday_choices(first_day: FirstDayOfWeek) -> impl Iterator<Item = (usize, &'static str)> {
-	first_day
-		.weekdays()
-		.into_iter()
-		.map(|day| day.num_days_from_monday() as usize)
-		.zip(first_day.short_labels())
-}
-
-/// The repeat controls: the same words and choices as the iced editors.
-#[component]
-fn RepeatEditor(
-	rule: Rule,
-	anchor: NaiveDate,
-	first_day: FirstDayOfWeek,
-	busy: bool,
-	on_action: EventHandler<recurrence::Action>,
-) -> Element {
-	use recurrence::Action;
-	let mode = rule.repeat;
-	let summary = rule.summary(anchor);
-
-	rsx! {
-		Field { label: "Repeat",
-			div { class: "editor-wrap",
-				for choice in RepeatMode::SIMPLE {
-					Choice {
-						key: "{choice.label()}",
-						label: choice.label(),
-						selected: mode == choice,
-						busy,
-						onclick: move |_| on_action.call(Action::Repeat(choice)),
-					}
-				}
-			}
-			p { class: "hint", "{summary}" }
-			if mode == RepeatMode::Custom {
-				p { class: "hint",
-					"This item has a custom schedule that the simple editor cannot show. You can keep it as it is, or replace it with a simple schedule."
-				}
-				button {
-					class: "btn editor-wide",
-					disabled: busy,
-					onclick: move |_| on_action.call(Action::SimpleRepeat),
-					"Use a simple schedule"
-				}
-			} else if mode != RepeatMode::Never {
-				if mode != RepeatMode::Weekdays {
-					div { class: "editor-inline",
-						"Every"
-						input {
-							class: "client-input editor-short",
-							r#type: "number",
-							inputmode: "numeric",
-							min: "1",
-							aria_label: "Repeat interval",
-							disabled: busy,
-							value: "{rule.interval}",
-							oninput: move |event| on_action.call(Action::Interval(event.value())),
-						}
-						"{mode.unit()}"
-					}
-				}
-				if mode == RepeatMode::Weekly {
-					span { class: "editor-label", "On" }
-					div { class: "editor-wrap",
-						for (index, day) in weekday_choices(first_day) {
-							Choice {
-								key: "{day}",
-								label: day,
-								selected: rule.weekdays.get(index).copied().unwrap_or(false),
-								busy,
-								onclick: move |_| on_action.call(Action::ToggleWeekday(index)),
-							}
-						}
-					}
-				}
-				if mode == RepeatMode::Monthly {
-					div { class: "editor-wrap",
-						for (label, choice) in [
-							("Day of the month", MonthlyMode::Day),
-							("Weekday", MonthlyMode::NthWeekday),
-							("Last day", MonthlyMode::LastDay),
-						] {
-							Choice {
-								key: "{label}",
-								label,
-								selected: rule.monthly == choice,
-								busy,
-								onclick: move |_| on_action.call(Action::MonthlyMode(choice)),
-							}
-						}
-					}
-					match rule.monthly {
-						MonthlyMode::Day => rsx! {
-							div { class: "editor-inline",
-								"On day"
-								input {
-									class: "client-input editor-short",
-									r#type: "number",
-									inputmode: "numeric",
-									min: "1",
-									max: "31",
-									aria_label: "Day of the month",
-									disabled: busy,
-									value: "{rule.monthly_day}",
-									oninput: move |event| on_action.call(Action::MonthlyDay(event.value())),
-								}
-								"of the month"
-							}
-						},
-						MonthlyMode::NthWeekday => rsx! {
-							div { class: "editor-wrap",
-								for (nth, name) in NTH_LABELS {
-									Choice {
-										key: "{name}",
-										label: name,
-										selected: rule.monthly_nth == nth,
-										busy,
-										onclick: move |_| on_action.call(Action::MonthlyNth(nth)),
-									}
-								}
-							}
-							div { class: "editor-wrap",
-								for (index, day) in weekday_choices(first_day) {
-									Choice {
-										key: "{day}",
-										label: day,
-										selected: recurrence::WEEKDAYS[index] == rule.monthly_weekday,
-										busy,
-										onclick: move |_| on_action.call(Action::MonthlyWeekday(recurrence::WEEKDAYS[index])),
-									}
-								}
-							}
-						},
-						MonthlyMode::LastDay => rsx! {
-							p { class: "hint", "On the last day of each month." }
-						},
-					}
-				}
-				if mode == RepeatMode::Yearly {
-					p { class: "hint", "Once a year on the day it starts." }
-				}
-				span { class: "editor-label", "Ends" }
-				div { class: "editor-wrap",
-					for (label, choice) in [
-						("Never", EndKind::Never),
-						("On date", EndKind::OnDate),
-						("After", EndKind::After),
-					] {
-						Choice {
-							key: "{label}",
-							label,
-							selected: rule.ends == choice,
-							busy,
-							onclick: move |_| on_action.call(Action::Ends(choice)),
-						}
-					}
-				}
-				if rule.ends == EndKind::OnDate {
-					div { class: "editor-inline",
-						"Last day"
-						input {
-							class: "client-input",
-							r#type: "date",
-							aria_label: "Last day",
-							disabled: busy,
-							value: "{rule.until}",
-							oninput: move |event| on_action.call(Action::Until(event.value())),
-						}
-					}
-				}
-				if rule.ends == EndKind::After {
-					div { class: "editor-inline",
-						"For"
-						input {
-							class: "client-input editor-short",
-							r#type: "number",
-							inputmode: "numeric",
-							min: "1",
-							aria_label: "Number of repeats",
-							disabled: busy,
-							value: "{rule.count}",
-							oninput: move |event| on_action.call(Action::Count(event.value())),
-						}
-						"repeats"
-					}
-				}
-			}
-		}
-	}
-}
-
 /// The default reminder switch followed by additional notification rows.
 #[component]
 fn NotificationsEditor(
@@ -3056,6 +2937,58 @@ mod tests {
 	}
 
 	#[test]
+	fn a_tasks_due_date_uses_the_same_rail_as_an_event() {
+		// A task due on a day has its day and the all-day switch, no times.
+		let html = render(task());
+		assert_offers(
+			&html,
+			&[
+				">Due Date<",
+				"role=\"switch\" aria-checked=\"true\"",
+				">Start<",
+				"aria-label=\"Due date\"",
+			],
+		);
+		for gone in ["aria-label=\"Start time\"", ">End<", "Save time"] {
+			assert!(!html.contains(gone), "{gone}");
+		}
+
+		// A timed one with an estimate lasts as long as its estimate.
+		let mut timed = task();
+		timed.all_day = false;
+		timed.end = timed.start + Duration::minutes(45);
+		let html = render(timed.clone());
+		assert_offers(
+			&html,
+			&[
+				"aria-label=\"Start time\"",
+				"Lasts 45m, its estimate.",
+				">End<",
+				"aria-label=\"End time\" disabled=true",
+			],
+		);
+		assert!(!html.contains("aria-label=\"Length\""));
+
+		// Without one, its length is stepped.
+		timed.details.task_data.as_mut().unwrap().metadata.minutes = 0;
+		let html = render(timed);
+		assert_offers(&html, &["aria-label=\"Length\"", ">45 min<"]);
+		assert!(!html.contains("aria-label=\"End time\" disabled"));
+
+		// An undated task has only its day to choose.
+		let mut undated = task();
+		undated.start = tb::UNDATED
+			.and_hms_opt(0, 0, 0)
+			.unwrap()
+			.and_local_timezone(Local)
+			.unwrap();
+		undated.end = undated.start + Duration::days(1);
+		let html = render(undated);
+		assert_offers(&html, &[">Choose date<"]);
+		assert!(!html.contains(">All day<"));
+	}
+
+	#[test]
 	fn a_task_offers_all_of_its_metadata_and_actions() {
 		let html = render(task());
 		assert_offers(
@@ -3087,20 +3020,6 @@ mod tests {
 	}
 
 	#[test]
-	fn weekday_choices_start_on_the_first_day_and_keep_their_rule_index() {
-		let choices: Vec<_> = weekday_choices(FirstDayOfWeek::Sunday).collect();
-		assert_eq!(choices[0], (6, "Sun"));
-		assert_eq!(choices[1], (0, "Mon"));
-		let choices: Vec<_> = weekday_choices(FirstDayOfWeek::Saturday).collect();
-		assert_eq!(choices[0], (5, "Sat"));
-		assert_eq!(choices[6], (4, "Fri"));
-		assert_eq!(
-			weekday_choices(FirstDayOfWeek::Monday).next(),
-			Some((0, "Mon"))
-		);
-	}
-
-	#[test]
 	fn an_event_offers_every_field_with_plain_save_and_delete() {
 		let mut meeting = event("m1", "work", "Standup");
 		meeting.details.organizer = "boss@example.com".into();
@@ -3113,10 +3032,7 @@ mod tests {
 				">Event<",
 				"Standup",
 				"Projects",
-				"Start Time",
-				"End Time",
 				"Repeat",
-				"Does not repeat",
 				"Labels",
 				"Location",
 				"Notifications",
@@ -3129,8 +3045,46 @@ mod tests {
 			],
 		);
 		assert!(!html.contains("Save current event"));
+		// The start and end on one rail, with the length between them and
+		// the all-day switch above, then the repeat switch.
+		let occurrence = html
+			.split("aria-label=\"Occurrence\"")
+			.nth(1)
+			.unwrap()
+			.split("</section>")
+			.next()
+			.unwrap();
+		let fields: Vec<_> = [
+			"section-icon",
+			">All day<",
+			"span-rail span-start span-joined",
+			">Start<",
+			">Oct. 26<",
+			"aria-label=\"Start date\"",
+			">9:00 AM<",
+			"aria-label=\"Start time\"",
+			"aria-label=\"Length\"",
+			">1 hr<",
+			"span-rail span-end",
+			">End<",
+			"aria-label=\"End date\"",
+			">10:00 AM<",
+			"aria-label=\"End time\"",
+			">Repeat<",
+		]
+		.into_iter()
+		.map(|text| {
+			occurrence
+				.find(text)
+				.unwrap_or_else(|| panic!("missing {text}"))
+		})
+		.collect();
+		assert!(fields.windows(2).all(|pair| pair[0] < pair[1]));
+		// Picking a day or time opens Android's own picker.
+		assert_eq!(occurrence.matches("type=\"date\"").count(), 2);
+		assert_eq!(occurrence.matches("type=\"time\"").count(), 2);
 		let sections: Vec<_> = [
-			"Scheduling",
+			"Occurrence",
 			"Information",
 			"Organization",
 			"Meeting",
@@ -3156,6 +3110,30 @@ mod tests {
 		assert!(fields.windows(2).all(|pair| pair[0] < pair[1]));
 		assert_eq!(other.matches("role=\"switch\"").count(), 2);
 		assert_eq!(other.matches("class=\"editor-reminder-info\"").count(), 2);
+		// Every section but Other has its icon.
+		assert_eq!(html.matches("class=\"section-icon\"").count(), 4);
+		assert!(!other.contains("section-icon"));
+	}
+
+	#[test]
+	fn an_all_day_event_has_days_but_no_times_or_length() {
+		let mut holiday = event("m1", "work", "Holiday");
+		holiday.all_day = true;
+		holiday.end = holiday.start + Duration::days(2);
+		let html = render(holiday);
+		assert_offers(
+			&html,
+			&[
+				"role=\"switch\" aria-checked=\"true\"",
+				">All day<",
+				"aria-label=\"Start date\"",
+				// The last day covered, not Google's exclusive end.
+				"aria-label=\"End date\" value=\"2026-10-27\"",
+			],
+		);
+		for gone in ["aria-label=\"Start time\"", "aria-label=\"Length\""] {
+			assert!(!html.contains(gone), "{gone}");
+		}
 	}
 
 	#[test]
@@ -3181,8 +3159,8 @@ mod tests {
 				"kind-chip",
 				">Habit<",
 				"Mark as done",
-				"Start Time",
-				"End Time",
+				">Start<",
+				">End<",
 				"aria-label=\"Start date\"",
 				"aria-label=\"Start time\"",
 				"aria-label=\"End date\"",
@@ -3191,7 +3169,7 @@ mod tests {
 			],
 		);
 		let scheduling = |html: &str| {
-			html.split("aria-label=\"Scheduling\"")
+			html.split("aria-label=\"Occurrence\"")
 				.nth(1)
 				.unwrap()
 				.split("</section>")
@@ -3200,6 +3178,8 @@ mod tests {
 				.to_owned()
 		};
 		assert_eq!(scheduling(&html), scheduling(&event_html));
+		// A habit is always timed.
+		assert!(!html.contains(">All day<"));
 	}
 
 	#[test]
@@ -3220,8 +3200,8 @@ mod tests {
 			&html,
 			&[
 				">Habit<",
-				"Start Time",
-				"End Time",
+				">Start<",
+				">End<",
 				"Mark as done",
 				"Repeat",
 				"Scheduled by its time block",
@@ -3251,10 +3231,13 @@ mod tests {
 				"kind-chip",
 				">Time Block<",
 				"Deep work",
-				"End Time",
+				">End<",
+				"aria-label=\"Length\"",
 				">Save<",
 			],
 		);
+		// A time block is always timed.
+		assert!(!html.contains(">All day<"));
 	}
 
 	#[test]
@@ -3320,14 +3303,20 @@ mod tests {
 			&[
 				">Sleep<",
 				"kind-chip",
-				"Scheduling",
-				"Bedtime",
-				"Wake-up time",
+				"aria-label=\"Occurrence\"",
+				">Bedtime<",
+				">Oct. 26<",
+				"aria-label=\"Length\"",
+				">Wake-up<",
+				"aria-label=\"Wake-up time\"",
 				"Actual sleep",
 				"Wake up at",
 				"Save sleep",
 			],
 		);
+		// Its days follow from its times, so only the times are picked.
+		assert!(!html.contains("type=\"date\""));
+		assert_eq!(html.matches("span-native\" type=\"time\"").count(), 2);
 	}
 }
 

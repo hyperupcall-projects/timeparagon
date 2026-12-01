@@ -4,6 +4,7 @@ use crate::calendar::{self, Event};
 use crate::timeblocking::event;
 use chrono::NaiveDate;
 use iced::Task;
+pub(crate) use timeparagon_core::task_edit::end_keeping_length;
 use timeparagon_core::task_edit::{self, Change, clean_label};
 use timeparagon_core::timeblocking::{Priority, UNDATED, is_block, metadata};
 
@@ -439,17 +440,6 @@ fn due_change(state: &mut State, timed: bool) -> Option<Change> {
 	change
 		.map_err(|error| state.calendar.error = Some(error))
 		.ok()
-}
-
-/// The end time that keeps a task's length when its start moves to `moved`.
-pub(crate) fn end_keeping_length(start: &str, end: &str, moved: &str) -> Option<String> {
-	const DAY: i64 = 24 * 60;
-	let minutes = |clock: &str| {
-		calendar::parse_clock(clock).map(|(hour, minute)| i64::from(hour) * 60 + i64::from(minute))
-	};
-	let length = (minutes(end)? - minutes(start)?).rem_euclid(DAY);
-	let total = (minutes(moved)? + length).rem_euclid(DAY);
-	Some(format!("{:02}:{:02}", total / 60, total % 60))
 }
 
 #[derive(Debug, Default, Clone)]
