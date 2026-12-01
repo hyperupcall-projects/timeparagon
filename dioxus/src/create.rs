@@ -671,6 +671,11 @@ fn TaskDetails(
 	projects: ProjectsSettings,
 	disabled: bool,
 ) -> Element {
+	let project_choices: Vec<_> = projects
+		.sorted()
+		.into_iter()
+		.map(|project| (project.id, projects.project_path(project)))
+		.collect();
 	rsx! {
 		details { class:"ai-task-details", open: !draft().due.is_empty() || !draft().deadline.is_empty() || draft().metadata != Default::default(),
 			summary {"Task details"}
@@ -686,8 +691,8 @@ fn TaskDetails(
 				label {"Estimate (minutes)" input {class:"client-input",r#type:"number",min:0,max:10080,value:"{draft().metadata.minutes}",disabled,oninput:move |event| {if let Ok(value) = event.value().parse::<u32>() {draft.write().metadata.minutes = value.min(10080);}}}}
 			}
 			label {"Labels" input {class:"client-input",r#type:"text",value:draft().metadata.labels.join(", "),disabled,onchange:move |event|draft.write().metadata.labels = event.value().split(',').map(str::trim).filter(|v|!v.is_empty()).map(str::to_owned).collect()}}
-			for project in projects.items {
-				label {class:"sheet-check",input {r#type:"checkbox",disabled,checked:draft().metadata.projects.contains(&project.id),onchange:move |event:FormEvent| {let mut d=draft.write();d.metadata.projects.retain(|p|*p != project.id);if event.checked() {d.metadata.projects.push(project.id);}}},"{project.name}"}
+			for (id, name) in project_choices {
+				label {class:"sheet-check",input {r#type:"checkbox",disabled,checked:draft().metadata.projects.contains(&id),onchange:move |event:FormEvent| {let mut d=draft.write();d.metadata.projects.retain(|p|*p != id);if event.checked() {d.metadata.projects.push(id);}}},"{name}"}
 			}
 		}
 	}

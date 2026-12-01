@@ -793,7 +793,9 @@ fn project_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Eleme
 						.color()
 						.unwrap_or(Color::from_rgb8(0x9a, 0x9a, 0x9e))
 				),
-				text(&project.name).size(metrics.label()).width(Fill),
+				text(state.config.projects.project_path(project))
+					.size(metrics.label())
+					.width(Fill),
 				remove,
 			]
 			.spacing(6)
@@ -841,7 +843,8 @@ fn project_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Eleme
 			.sorted()
 			.into_iter()
 			.filter(|project| !projects.contains(&project.id))
-			.filter(|project| query.is_empty() || project.name.to_lowercase().contains(&query))
+			.map(|project| (project, state.config.projects.project_path(project)))
+			.filter(|(_, name)| name.to_lowercase().contains(&query))
 			.collect();
 
 		if available.is_empty() {
@@ -856,8 +859,8 @@ fn project_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Eleme
 			);
 		}
 
-		for project in available {
-			let mut add = button(text(&project.name).size(metrics.label()).width(Fill))
+		for (project, name) in available {
+			let mut add = button(text(name).size(metrics.label()).width(Fill))
 				.width(Fill)
 				.style(crate::ui::controls::ghost);
 			if !busy {

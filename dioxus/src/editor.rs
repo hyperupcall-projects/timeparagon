@@ -2326,8 +2326,14 @@ pub(crate) fn ProjectsField(
 		.sorted()
 		.into_iter()
 		.filter(|project| !selected.contains(&project.id))
-		.filter(|project| project.name.to_lowercase().contains(&needle))
-		.map(|project| (project.id, project.name.clone(), color(Some(project))))
+		.map(|project| {
+			(
+				project.id,
+				projects.project_path(project),
+				color(Some(project)),
+			)
+		})
+		.filter(|(_, name, _)| name.to_lowercase().contains(&needle))
 		.collect();
 	let none_message = if projects.items.is_empty() {
 		"Create a project in the desktop app first"
@@ -2345,7 +2351,7 @@ pub(crate) fn ProjectsField(
 			for id in selected.iter().copied() {
 				{
 					let project = projects.get(id);
-					let name = project.map_or_else(|| format!("Removed project ({id})"), |project| project.name.clone());
+					let name = project.map_or_else(|| format!("Removed project ({id})"), |project| projects.project_path(project));
 					let dot = color(project);
 					rsx! {
 						div { key: "{id}", class: "editor-item",
@@ -3078,7 +3084,7 @@ mod tests {
 				"Write report",
 				"Description",
 				"Projects",
-				"Work",
+				"Personal/Work",
 				"Estimate",
 				"value=\"45\"",
 				"Due Date",

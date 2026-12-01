@@ -865,7 +865,7 @@ pub(super) fn event_projects<'a>(
 	for id in &selection.ids {
 		let project = state.config.projects.get(*id);
 		let name = project
-			.map(|p| p.name.clone())
+			.map(|p| state.config.projects.project_path(p))
 			.unwrap_or_else(|| format!("Removed project ({id})"));
 		let color = project
 			.and_then(|p| p.color())
@@ -911,7 +911,8 @@ pub(super) fn event_projects<'a>(
 			.sorted()
 			.into_iter()
 			.filter(|p| !selection.ids.contains(&p.id))
-			.filter(|p| p.name.to_lowercase().contains(&query))
+			.map(|p| (p, state.config.projects.project_path(p)))
+			.filter(|(_, name)| name.to_lowercase().contains(&query))
 			.collect();
 		if available.is_empty() {
 			content = content.push(
@@ -927,7 +928,7 @@ pub(super) fn event_projects<'a>(
 			);
 		}
 		let mut choices = column![].spacing(4);
-		for project in available {
+		for (project, name) in available {
 			choices = choices.push(
 				row![
 					color_circle(
@@ -935,7 +936,7 @@ pub(super) fn event_projects<'a>(
 							.color()
 							.unwrap_or(Color::from_rgb8(0x9a, 0x9a, 0x9e))
 					),
-					button(text(&project.name).size(metrics.label()).width(Fill))
+					button(text(name).size(metrics.label()).width(Fill))
 						.width(Fill)
 						.on_press(message(Action::Add(project.id)))
 						.style(crate::ui::controls::ghost),

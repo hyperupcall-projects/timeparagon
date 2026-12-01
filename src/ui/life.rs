@@ -2171,7 +2171,7 @@ fn objective_projects<'a>(
 				button(
 					row![
 						color_circle(project.color().unwrap_or(NO_COLOR)),
-						text(&project.name)
+						text(projects.project_path(project))
 							.size(size)
 							.wrapping(text::Wrapping::WordOrGlyph)
 							.width(Fill),
@@ -2199,7 +2199,7 @@ fn objective_projects<'a>(
 		.filter(|project| !objective.projects.contains(&project.id))
 		.map(|project| Choice {
 			id: project.id,
-			name: project.name.clone(),
+			name: projects.project_path(project),
 		})
 		.collect();
 	if !options.is_empty() {

@@ -1808,9 +1808,9 @@ fn the_task_editor_sets_project_and_priority_and_offers_a_location() -> Result<(
 	drop(ui);
 	state.task_editor_mut().project_query = "calc".into();
 	let mut ui = render(&state, size);
-	assert!(ui.find("School/Calculus").is_ok());
-	assert!(ui.find("School/Homework").is_err());
-	let _ = ui.click("School/Calculus")?;
+	assert!(ui.find("Personal/School/Calculus").is_ok());
+	assert!(ui.find("Personal/School/Homework").is_err());
+	let _ = ui.click("Personal/School/Calculus")?;
 	assert!(ui.into_messages().any(|message| matches!(message,
         Message::TaskEditor(timeparagon::task_editor::Action::ProjectAdd(id, 3)) if id == "task:backlog")));
 
@@ -1852,6 +1852,8 @@ fn the_task_editor_sets_project_and_priority_and_offers_a_location() -> Result<(
 		(metadata.projects, metadata.priority),
 		(vec![2], Some(Priority::P2))
 	);
+	let mut ui = render(&state, size);
+	assert!(ui.find("Personal/School/Homework").is_ok());
 	Ok(())
 }
 

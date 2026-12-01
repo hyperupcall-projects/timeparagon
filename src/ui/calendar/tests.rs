@@ -147,11 +147,21 @@ fn the_new_event_popup_cancels_from_a_full_width_button() {
 
 #[test]
 fn event_project_picker_searches_and_emits_assignment_actions() {
-	let state = State::blank();
+	let mut state = State::blank();
+	let area = state.config.projects.add_area("The Boring Stuff".into());
+	let project = state
+		.config
+		.projects
+		.items
+		.iter_mut()
+		.find(|p| p.name == "Work")
+		.unwrap();
+	project.area = Some(area);
+	let id = project.id;
 	let metrics = Metrics::of(Size::new(300.0, 800.0));
 	let selection = calendar::projects::Selection {
 		open: true,
-		query: "work".into(),
+		query: "BORING".into(),
 		..Default::default()
 	};
 	let mut ui = iced_test::Simulator::with_size(
@@ -161,16 +171,8 @@ fn event_project_picker_searches_and_emits_assignment_actions() {
 			Message::EventEdit(EventEditMessage::EventEditProjects(v0))
 		}),
 	);
-	assert!(ui.find("Personal").is_err());
-	ui.click("Work").unwrap();
-	let id = state
-		.config
-		.projects
-		.items
-		.iter()
-		.find(|p| p.name == "Work")
-		.unwrap()
-		.id;
+	assert!(ui.find("Personal/Personal").is_err());
+	ui.click("The Boring Stuff/Work").unwrap();
 	assert!(ui.into_messages().any(|m| matches!(m,
         Message::EventEdit(EventEditMessage::EventEditProjects(calendar::projects::Action::Add(value))) if value == id)));
 }

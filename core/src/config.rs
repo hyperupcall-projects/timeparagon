@@ -542,6 +542,14 @@ impl ProjectsSettings {
 		self.items.iter().find(|project| project.id == id)
 	}
 
+	/// A project label qualified by its life area, including any project subpath.
+	pub fn project_path(&self, project: &Project) -> String {
+		let area = self
+			.area(self.resolve_area(project.area))
+			.map_or("Personal", |area| area.name.as_str());
+		format!("{area}/{}", project.name)
+	}
+
 	/// Tidies `input` into a project name and checks that no other project
 	/// (`except` is the one being renamed) already has it.
 	///
