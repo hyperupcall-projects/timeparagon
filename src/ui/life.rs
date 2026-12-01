@@ -1393,14 +1393,31 @@ fn goal_panel<'a>(
 	let id = goal.id;
 	let score = score_of(state);
 
-	let why = controls::text_input("Why does this matter to you?", &goal.why)
-		.on_input(move |why| msg(Action::GoalWhy(id, why)))
+	// Each box is at least three lines tall, and grows with what is written.
+	let three_lines = 3.0 * size * 1.3 + 10.0;
+	let summary = controls::text_editor(&open.goal_summary)
+		.placeholder("What reaching it looks like")
+		.on_action(|action| msg(Action::GoalSummaryEdited(action)))
 		.size(size)
-		.width(Fill);
-	let description = controls::text_input("What reaching it looks like", &goal.description)
-		.on_input(move |description| msg(Action::GoalDescription(id, description)))
+		.min_height(three_lines);
+	let why = controls::text_editor(&open.goal_why)
+		.placeholder("Why does this matter to you?")
+		.on_action(|action| msg(Action::GoalWhyEdited(action)))
 		.size(size)
-		.width(Fill);
+		.min_height(three_lines);
+
+	let statuses: Vec<_> = Status::ALL
+		.into_iter()
+		.map(|status| Choice {
+			id: status,
+			name: status.label().to_owned(),
+		})
+		.collect();
+	let current = statuses.iter().find(|c| c.id == goal.status).cloned();
+	let status_picker = controls::pick_list(statuses, current, move |to: Choice<Status>| {
+		msg(Action::GoalStatus(id, to.id))
+	})
+	.text_size(size - 1.0);
 
 	let mut page = column![
 		panel_title(
@@ -1416,19 +1433,24 @@ fn goal_panel<'a>(
 			None,
 			metrics,
 		),
-		segmented(
-			&Status::ALL,
-			goal.status,
-			Status::label,
-			move |status| msg(Action::GoalStatus(id, status)),
-			size,
-		),
+		label("Summary", metrics),
+		summary,
 		label("Why it matters", metrics),
 		why,
-		label("Description", metrics),
-		description,
-		label("Progress, from its objectives", metrics),
-		progress_line(area.goal_progress(goal, &score), area_color(area), metrics),
+		gap(),
+		heading("Progress", None, metrics),
+		row![
+			status_picker,
+			container(progress_line(
+				area.goal_progress(goal, &score),
+				area_color(area),
+				metrics
+			))
+			.width(Fill),
+		]
+		.spacing(10)
+		.align_y(Alignment::Center),
+		label("Worked out from its objectives.", metrics),
 	]
 	.spacing(metrics.spacing)
 	.width(Fill);
@@ -1436,7 +1458,7 @@ fn goal_panel<'a>(
 	let objectives: Vec<_> = area.objectives_of(id).collect();
 	let has_objectives = !objectives.is_empty();
 	page = page.push(gap());
-	page = page.push(heading("Objectives", Some(objectives.len()), metrics));
+	page = page.push(heading("Objectives", None, metrics));
 	page = page.push(label(
 		"How will you reach it? Make each objective specific and measurable, with a date.",
 		metrics,

@@ -183,6 +183,9 @@ pub struct Open {
 	pub name_error: Option<String>,
 	pub vision: text_editor::Content,
 	pub vision_mode: VisionMode,
+	/// A goal's summary (its description) and why it matters, as written.
+	pub goal_summary: text_editor::Content,
+	pub goal_why: text_editor::Content,
 	/// The goal typed into an area's page.
 	pub new_goal: String,
 	/// The objective typed into a goal's page.
@@ -220,6 +223,8 @@ impl Open {
 			name_error: None,
 			vision: text_editor::Content::new(),
 			vision_mode: VisionMode::View,
+			goal_summary: text_editor::Content::new(),
+			goal_why: text_editor::Content::new(),
 			new_goal: String::new(),
 			new_objective: String::new(),
 			new_project: String::new(),
@@ -264,7 +269,12 @@ impl Open {
 						.unwrap_or_default();
 				}
 			}
-			Selection::Goal(_) => {}
+			Selection::Goal(id) => {
+				if let Some((_, goal)) = projects.find_goal(id) {
+					open.goal_summary = text_editor::Content::with_text(&goal.description);
+					open.goal_why = text_editor::Content::with_text(&goal.why);
+				}
+			}
 		}
 		open
 	}
@@ -342,8 +352,10 @@ pub enum Action {
 
 	// A goal.
 	GoalName(u64, String),
-	GoalDescription(u64, String),
-	GoalWhy(u64, String),
+	/// The summary box on the open goal's page was typed into.
+	GoalSummaryEdited(text_editor::Action),
+	/// The why-it-matters box on the open goal's page was typed into.
+	GoalWhyEdited(text_editor::Action),
 	GoalStatus(u64, Status),
 	/// The objective box on a goal's page changed.
 	NewObjective(String),
@@ -792,10 +804,12 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		}
 
 		Action::GoalName(goal, name) => edit_goal(state, goal, |goal| goal.name = name),
-		Action::GoalDescription(goal, description) => {
-			edit_goal(state, goal, |goal| goal.description = description)
-		}
-		Action::GoalWhy(goal, why) => edit_goal(state, goal, |goal| goal.why = why),
+		Action::GoalSummaryEdited(action) => edit_goal_text(state, action, |open| {
+			(&mut open.goal_summary, |goal, text| goal.description = text)
+		}),
+		Action::GoalWhyEdited(action) => edit_goal_text(state, action, |open| {
+			(&mut open.goal_why, |goal, text| goal.why = text)
+		}),
 		Action::GoalStatus(goal, status) => edit_goal(state, goal, |goal| goal.status = status),
 
 		Action::NewObjective(name) => {
@@ -1164,6 +1178,34 @@ fn edit_goal(
 	queue_save(state)
 }
 
+/// Types into one of the open goal's boxes, picked by `field`, and saves
+/// what it then holds into the goal.
+fn edit_goal_text(
+	state: &mut State,
+	action: text_editor::Action,
+	field: impl FnOnce(
+		&mut Open,
+	) -> (
+		&mut text_editor::Content,
+		fn(&mut crate::config::Goal, String),
+	),
+) -> Task<Message> {
+	let Some(open) = &mut state.life.open else {
+		return Task::none();
+	};
+	let Selection::Goal(id) = open.selection else {
+		return Task::none();
+	};
+	let is_edit = action.is_edit();
+	let (content, save) = field(open);
+	content.perform(action);
+	if !is_edit {
+		return Task::none();
+	}
+	let text = content.text();
+	edit_goal(state, id, |goal| save(goal, text))
+}
+
 fn edit_objective(
 	state: &mut State,
 	objective: u64,
@@ -1434,8 +1476,15 @@ mod tests {
 		assert!(state.life.open.as_ref().unwrap().new_goal.is_empty());
 
 		let _ = update(&mut state, Action::GoalName(goal, "Run a half".into()));
-		let _ = update(&mut state, Action::GoalDescription(goal, "By June".into()));
-		let _ = update(&mut state, Action::GoalWhy(goal, "Feel strong".into()));
+		let _ = update(&mut state, Action::Open(Selection::Goal(goal)));
+		let type_into = |state: &mut State, words: &str, edited: fn(_) -> Action| {
+			for c in words.chars() {
+				let insert = text_editor::Action::Edit(text_editor::Edit::Insert(c));
+				let _ = update(state, edited(insert));
+			}
+		};
+		type_into(&mut state, "By June", Action::GoalSummaryEdited);
+		type_into(&mut state, "Feel strong", Action::GoalWhyEdited);
 		let _ = update(&mut state, Action::GoalStatus(goal, Status::Done));
 		let saved = &state.config.projects.area(PERSONAL_AREA).unwrap().goals[0];
 		assert_eq!(
