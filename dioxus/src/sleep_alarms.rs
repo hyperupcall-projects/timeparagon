@@ -275,7 +275,7 @@ pub fn Permissions() -> Element {
 	let state = info();
 	let ready = alarm_access_ready(&state);
 	rsx! {
-		p { class: "hint", "Allow notifications, Alarms & reminders, and Do Not Disturb access so sleep alarms can ring with the app closed and the phone asleep. Keep Alarms allowed in every Do Not Disturb or bedtime mode you use." }
+		p { class: "hint", "Allow notifications, Alarms & reminders, and Modes access so sleep alarms can ring with the app closed and the phone asleep. Modes access lets TimeParagon check and adjust Do Not Disturb so your alarms can ring through it. Keep Alarms allowed in every Do Not Disturb or bedtime mode you use." }
 		AlarmPermissionStatus { state }
 		button { class: "btn", r#type: "button", onclick: move |_| request_permission(),
 			if ready { "Check alarm permissions" } else { "Allow sleep alarms" }
@@ -306,7 +306,7 @@ fn AlarmPermissionStatus(state: crate::reminders::DeviceInfo) -> Element {
 		if state.notifications_enabled == Some(false) { p { class: "error-text", "Notifications are off. Allow them to see and stop ringing alarms." } }
 		if state.exact_alarms_enabled == Some(false) { p { class: "error-text", "Alarms & reminders access is off. Sleep alarms will not be scheduled until it is allowed." } }
 		if state.alarm_channel_enabled == Some(false) { p { class: "error-text", "The Sleep Alarms notification channel is off. Enable it in Android notification settings." } }
-		if state.alarm_dnd_access != Some(true) { p { class: "error-text", "Allow Do Not Disturb access so TimeParagon can check and enable alarm interruptions." } }
+		if state.alarm_dnd_access != Some(true) { p { class: "error-text", "Allow Modes access so TimeParagon can let sleep alarms ring through Do Not Disturb." } }
 		if state.alarm_dnd_allowed == Some(false) { p { class: "error-text", "Do Not Disturb is configured to silence alarms. Allow Alarms in Android’s Do Not Disturb or Modes settings, including bedtime modes." } }
 		if state.alarm_dnd_access == Some(true) && state.alarm_dnd_allowed.is_none() { p { class: "error-text", "Android could not confirm whether Do Not Disturb allows alarms. Check its Alarms setting and test an alarm." } }
 		if state.alarm_volume_audible == Some(false) { p { class: "error-text", "Your phone’s alarm volume is zero. Turn it up in Android sound settings to hear sleep alarms." } }
@@ -410,7 +410,7 @@ fn AlarmHeading() -> Element {
 				p {
 					"Alarm settings sync between devices. Alarms ring on your phone and follow your sleep schedule or current sleep target. "
 					"Stopping a morning alarm records your wake-up time and cancels later alarms that night. "
-					"Volume is relative to your phone’s alarm volume. Allow Do Not Disturb access and keep Alarms allowed in every mode you use. Test with that mode on."
+					"Volume is relative to your phone’s alarm volume. Allow Modes access so alarms can ring through Do Not Disturb, and keep Alarms allowed in every mode you use. Test with that mode on."
 				}
 			}
 		}

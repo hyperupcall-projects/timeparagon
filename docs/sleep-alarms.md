@@ -46,7 +46,8 @@ night's sleep start do not record a wake-up.
 Test alarms and unattended timeouts do not record wake-up times. Unattended
 ringing stops after ten minutes.
 Playback uses Android's alarm audio stream, so silent/vibrate ringer modes
-do not silence it. Grant **Do Not Disturb access** and keep **Alarms** allowed
+do not silence it. Grant **Modes access** (access to Do Not Disturb, so
+alarms can ring through it) and keep **Alarms** allowed
 in every DND, bedtime or other mode you use. During the alarm-access flow,
 TimeParagon enables alarm interruptions where Android permits it and requests
 DND bypass for the ringing notification. Other interruption categories and
@@ -71,7 +72,7 @@ at most once for that wake-up date, even after a clock edit or reboot.
 ## Permissions and background delivery
 
 Setup's **Notifications** page includes **Sleep alarm access**. Press **Allow
-sleep alarms** to grant notification access, **Do Not Disturb access** and,
+sleep alarms** to grant notification access, **Modes access** and,
 where required, **Alarms & reminders** access. Adding or re-enabling an alarm automatically checks for
 missing access and opens Android's permission prompt or system settings as
 needed. Existing grants are retained. A ready status requires confirmed DND
