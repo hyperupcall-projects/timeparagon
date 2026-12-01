@@ -177,6 +177,8 @@ pub(super) struct DayCanvas {
 	/// The span, in minutes into this day, selected by the open new-event
 	/// draft. It stays highlighted after the pointer is released.
 	pub(super) selection: Option<(i32, i32)>,
+	/// Keep the block being planned outlined when the pointer moves to its panel.
+	pub(super) planned_block: Option<String>,
 	pub(super) external_drag: bool,
 	/// The task in the air as it would be placed on this day if let go now.
 	pub(super) drop_preview: Option<Block>,
@@ -729,6 +731,25 @@ impl canvas::Program<Message> for DayCanvas {
 		}
 		self.draw_needle(&mut overlay);
 		self.draw_alarms(&mut overlay, cursor.position_in(bounds));
+		let hover = if !self.alarm_mode
+			&& state.create().is_none()
+			&& self.selection.is_none()
+			&& drag.is_none()
+			&& !self.external_drag
+		{
+			self.hover_at(cursor.position_in(bounds), bounds.width)
+		} else {
+			None
+		};
+		if let Some(index) = self
+			.blocks
+			.iter()
+			.position(|block| self.planned_block.as_deref() == Some(block.id.as_str()))
+			&& dragging != Some(index)
+			&& !matches!(hover, Some(HoverTarget::Event(hovered, _)) if hovered == index)
+		{
+			self.draw_hover(&mut overlay, HoverTarget::Event(index, HoverPart::Body));
+		}
 		if self.alarm_mode {
 			if let Some(point) = cursor.position_in(bounds) {
 				self.draw_alarm_cursor(&mut overlay, point);
@@ -740,9 +761,7 @@ impl canvas::Program<Message> for DayCanvas {
 			self.draw_create(&mut overlay, theme, start, end);
 		} else if let Some(drag) = drag {
 			self.draw_drag(&mut overlay, &drag);
-		} else if !self.external_drag
-			&& let Some(target) = self.hover_at(cursor.position_in(bounds), bounds.width)
-		{
+		} else if let Some(target) = hover {
 			self.draw_hover(&mut overlay, target);
 		}
 

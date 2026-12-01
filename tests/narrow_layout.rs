@@ -1562,7 +1562,7 @@ fn planning_a_time_block_opens_a_panel_and_keeps_it_open_when_switching_blocks()
 }
 
 #[test]
-fn time_block_actions_share_one_row_and_delete_requires_confirmation() -> Result<(), Error> {
+fn time_block_actions_follow_task_lists_and_delete_requires_confirmation() -> Result<(), Error> {
 	use timeparagon::timeblocking::Action;
 	let mut state = timeblocking_state();
 	let _ = app::update(
@@ -1572,10 +1572,14 @@ fn time_block_actions_share_one_row_and_delete_requires_confirmation() -> Result
 
 	for width in [500.0, 660.0] {
 		let mut ui = render(&state, Size::new(width, 720.0));
+		let habits = ui.find("Available habits")?.bounds();
+		let add = ui.find("Add task")?.bounds();
 		let delete = ui.find("Delete")?.bounds();
 		let close = ui.find("Close")?.bounds();
-		assert_eq!(delete.y, close.y);
-		assert!(delete.x + delete.width <= close.x);
+		assert!(habits.y + habits.height < add.y);
+		assert!(add.y + add.height < delete.y);
+		assert!(delete.y + delete.height < close.y);
+		assert_eq!(delete.x, close.x);
 		assert!(close.x + close.width <= width);
 		let _ = ui.click("Delete")?;
 		assert!(ui.into_messages().any(|message| matches!(
@@ -1984,14 +1988,14 @@ fn the_planned_tasks_box_opens_a_task_field_and_accepts_a_drop() -> Result<(), E
 		Message::TimeBlocking(Action::AvailableAll(true)),
 	);
 	let mut ui = render(&state, Size::new(900.0, 900.0));
-	let _ = ui.click("+")?;
+	let _ = ui.click("Add task")?;
 	assert!(
 		ui.into_messages()
 			.any(|message| matches!(message, Message::TimeBlocking(Action::OpenTodo)))
 	);
 
 	let mut ui = render(&state, Size::new(900.0, 900.0));
-	let slot = ui.find("+")?;
+	let slot = ui.find("Add task")?;
 	let task = ui.find("Research outline")?;
 	let start = task.bounds().center();
 	let end = slot.bounds().center();

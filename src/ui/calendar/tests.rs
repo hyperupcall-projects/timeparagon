@@ -1178,6 +1178,69 @@ fn task_visibility_keeps_time_block_actions_in_place() {
 }
 
 #[test]
+fn a_planned_time_block_keeps_its_hover_outline_until_closed() {
+	use crate::timeblocking::{self as tb, Action};
+	fn render(state: &State) -> iced_test::Simulator<'_, Message> {
+		let metrics = Metrics::of(Size::new(600.0, 240.0));
+		let now = calendar::at_clock(state.calendar.day, 12, 0);
+		iced_test::Simulator::with_size(
+			Default::default(),
+			metrics.size,
+			day_canvas(state, &metrics, now, state.calendar.day, false),
+		)
+	}
+	let mut state = State::blank();
+	let mut snapshot = calendar::sample_snapshot();
+	snapshot.events.retain(|event| event.id == "standup");
+	let block = &mut snapshot.events[0];
+	block.start = calendar::at_clock(snapshot.day, 1, 0);
+	block.end = block.start + chrono::Duration::hours(1);
+	state.config.calendar.app_calendar = Some(block.calendar_id.clone());
+	state.calendar = calendar::Store::with_snapshot(snapshot);
+	state.calendar.hour_height = 60.0;
+	let images = tempfile::tempdir().unwrap();
+	let plain_image = images.path().join("plain.png");
+	let hover_image = images.path().join("hover.png");
+	let mut ui = render(&state);
+	ui.snapshot(&Theme::Light)
+		.unwrap()
+		.matches_image(&plain_image)
+		.unwrap();
+	ui.point_at(Point::new(120.0, 90.0));
+	let hovered = ui.snapshot(&Theme::Light).unwrap();
+	assert!(!hovered.matches_image(&plain_image).unwrap());
+	hovered.matches_image(&hover_image).unwrap();
+	drop(ui);
+
+	let _ = tb::update(&mut state, Action::Plan("standup".into()));
+	let mut ui = render(&state);
+	assert!(
+		ui.snapshot(&Theme::Light)
+			.unwrap()
+			.matches_image(&hover_image)
+			.unwrap()
+	);
+	// Pointing at the planned block must not paint the same outline twice.
+	ui.point_at(Point::new(120.0, 90.0));
+	assert!(
+		ui.snapshot(&Theme::Light)
+			.unwrap()
+			.matches_image(&hover_image)
+			.unwrap()
+	);
+	drop(ui);
+
+	let _ = tb::update(&mut state, Action::Close);
+	assert!(
+		render(&state)
+			.snapshot(&Theme::Light)
+			.unwrap()
+			.matches_image(&plain_image)
+			.unwrap()
+	);
+}
+
+#[test]
 fn time_block_regions_dispatch_different_actions() {
 	// (x fraction, y fraction, expected: 0 = focus, 1 = plan, 2 = details)
 	for (width, columns, x, y, expected) in [
@@ -1366,6 +1429,7 @@ fn canvas_with_one_block() -> DayCanvas {
 		day: chrono::NaiveDate::from_ymd_opt(2026, 10, 1).unwrap(),
 		can_create: true,
 		selection: None,
+		planned_block: None,
 		external_drag: false,
 		drop_preview: None,
 		drop_block: None,

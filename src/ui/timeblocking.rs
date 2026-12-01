@@ -1177,11 +1177,6 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		.width(Fill)
 		.on_press(msg(Action::Close))
 		.style(crate::ui::controls::secondary);
-	let actions: Element<'a, Message> = if compact_weekly {
-		column![delete, close].spacing(metrics.spacing).into()
-	} else {
-		row![delete, close].spacing(metrics.spacing).into()
-	};
 	let mut body = column![
 		super::calendar::titled(
 			state,
@@ -1190,24 +1185,12 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			Some(color_picker),
 			metrics
 		),
-		text({
-			let (start, end) = crate::calendar::time_format::range_parts(
-				block.start,
-				block.end,
-				state.config.appearance.time_format,
-			);
-			format!("{} · {start}–{end}", block.start.format("%a, %b %-d"))
-		})
-		.size(metrics.label())
-		.style(text::secondary),
-		actions,
-		super::controls::section_heading("Planned Tasks", Some(tasks.len()), 16.0),
+		super::controls::section_heading("Planned Tasks", None, 16.0),
 	]
 	.spacing(10);
 	if tb::block_repeats(block) {
 		body = body.push(repeat_choice(state, metrics));
 	}
-	body = body.push(planned_slot(state, &block_id, metrics));
 	if let Some(target) = crate::notes::target_of(state, block) {
 		body = body.push(super::notes::section(state, target, metrics));
 	}
@@ -1249,11 +1232,14 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			card
 		});
 	}
-	body = body.push(super::controls::section_heading(
-		"Available tasks",
-		None,
-		16.0,
-	));
+	body = body.push(
+		container(super::controls::section_heading(
+			"Available tasks",
+			None,
+			16.0,
+		))
+		.padding(iced::Padding::ZERO.top(12)),
+	);
 	body = body.push(
 		row![
 			text("All tasks").size(metrics.label()).width(Fill),
@@ -1315,9 +1301,14 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			body = body.push(row![task_row(state, task, metrics, false), add]);
 		}
 	}
-	body = body.push(available_habits(state, block, metrics));
+	body = body
+		.push(
+			container(available_habits(state, block, metrics)).padding(iced::Padding::ZERO.top(12)),
+		)
+		.push(planned_slot(state, &block_id, metrics))
+		.push(column![delete, close].spacing(metrics.spacing));
 	// A release anywhere on the panel assigns the dragged task, including on the
-	// plus box. A release on a task row is captured first and reorders instead.
+	// add-task box. A release on a task row is captured first and reorders instead.
 	mouse_area(
 		container(crate::ui::controls::scrollable(body))
 			.padding(16)
@@ -1416,24 +1407,22 @@ fn available_habits<'a>(
 /// a time block either repeats with the block or is a one-off.
 fn repeat_choice<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let repeat = !state.timeblocking.one_off;
-	column![
-		row![
-			text("Repeat with this block")
+	row![
+		super::controls::with_info(
+			text("Link task frequency with time block")
 				.size(metrics.label())
 				.width(Fill),
-			crate::ui::controls::toggler(repeat).on_toggle(|repeat| msg(Action::OneOff(!repeat))),
-		]
-		.spacing(8)
-		.align_y(iced::Center),
-		text(if repeat {
-			"Tasks added here come back every time the block does."
-		} else {
-			"Tasks added here are for this day only."
-		})
-		.size(metrics.label() - 1.0)
-		.style(text::secondary),
+			if repeat {
+				"Tasks added here come back every time the block does."
+			} else {
+				"Tasks added here are for this day only."
+			},
+			metrics.label(),
+		),
+		crate::ui::controls::toggler(repeat).on_toggle(|repeat| msg(Action::OneOff(!repeat))),
 	]
-	.spacing(2)
+	.spacing(8)
+	.align_y(iced::Center)
 	.into()
 }
 
@@ -1492,23 +1481,22 @@ fn item_note<'a>(
 	.into()
 }
 
-/// The planned-tasks box. The plus sits in the middle until it is clicked,
-/// which opens a field that creates a Google Task in this block. Dropping a
-/// task on the box assigns it without opening the field.
+/// The add-task box below the task lists. Clicking it opens a field that
+/// creates a Google Task in this block. Dropping a task on the box assigns
+/// it without opening the field.
 fn planned_slot<'a>(state: &'a State, block_id: &str, metrics: &Metrics) -> Element<'a, Message> {
 	let adding = state.task_operations.busy.adding_todo();
 	let open = state.timeblocking.todo_open || adding || state.timeblocking.todo_error.is_some();
 	let dragging = state.timeblocking.dragging.is_some();
-	let plus = container(text("+").size(28)).center_x(Fill);
 	if !open {
-		return button(plus.center_y(Length::Fixed(72.0)))
-			.padding(0)
+		return button(text("Add task").size(metrics.label()).center().width(Fill))
+			.padding(10)
 			.width(Fill)
 			.on_press(msg(Action::OpenTodo))
 			.style(move |theme: &iced::Theme, status| add_slot_style(theme, status, dragging))
 			.into();
 	}
-	container(column![plus, todo_editor(state, block_id, metrics)].spacing(8))
+	container(todo_editor(state, block_id, metrics))
 		.padding(10)
 		.width(Fill)
 		.style(move |theme: &iced::Theme| add_slot_container(theme, dragging))
@@ -2013,7 +2001,7 @@ mod tests {
 				size,
 				panel(&state, &metrics),
 			);
-			assert!(ui.find("Repeat with this block").is_err());
+			assert!(ui.find("Link task frequency with time block").is_err());
 		}
 		state
 			.calendar
@@ -2038,7 +2026,7 @@ mod tests {
 			size,
 			panel(&state, &metrics),
 		);
-		assert!(ui.find("Repeat with this block").is_ok());
+		assert!(ui.find("Link task frequency with time block").is_ok());
 		assert!(ui.find("↻ Repeats with this block").is_ok());
 		let _ = ui.click("Stop from this day").unwrap();
 		assert!(ui.into_messages().any(|message| matches!(

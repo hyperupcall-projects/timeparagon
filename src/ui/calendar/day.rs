@@ -282,6 +282,7 @@ pub(super) fn day_canvas<'a>(
 		day,
 		can_create,
 		selection,
+		planned_block: state.timeblocking.block.clone(),
 		external_drag: state.timeblocking.dragging.is_some(),
 		drop_preview,
 		drop_block,
