@@ -1,4 +1,5 @@
-//! Shared dialogs use the floating editor; task creation stays in the sidebar.
+//! Shared dialogs use the floating editor; task creation stays in the sidebar
+//! and Focus in the main window's day timeline.
 use iced::{Size, window};
 use iced_test::{Simulator, core::Settings};
 use timeparagon::{
@@ -81,7 +82,13 @@ fn shared_popups_render_in_exactly_one_window() {
 				Size::new(480.0, 900.0),
 				app::view(&state, window),
 			);
-			let expected = if kind == "task" { !expected } else { expected };
+			// Task creation stays in the sidebar, and Focus in the main
+			// window's day timeline.
+			let expected = if matches!(kind, "task" | "focus") {
+				!expected
+			} else {
+				expected
+			};
 			assert_eq!(ui.find(label).is_ok(), expected, "{kind}: {window:?}");
 		}
 		state.editor_window = None;

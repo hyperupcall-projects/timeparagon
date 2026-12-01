@@ -1365,7 +1365,17 @@ fn picker_dot_picks_today_and_title_names_the_month() -> Result<(), Error> {
 		ui.find(timeparagon::calendar::month_heading(date(1)))
 			.is_ok()
 	);
-	let _ = ui.click("●")?;
+	// The header has its own Today button with the same id; the picker's
+	// comes after it.
+	let today_id = iced::widget::Id::new("calendar-step-today");
+	let mut seen = 0;
+	let _ = ui.click(move |candidate: iced_test::selector::Candidate<'_>| {
+		if candidate.id() != Some(&today_id) {
+			return None;
+		}
+		seen += 1;
+		(seen == 2).then(|| iced_test::selector::Target::from(candidate))
+	})?;
 	let today = timeparagon::calendar::day_at(
 		timeparagon::clock::now(),
 		state.config.calendar.day_start_hour(),

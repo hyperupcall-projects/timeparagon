@@ -69,9 +69,13 @@ fn shows_two_whole_weeks_starting_on_the_anchors_monday() {
 	assert_eq!(dates[13], date(2026, 11, 8));
 	let mut ui = render(&state, Size::new(1400.0, 1000.0));
 	assert!(ui.find("Oct 26 – Nov 8, 2026 ▾").is_ok());
-	for label in ["2 Weeks", "MON", "SUN", "26", "Nov 1", "8", "Today", "View"] {
+	for label in ["2 Weeks", "MON", "SUN", "26", "Nov 1", "8", "View"] {
 		assert!(ui.find(label).is_ok(), "missing {label}");
 	}
+	assert!(
+		ui.find(iced::widget::Id::new("calendar-step-today"))
+			.is_ok()
+	);
 	let clock = calendar::time_format::clock(
 		chrono::NaiveTime::from_hms_opt(8, 0, 0).unwrap(),
 		state.config.appearance.time_format,
@@ -274,8 +278,18 @@ fn navigation_remains_reachable_at_small_widths() {
 	let state = state(1);
 	for width in [180.0, 260.0, 420.0, 1400.0] {
 		let mut ui = render(&state, Size::new(width, 900.0));
-		for label in ["2 Weeks", "Today", "View", "Oct 26 – Nov 8, 2026 ▾"] {
+		for label in ["2 Weeks", "View", "Oct 26 – Nov 8, 2026 ▾"] {
 			assert!(ui.find(label).is_ok(), "{label} missing at {width}");
+		}
+		for id in [
+			"calendar-step-back",
+			"calendar-step-today",
+			"calendar-step-forward",
+		] {
+			assert!(
+				ui.find(iced::widget::Id::new(id)).is_ok(),
+				"{id} missing at {width}"
+			);
 		}
 	}
 }

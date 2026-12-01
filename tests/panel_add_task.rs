@@ -105,7 +105,7 @@ fn dock_editor_window_uses_the_full_form_and_can_open_the_estimate_dialog() {
 		);
 		assert!(ui.find(Id::new("application-body")).is_err());
 		for label in [
-			"Title",
+			"Manual entry",
 			"Projects",
 			"Estimate",
 			"Due Date",

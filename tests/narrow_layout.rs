@@ -849,7 +849,8 @@ fn life_shows_its_pages_and_opens_an_area_in_a_side_panel() -> Result<(), Error>
 		assert!(ui.find(page).is_err(), "{page:?} is no longer a page");
 	}
 	assert!(ui.find("Actions").is_err());
-	assert!(ui.find("Schedule").is_ok());
+	// Whether Schedule fits beside Plan depends on the font's widths.
+	assert!(ui.find("Schedule").is_ok() || folded(&mut ui));
 	drop(ui);
 
 	let _ = app::update(
@@ -879,7 +880,6 @@ fn life_shows_its_pages_and_opens_an_area_in_a_side_panel() -> Result<(), Error>
 		"Projects",
 		"Work",
 		"Add project",
-		"Other habits",
 		"Close",
 	] {
 		assert!(
@@ -887,6 +887,7 @@ fn life_shows_its_pages_and_opens_an_area_in_a_side_panel() -> Result<(), Error>
 			"{label:?} is missing from the panel"
 		);
 	}
+	assert!(ui.find("Other habits").is_err());
 	Ok(())
 }
 
@@ -1354,9 +1355,15 @@ fn the_notepad_screen_is_usable_at_two_hundred_pixels() {
 
 	let mut ui = render(&state, Size::new(200.0, 600.0));
 
-	for label in ["Notepad", "Schedule", "A-", "A+", "100%"] {
+	for label in ["Notepad", "A-", "A+", "100%"] {
 		assert!(ui.find(label).is_ok(), "{label:?} is missing at 200px");
 	}
+	// The way back: the Schedule tab, or the menu it folds into when the
+	// font is too wide for it to fit.
+	assert!(
+		ui.find("Schedule").is_ok() || folded(&mut ui),
+		"Schedule is missing at 200px"
+	);
 }
 
 /// The size control belongs to the notepad, so it changes the size of the
@@ -1575,12 +1582,14 @@ fn time_block_actions_follow_task_lists_and_delete_requires_confirmation() -> Re
 
 	for width in [500.0, 660.0] {
 		let mut ui = render(&state, Size::new(width, 720.0));
-		let habits = ui.find("Available habits")?.bounds();
 		let add = ui.find("Add task")?.bounds();
+		let tasks = ui.find("Available tasks")?.bounds();
+		let habits = ui.find("Available habits")?.bounds();
 		let delete = ui.find("Delete")?.bounds();
 		let close = ui.find("Close")?.bounds();
-		assert!(habits.y + habits.height < add.y);
-		assert!(add.y + add.height < delete.y);
+		assert!(add.y + add.height < tasks.y);
+		assert!(tasks.y + tasks.height < habits.y);
+		assert!(habits.y + habits.height < delete.y);
 		assert!(delete.y + delete.height < close.y);
 		assert_eq!(delete.x, close.x);
 		assert!(close.x + close.width <= width);
