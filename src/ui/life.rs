@@ -1028,15 +1028,8 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 				}
 			}
 		}
-		Selection::Project(id) => {
-			if let Some(project) = projects.get(id) {
-				let area = projects.resolve_area(project.area);
-				if let Some(area) = projects.area(area) {
-					crumbs = crumbs.push(crumb(area.name.clone(), Selection::Area(area.id)));
-				}
-			}
-		}
-		Selection::Area(_) => {}
+		// A project's area leads its title instead.
+		Selection::Project(_) | Selection::Area(_) => {}
 	}
 
 	let mut top = row![].spacing(6).align_y(Alignment::Center);
@@ -1090,6 +1083,9 @@ struct TitleEdit<'a> {
 	typed: &'a str,
 	placeholder: &'static str,
 	on_input: Box<dyn Fn(String) -> Message + 'a>,
+	/// The area a project's name is shown under, as `Area/Project`, which
+	/// opens the area. Only the project's part is typed into.
+	area: Option<&'a LifeArea>,
 }
 
 /// The name of what is open with its kind in a chip pinned to the top-right,
@@ -1105,16 +1101,26 @@ fn panel_title<'a>(
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
 	let size = metrics.label();
+	let area_prefix = |area: &LifeArea| {
+		text(format!("{}/", area.name))
+			.size(size + 6.0)
+			.wrapping(text::Wrapping::WordOrGlyph)
+	};
 	let title: Element<'a, Message> = if open.editing_title {
-		let mut field = column![
-			controls::text_input(title.placeholder, title.typed)
-				.id(iced::widget::Id::new(crate::life::TITLE_ID))
-				.on_input(title.on_input)
-				.on_submit(msg(Action::FinishTitle))
-				.size(size + 6.0)
-				.width(Fill),
-		]
-		.spacing(4);
+		let input = controls::text_input(title.placeholder, title.typed)
+			.id(iced::widget::Id::new(crate::life::TITLE_ID))
+			.on_input(title.on_input)
+			.on_submit(msg(Action::FinishTitle))
+			.size(size + 6.0)
+			.width(Fill);
+		let line: Element<'a, Message> = match title.area {
+			Some(area) => row![area_prefix(area).style(text::secondary), input]
+				.spacing(4)
+				.align_y(Alignment::Center)
+				.into(),
+			None => input.into(),
+		};
+		let mut field = column![line].spacing(4);
 		match &open.name_error {
 			Some(error) => field = field.push(text(error).size(size).style(text::danger)),
 			None => {
@@ -1143,12 +1149,22 @@ fn panel_title<'a>(
 		if untitled {
 			caption = caption.style(text::secondary);
 		}
-		button(caption)
+		let name = button(caption)
 			.padding(0)
-			.width(Fill)
 			.style(controls::ghost)
-			.on_press(msg(Action::EditTitle))
-			.into()
+			.on_press(msg(Action::EditTitle));
+		match title.area {
+			Some(area) => row![
+				button(area_prefix(area))
+					.padding(0)
+					.style(controls::ghost)
+					.on_press(open_msg(Selection::Area(area.id))),
+				name,
+			]
+			.wrap()
+			.into(),
+			None => name.width(Fill).into(),
+		}
 	};
 	let chip = match color_menu {
 		Some(menu) => color_chip(
@@ -1198,6 +1214,7 @@ fn area_panel<'a>(
 			typed: &open.name,
 			placeholder: "Life area name",
 			on_input: Box::new(|name| msg(Action::Rename(name))),
+			area: None,
 		},
 		Some(color_menu(open, metrics)),
 		metrics,
@@ -1429,6 +1446,7 @@ fn goal_panel<'a>(
 				typed: &goal.name,
 				placeholder: "Untitled goal",
 				on_input: Box::new(move |name| msg(Action::GoalName(id, name))),
+				area: None,
 			},
 			None,
 			metrics,
@@ -1562,6 +1580,7 @@ fn objective_panel<'a>(
 				typed: &objective.name,
 				placeholder: "Untitled objective",
 				on_input: Box::new(move |name| msg(Action::ObjectiveName(id, name))),
+				area: None,
 			},
 			None,
 			metrics,
@@ -1971,6 +1990,7 @@ fn project_panel<'a>(
 			typed: &open.name,
 			placeholder: "Project name",
 			on_input: Box::new(|name| msg(Action::Rename(name))),
+			area: projects.area(projects.resolve_area(project.area)),
 		},
 		Some(color_menu(open, metrics)),
 		metrics,
@@ -1981,7 +2001,7 @@ fn project_panel<'a>(
 	// What it is for.
 	let serves: Vec<_> = projects.objectives_of_project(id).collect();
 	page = page.push(gap());
-	page = page.push(heading("Objectives it serves", Some(serves.len()), metrics));
+	page = page.push(heading("Objectives it serves", None, metrics));
 	if serves.is_empty() {
 		page = page.push(label(
 			"Link it from an objective's page to see how it moves your goals.",
@@ -1995,7 +2015,7 @@ fn project_panel<'a>(
 	// Its open tasks.
 	let tasks = project_tasks(state, id);
 	page = page.push(gap());
-	page = page.push(heading("Open tasks", Some(tasks.len()), metrics));
+	page = page.push(heading("Open tasks", None, metrics));
 	if tasks.is_empty() {
 		page = page.push(label("No open tasks filed under it.", metrics));
 	}
