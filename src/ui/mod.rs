@@ -144,6 +144,9 @@ pub fn editor_window(state: &State) -> Element<'_, Message> {
 						.into()
 				};
 			let mut layers = vec![body];
+			if state.timeblocking.focus.is_some() && !state.calendar_details_open() {
+				layers.push(timeblocking::focus_page(state, &metrics));
+			}
 			push_editor_dialogs(&mut layers, state, &metrics);
 			if let Some((task, pointer)) = range_drag_ghost(state) {
 				layers.push(drag_ghost(state, task, &metrics, pointer, size));
@@ -163,21 +166,21 @@ pub fn editor_window(state: &State) -> Element<'_, Message> {
 		if state.day_plan_active() {
 			let width = plan_width.min(size.width);
 			let metrics = Metrics::of(Size::new(width, size.height));
-			panes = panes.push(container(calendar::view(state, &metrics)).width(width));
-		}
-		let block_pane = state.timeblocking.block.is_some() || state.focus_pane_open();
-		if block_pane {
-			let width = state.config.views.time_block_width().min(size.width);
-			let metrics = Metrics::of(Size::new(width, size.height));
-			let pane = if state.timeblocking.block.is_some() {
-				timeblocking::panel(state, &metrics)
-			} else {
+			// Focus replaces the day timeline; Plan gets its own pane beside it.
+			let pane = if state.timeblocking.focus.is_some() {
 				timeblocking::focus_page(state, &metrics)
+			} else {
+				calendar::view(state, &metrics)
 			};
 			panes = panes.push(container(pane).width(width));
 		}
+		if state.timeblocking.block.is_some() {
+			let width = state.config.views.time_block_width().min(size.width);
+			let metrics = Metrics::of(Size::new(width, size.height));
+			panes = panes.push(container(timeblocking::panel(state, &metrics)).width(width));
+		}
 		if state.calendar_details_open() {
-			let block = if block_pane {
+			let block = if state.timeblocking.block.is_some() {
 				state.config.views.time_block_width()
 			} else {
 				0.0
@@ -243,14 +246,6 @@ fn repeat_preview<'a>(state: &'a State, metrics: &Metrics) -> Option<Element<'a,
 
 /// Keep the dialog list shared so each host renders the same supporting dialogs.
 fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, metrics: &Metrics) {
-	// Where the focus page has a pane of its own it is drawn there instead.
-	// A task opened from the focus view must not end up underneath it.
-	if state.timeblocking.focus.is_some()
-		&& !state.focus_pane_open()
-		&& !(state.editor_window.is_some() && state.calendar_details_open())
-	{
-		layers.push(timeblocking::focus_page(state, metrics));
-	}
 	if state.timeblocking.pending_recurring.is_some() {
 		layers.push(timeblocking::recurring_confirmation(state, metrics));
 	}
@@ -450,6 +445,14 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		}
 		if state.activity.open {
 			layers.push(activity_log(state, &nav_metrics));
+		}
+		// The day timeline lives in the main panel unless planning puts it
+		// in the editor. Keep Focus in that same pane when a task opens beside it.
+		if state.timeblocking.focus.is_some()
+			&& (state.editor_window.is_none()
+				|| (!state.day_plan_active() && !state.range_view_active()))
+		{
+			layers.push(timeblocking::focus_page(state, &metrics));
 		}
 		// Shared state is visible to both windows, but dialogs have one owner.
 		// Add task creation stays in the sidebar, including its supporting dialogs.

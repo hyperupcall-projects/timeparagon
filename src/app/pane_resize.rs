@@ -15,7 +15,7 @@ use super::*;
 pub enum Pane {
 	/// The day calendar shown while planning.
 	PlanCalendar,
-	/// The time block being planned, or its focus page.
+	/// The time block being planned.
 	TimeBlock,
 	/// The shared event/task details, also used for contacts and the map.
 	Detail,
@@ -140,9 +140,7 @@ impl State {
 			if self.day_plan_active() {
 				panes.push(Pane::PlanCalendar);
 			}
-			// The focus page is a pane of its own too, so a task opened
-			// from it goes beside it rather than in its place.
-			if self.timeblocking.block.is_some() || self.timeblocking.focus.is_some() {
+			if self.timeblocking.block.is_some() {
 				panes.push(Pane::TimeBlock);
 			}
 			if self.details_pane_open {
@@ -155,14 +153,6 @@ impl State {
 			panes.push(Pane::Detail);
 		}
 		panes
-	}
-
-	/// The time block's focus page has its own pane in the overlay, instead
-	/// of covering a whole window.
-	pub fn focus_pane_open(&self) -> bool {
-		self.timeblocking.block.is_none()
-			&& self.timeblocking.focus.is_some()
-			&& self.overlay_panes().contains(&Pane::TimeBlock)
 	}
 
 	pub fn pane_width(&self, pane: Pane) -> f32 {

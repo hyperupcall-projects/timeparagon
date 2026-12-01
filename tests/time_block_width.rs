@@ -336,6 +336,70 @@ fn layout_numbers_can_be_cleared_retyped_and_submitted_with_bounds() {
 }
 
 #[test]
+fn focus_replaces_the_day_pane_without_opening_or_resizing_a_window() {
+	use timeparagon::app::Pane;
+	for sidebar in [false, true] {
+		for screen in [Screen::Calendar, Screen::Today] {
+			let mut state = state(sidebar, screen);
+			// Reconcile the initial day timeline (beside the list on Today).
+			let _ = actions(app::update(
+				&mut state,
+				Message::TimeBlocking(timeblocking::Action::CloseView),
+			));
+			let panes = state.overlay_panes();
+			let editor = state.editor_window;
+			let main_size = state.main_size;
+			let editor_size = Size::new(state.overlay_width(), 900.0);
+			let result = actions(app::update(
+				&mut state,
+				Message::TimeBlocking(timeblocking::Action::View("standup".into())),
+			));
+			assert!(result.is_empty(), "{screen:?}: {result:?}");
+			assert_eq!(state.overlay_panes(), panes);
+			assert!(!panes.contains(&Pane::TimeBlock));
+			assert_eq!(state.editor_window, editor);
+			assert_eq!(state.main_size, main_size);
+			assert!(state.timeblocking.block.is_none());
+			{
+				let mut main = iced_test::Simulator::with_size(
+					iced_test::core::Settings::default(),
+					main_size,
+					timeparagon::ui::view(&state),
+				);
+				assert_eq!(
+					main.find("I got distracted").is_ok(),
+					!state.day_plan_active()
+				);
+				if editor.is_some() {
+					let mut ui = iced_test::Simulator::with_size(
+						iced_test::core::Settings::default(),
+						editor_size,
+						timeparagon::ui::editor_window(&state),
+					);
+					assert!(ui.find("I got distracted").is_ok());
+					assert!(ui.find("Actions").is_err(), "day timeline was replaced");
+				}
+			}
+			let result = actions(app::update(
+				&mut state,
+				Message::TimeBlocking(timeblocking::Action::CloseView),
+			));
+			assert!(result.is_empty());
+			assert_eq!(state.overlay_panes(), panes);
+			if editor.is_some() {
+				let mut ui = iced_test::Simulator::with_size(
+					iced_test::core::Settings::default(),
+					editor_size,
+					timeparagon::ui::editor_window(&state),
+				);
+				assert!(ui.find("Actions").is_ok(), "day timeline returns on Close");
+				assert!(ui.find("I got distracted").is_err());
+			}
+		}
+	}
+}
+
+#[test]
 fn a_task_opened_from_the_focus_page_goes_beside_it_and_each_closes_alone() {
 	use timeparagon::app::Pane;
 	for screen in [Screen::Calendar, Screen::Today] {
@@ -345,30 +409,31 @@ fn a_task_opened_from_the_focus_page_goes_beside_it_and_each_closes_alone() {
 			Message::TimeBlocking(timeblocking::Action::View("standup".into())),
 		));
 		let _ = actions(app::update(&mut state, opening("task:example")));
-		let mut expected = vec![Pane::TimeBlock, Pane::Detail];
+		let mut expected = vec![Pane::Detail];
 		if state.day_plan_active() {
 			expected.insert(0, Pane::PlanCalendar);
 		}
 		assert_eq!(state.overlay_panes(), expected, "{screen:?}");
-		assert!(state.focus_pane_open());
 		{
 			let mut ui = iced_test::Simulator::with_size(
 				iced_test::core::Settings::default(),
 				Size::new(state.overlay_width(), 800.0),
 				timeparagon::ui::editor_window(&state),
 			);
-			assert!(
-				ui.find("Pomodoro").is_ok(),
-				"focus page shown on {screen:?}"
-			);
+			assert_eq!(ui.find("Pomodoro").is_ok(), state.day_plan_active());
 			assert!(ui.find("Complete task").is_ok(), "task shown on {screen:?}");
-			// The panel keeps its own screen rather than being covered.
+			if state.day_plan_active() {
+				let focus = ui.find("I got distracted").unwrap().bounds();
+				let task = ui.find("Complete task").unwrap().bounds();
+				assert!(focus.x + focus.width < task.x);
+				assert!(ui.find("Actions").is_err(), "focus stays in the day pane");
+			}
 			let mut main = iced_test::Simulator::with_size(
 				iced_test::core::Settings::default(),
 				state.main_size,
 				timeparagon::ui::view(&state),
 			);
-			assert!(main.find("Pomodoro").is_err(), "{screen:?}");
+			assert_eq!(main.find("Pomodoro").is_ok(), !state.day_plan_active());
 		}
 
 		let _ = actions(app::update(
@@ -388,6 +453,72 @@ fn a_task_opened_from_the_focus_page_goes_beside_it_and_each_closes_alone() {
 			Message::Event(EventMessage::EventClosed),
 		));
 		assert_eq!(state.timeblocking.focus.as_deref(), Some("standup"));
-		assert!(state.overlay_panes().contains(&Pane::TimeBlock));
+		assert!(!state.overlay_panes().contains(&Pane::TimeBlock));
+		assert_eq!(state.editor_window.is_some(), state.day_plan_active());
+	}
+}
+
+#[test]
+fn plan_and_its_task_open_successive_panes_to_the_right_of_the_day() {
+	use timeparagon::app::Pane;
+	for screen in [Screen::Calendar, Screen::Today] {
+		let mut state = state(true, screen);
+		let block = timeblocking::block_key(state.calendar.event("standup").unwrap());
+		let task = state.calendar.event_mut("task:example").unwrap();
+		task.title = "Plan pane task".into();
+		task.details.task_data = Some(timeparagon::task_db::TaskData {
+			id: 1,
+			metadata: timeblocking::Metadata {
+				block: Some(block),
+				minutes: 20,
+				..Default::default()
+			},
+		});
+		let main_size = state.main_size;
+		let _ = actions(app::update(&mut state, opening("standup")));
+		let editor = state.editor_window.unwrap();
+		let plan_width = state.overlay_width();
+		assert!(state.timeblocking.focus.is_none());
+		let mut expected = vec![Pane::TimeBlock];
+		if state.day_plan_active() {
+			expected.insert(0, Pane::PlanCalendar);
+		}
+		assert_eq!(state.overlay_panes(), expected);
+
+		// Click the same task title rendered in the planning pane.
+		let title = state.calendar.event("task:example").unwrap().title.clone();
+		let mut ui = iced_test::Simulator::with_size(
+			iced_test::core::Settings::default(),
+			Size::new(plan_width, 900.0),
+			timeparagon::ui::editor_window(&state),
+		);
+		ui.click(title.as_str()).unwrap();
+		let message = ui
+			.into_messages()
+			.find(|message| {
+				matches!(
+					message,
+					Message::Event(EventMessage::EventOpened(id)) if id == "task:example"
+				)
+			})
+			.expect("task title opens its details");
+		let result = actions(app::update(&mut state, message));
+		expected.push(Pane::Detail);
+		assert_eq!(state.overlay_panes(), expected);
+		assert_eq!(state.editor_window, Some(editor));
+		assert_eq!(state.main_size, main_size);
+		assert_eq!(state.timeblocking.block.as_deref(), Some("standup"));
+		assert!(matches!(result.as_slice(), [Geometry::Resize(id, size)]
+			if *id == editor && size.width == plan_width + state.config.views.detail_width()));
+
+		let mut ui = iced_test::Simulator::with_size(
+			iced_test::core::Settings::default(),
+			Size::new(state.overlay_width(), 900.0),
+			timeparagon::ui::editor_window(&state),
+		);
+		let plan = ui.find("Planned Tasks").unwrap().bounds();
+		let task = ui.find("Complete task").unwrap().bounds();
+		assert!(plan.x + plan.width < task.x);
+		assert_eq!(ui.find("Actions").is_ok(), state.day_plan_active());
 	}
 }

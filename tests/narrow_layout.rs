@@ -2890,11 +2890,10 @@ fn a_task_opened_from_the_focus_view_sits_beside_it_and_closes_first() {
 	assert_eq!(state.calendar.open_event.as_deref(), Some("task:second"));
 	assert!(state.details_pane_open);
 	state.editor_window = Some(editor);
-	// The focus page and the task are panes side by side in the floating
-	// editor; the panel keeps showing its own screen.
+	// Focus keeps the timeline's place in the panel; the task opens beside it.
 	for (window, size, focus_shown) in [
-		(main, Size::new(480.0, 900.0), false),
-		(editor, Size::new(state.overlay_width(), 900.0), true),
+		(main, Size::new(480.0, 900.0), true),
+		(editor, Size::new(state.overlay_width(), 900.0), false),
 	] {
 		let mut ui = at(size, app::view(&state, window));
 		assert_eq!(
