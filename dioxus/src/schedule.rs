@@ -325,9 +325,8 @@ fn schedule_grid(
 	let days: Vec<_> = models
 		.iter()
 		.map(|model| {
-			let trips = travel_config.map_or_else(Vec::new, |config| {
-				day::travel_boxes(model, &config.travel, config.appearance.distance_unit)
-			});
+			let trips = travel_config
+				.map_or_else(Vec::new, |config| day::travel_boxes(model, &config.travel));
 			let (event_joins, trip_joins) = day::joined_corners(&model.timed, &trips);
 			(
 				model,

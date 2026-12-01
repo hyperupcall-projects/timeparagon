@@ -280,7 +280,7 @@ fn refresh() -> bool {
 	};
 	crate::habits::name_events(&mut snapshot.events);
 	let model = day::build_model(&snapshot, &config.calendar);
-	let travel = day::travel_boxes(&model, &config.travel, config.appearance.distance_unit);
+	let travel = day::travel_boxes(&model, &config.travel);
 	write(Some(&widget_day(
 		&model,
 		&travel,
@@ -397,11 +397,7 @@ mod tests {
 			notice: None,
 		};
 		let model = day::build_model(&snapshot, &settings);
-		let travel = day::travel_boxes(
-			&model,
-			travel,
-			timeparagon_core::places::DistanceUnit::Kilometers,
-		);
+		let travel = day::travel_boxes(&model, travel);
 		widget_day(&model, &travel, &settings, snapshot.fetched_at)
 	}
 
@@ -463,7 +459,7 @@ mod tests {
 
 		assert!(day.items[0].travel.is_none());
 		let travel = day.items[1].travel.as_ref().unwrap();
-		assert_eq!(travel.label, "Bike · 20 min · 5.3 km");
+		assert_eq!(travel.label, "20 min. bike ride");
 		assert_eq!(travel.minutes, 20);
 		assert!(!travel.half_width);
 

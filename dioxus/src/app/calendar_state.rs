@@ -63,13 +63,7 @@ pub(super) fn use_day_data() -> DayData {
 		model
 			.read()
 			.as_ref()
-			.map(|model| {
-				day::travel_boxes(
-					model,
-					&config.read().travel,
-					config.read().appearance.distance_unit,
-				)
-			})
+			.map(|model| day::travel_boxes(model, &config.read().travel))
 			.unwrap_or_default()
 	});
 	// Filtering affects the grid and its block sheet. Widgets and travel

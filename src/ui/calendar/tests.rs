@@ -1621,7 +1621,7 @@ fn the_trips_of_a_day_become_boxes_on_the_events_they_lead_to() {
 		(found[0].anchor_min, found[0].below, found[0].minutes),
 		(540, false, 25)
 	);
-	assert_eq!(found[0].label, "Walk · 25 min · 2.1 km");
+	assert_eq!(found[0].label, "25 min. walk");
 	assert_eq!(
 		found[0].between,
 		("Start of day".to_owned(), "Standup".to_owned())

@@ -762,14 +762,11 @@ pub fn summary(state: &State, leg: Leg) -> Summary {
 	}
 }
 
-/// The one line a trip is given on the day view and in lists.
+/// The one line a trip is given on the timeline, with distance in its details.
 pub fn short_label(state: &State, leg: Leg) -> String {
 	let mode = state.config.travel.mode_for(leg.from, leg.to);
 	match summary(state, leg) {
-		Summary::Ready(route) => format!(
-			"{mode} · {}",
-			route_label(route, state.config.appearance.distance_unit)
-		),
+		Summary::Ready(route) => timeparagon_core::places::travel_label(route.seconds, mode),
 		Summary::Loading | Summary::Unknown => format!("{mode} · calculating…"),
 		Summary::Failed(_) => format!("{mode} · no route"),
 		Summary::NoKey => "Add a Mapbox token in Settings".to_owned(),
@@ -1499,7 +1496,7 @@ mod tests {
 		};
 		let _ = update(&mut state, Action::Routed(key, Ok(route)));
 		assert_eq!(summary(&state, leg), Summary::Ready(route));
-		assert_eq!(short_label(&state, leg), "Walk · 5 min · 400 m");
+		assert_eq!(short_label(&state, leg), "5 min. walk");
 
 		// Publish the freshly computed route before changing display settings.
 		let _ = reconcile(&mut state);
@@ -1510,7 +1507,7 @@ mod tests {
 				crate::config::DistanceUnit::Miles,
 			)),
 		);
-		assert_eq!(short_label(&state, leg), "Walk · 5 min · 0.2 mi");
+		assert_eq!(short_label(&state, leg), "5 min. walk");
 		assert_eq!(summary(&state, leg), Summary::Ready(route));
 		assert_eq!(state.config.travel.routes, cached);
 
