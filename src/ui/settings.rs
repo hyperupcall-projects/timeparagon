@@ -171,12 +171,6 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			metrics
 		),
 		section_with_info("Sleep", SLEEP_INFO, sleep(state, metrics), metrics),
-		section_with_info(
-			"Sleep Alarms",
-			super::sleep_alarms::INFO,
-			super::sleep_alarms::settings_section(state, metrics),
-			metrics,
-		),
 		section(
 			"Travel",
 			super::travel::settings_section(state, metrics),
@@ -221,7 +215,12 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 }
 
 fn heading<'a>(label: &'a str, metrics: &Metrics) -> Element<'a, Message> {
-	super::controls::section_heading(label, None, metrics.label() + 1.0).into()
+	super::controls::section_heading(label, None, heading_size(metrics)).into()
+}
+
+/// Section headings sit a step above the bold subsection titles inside them.
+fn heading_size(metrics: &Metrics) -> f32 {
+	metrics.label() + 3.0
 }
 
 fn section<'a>(
@@ -239,7 +238,7 @@ fn section_with_info<'a>(
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
 	card(
-		super::controls::section_heading(label, None, metrics.label() + 1.0)
+		super::controls::section_heading(label, None, heading_size(metrics))
 			.push(super::controls::info_tip(info, metrics.label()))
 			.into(),
 		body,
@@ -868,43 +867,58 @@ fn calendar_order<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messag
 fn sleep<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let settings = &state.config.calendar;
 	let time_format = state.config.appearance.time_format;
+	let bold = iced::Font {
+		weight: iced::font::Weight::Bold,
+		..iced::Font::DEFAULT
+	};
 
-	let mut section = column![].spacing(metrics.spacing);
-	for day in settings.first_day_of_week.weekdays() {
+	// One line per night: "Mon. [11:45 p] to [8:00 a]".
+	let mut schedule = column![].spacing(4);
+	let weekdays = settings.first_day_of_week.weekdays();
+	let labels = settings.first_day_of_week.short_labels();
+	for (day, label) in weekdays.into_iter().zip(labels) {
 		let times = settings.sleep_schedule[day.num_days_from_monday() as usize];
-		let time_field = |label: &'static str, bedtime: bool, value: chrono::NaiveTime| {
-			let key = format!("sleep-schedule:{day}:{label}");
+		let time_field = |name: &'static str, bedtime: bool, value: chrono::NaiveTime| {
+			let key = format!("sleep-schedule:{day}:{name}");
 			let open = crate::ui::controls::clock_state(state, &key);
-			column![
-				crate::ui::controls::field_label(label, metrics.label()),
-				crate::ui::controls::clock(
-					time_format,
-					&value.format("%H:%M").to_string(),
-					key,
-					open,
-					true,
-					metrics.label(),
-					move |value| Message::Settings(SettingsMessage::SleepTimeChanged(
-						day, bedtime, value
-					)),
-				),
-			]
-			.spacing(4)
-			.width(Fill)
+			crate::ui::controls::clock(
+				time_format,
+				&value.format("%H:%M").to_string(),
+				key,
+				open,
+				true,
+				metrics.label(),
+				move |value| {
+					Message::Settings(SettingsMessage::SleepTimeChanged(day, bedtime, value))
+				},
+			)
 		};
-		section = section.push(
-			column![
-				text(day.to_string()).size(metrics.label()),
-				row![
-					time_field("Bedtime", true, times.bedtime),
-					time_field("Wake-up", false, times.wakeup)
-				]
-				.spacing(metrics.spacing),
+		schedule = schedule.push(
+			row![
+				text(format!("{label}."))
+					.size(metrics.label())
+					.font(bold)
+					.width(metrics.label() * 3.0),
+				time_field("Bedtime", true, times.bedtime),
+				text("to").size(metrics.label()),
+				time_field("Wake-up", false, times.wakeup),
 			]
-			.spacing(4),
+			.spacing(metrics.spacing)
+			.align_y(Center),
 		);
 	}
-	section.into()
+
+	column![
+		schedule,
+		subsection_with_info(
+			"Sleep Alarms",
+			super::sleep_alarms::INFO,
+			super::sleep_alarms::settings_section(state, metrics),
+			metrics,
+		),
+	]
+	.spacing(metrics.spacing * 2.0)
+	.into()
 }
 
 fn calendar<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
@@ -1363,13 +1377,23 @@ mod tests {
 		let state = State::blank();
 		let size = iced::Size::new(420.0, 1200.0);
 		let metrics = Metrics::of(size);
-		for label in ["Bedtime", "Wake-up", "Sun", "Mon", "Sat"] {
-			let mut ui = Simulator::with_size(Settings::default(), size, sleep(&state, &metrics));
+		let mut ui = Simulator::with_size(Settings::default(), size, sleep(&state, &metrics));
+		for label in ["Sun.", "Mon.", "Sat.", "Sleep Alarms", "Add sleep alarm"] {
 			assert!(ui.find(label).is_ok(), "missing {label}");
 		}
+		// Each night is one line: the weekday, its bedtime and its wake-up.
+		let monday = ui.find("Mon.").unwrap().bounds();
+		let tuesday = ui.find("Tue.").unwrap().bounds();
+		assert!(monday.y + monday.height <= tuesday.y);
+		let alarms = ui.find("Sleep Alarms").unwrap().bounds();
+		let saturday = ui.find("Sat.").unwrap().bounds();
+		assert!(
+			saturday.y < alarms.y,
+			"Sleep Alarms comes after the schedule"
+		);
 
 		let mut ui = Simulator::with_size(Settings::default(), size, calendar(&state, &metrics));
-		assert!(ui.find("Bedtime").is_err());
+		assert!(ui.find("Mon.").is_err());
 	}
 
 	#[test]
@@ -1384,7 +1408,7 @@ mod tests {
 			let positions: Vec<_> = first
 				.short_labels()
 				.into_iter()
-				.map(|label| ui.find(label).unwrap().bounds().y)
+				.map(|label| ui.find(format!("{label}.")).unwrap().bounds().y)
 				.collect();
 			assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 		}
