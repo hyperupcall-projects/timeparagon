@@ -214,6 +214,7 @@ pub fn run() -> Result<()> {
 		pointer: None,
 		keyboard: None,
 		add_hovered: false,
+		join_hovered: false,
 		task_editor: crate::panel::layer::spawn_task_popover(created_tx.clone())?,
 		window: day_window(&dock_config),
 		config: dock_config,
@@ -453,6 +454,8 @@ struct Dock {
 	pointer: Option<wl_pointer::WlPointer>,
 	keyboard: Option<wl_keyboard::WlKeyboard>,
 	add_hovered: bool,
+	/// Whether the pointer is on the pinned card's join button.
+	join_hovered: bool,
 	task_editor: crate::panel::layer::TaskPopover,
 
 	config: config::DockConfig,
@@ -487,8 +490,9 @@ struct Dock {
 	/// Shared-memory buffers the pixmap is copied into. The compositor holds
 	/// one while the next is filled, so there are normally two.
 	frames: Vec<Frame>,
-	/// The layout and open-menu rectangle the input region was last set for.
-	regions_for: Option<(Layout, Option<MenuRect>)>,
+	/// The layout, open-menu rectangle and join button the input region was
+	/// last set for.
+	regions_for: Option<(Layout, Option<MenuRect>, Option<MenuRect>)>,
 	wake: Option<mpsc::Sender<()>>,
 	exit: bool,
 }
@@ -613,6 +617,7 @@ impl Dock {
 			hour_lines: self.config.hour_lines,
 			button_hovered: self.button_hovered,
 			add_hovered: self.add_hovered,
+			join_hovered: self.join_hovered,
 			back_label: "Open the side panel",
 			side: self.config.side,
 			palette: self.palette,
@@ -693,8 +698,19 @@ impl Dock {
 			let (mx, my, mw, mh) = layout.menu_rect(menu.anchor, menu.items.len());
 			(mx as i32, my as i32, mw as i32, mh as i32)
 		});
-		// The strip, and the menu while it is open, accept input.
-		if self.regions_for != Some((layout, menu_key)) {
+		// A pinned card's join button takes clicks too. It is rounded outward
+		// so its edges are never click-through.
+		let join_key = self.renderer.join_rect().map(|(jx, jy, jw, jh)| {
+			let (left, top) = (jx.floor() as i32, jy.floor() as i32);
+			(
+				left,
+				top,
+				(jx + jw).ceil() as i32 - left,
+				(jy + jh).ceil() as i32 - top,
+			)
+		});
+		// The strip, the menu while it is open and the join button accept input.
+		if self.regions_for != Some((layout, menu_key, join_key)) {
 			let (x, y, w, h) = layout.strip_rect();
 			if let Ok(region) = Region::new(&self.compositor) {
 				region.add(x as i32, y as i32, w as i32, h as i32);
@@ -712,6 +728,9 @@ impl Dock {
 					};
 					region.add(bridge.0, bridge.1, bridge.2, bridge.3);
 				}
+				if let Some((jx, jy, jw, jh)) = join_key {
+					region.add(jx, jy, jw, jh);
+				}
 				self.layer.set_input_region(Some(region.wl_region()));
 				if let Ok(opaque) = Region::new(&self.compositor) {
 					opaque.add(x as i32, y as i32, w as i32, h as i32);
@@ -721,7 +740,7 @@ impl Dock {
 						Some(opaque.wl_region())
 					});
 				}
-				self.regions_for = Some((layout, menu_key));
+				self.regions_for = Some((layout, menu_key, join_key));
 			}
 		}
 
@@ -735,24 +754,40 @@ impl Dock {
 		self.task_editor.toggle();
 	}
 
+	/// Opens the pinned event's call in the browser or its app.
+	fn join(&self) {
+		let join = self
+			.pinned
+			.and_then(|index| self.segments.get(index))
+			.and_then(|segment| segment.join.as_ref());
+		if let Some(join) = join
+			&& let Err(error) = calendar::oauth::open_in_browser(&join.url)
+		{
+			log::error!("could not open the meeting: {error}");
+		}
+	}
+
 	/// Follows the pointer, and says whether that changed what is drawn.
 	fn pointer_moved(&mut self, position: Option<(f64, f64)>) -> bool {
 		self.pointer_position = position;
 		let layout = self.layout();
-		let (hovered, button_hovered, add_hovered) = match (layout, position) {
+		let (hovered, button_hovered, add_hovered, join_hovered) = match (layout, position) {
 			(Some(layout), Some((x, y))) => (
 				layout.hit(&self.segments, x, y),
 				layout.hit_button(x, y),
 				layout.hit_add(x, y),
+				self.renderer.hit_join(x, y),
 			),
-			_ => (None, false, false),
+			_ => (None, false, false, false),
 		};
 		let mut changed = hovered != self.hovered
 			|| button_hovered != self.button_hovered
-			|| add_hovered != self.add_hovered;
+			|| add_hovered != self.add_hovered
+			|| join_hovered != self.join_hovered;
 		self.hovered = hovered;
 		self.button_hovered = button_hovered;
 		self.add_hovered = add_hovered;
+		self.join_hovered = join_hovered;
 
 		if let Some(menu) = self.menu.as_mut() {
 			let hovered_row = match (layout, position) {
@@ -1014,6 +1049,11 @@ impl PointerHandler for Dock {
 					if button == BTN_LEFT && self.button_hovered =>
 				{
 					self.go_back();
+				}
+				PointerEventKind::Press { button, .. }
+					if button == BTN_LEFT && self.join_hovered =>
+				{
+					self.join();
 				}
 				PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
 					if self.add_hovered {

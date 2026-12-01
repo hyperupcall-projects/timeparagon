@@ -20,7 +20,7 @@ use iced::Color;
 use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
 use super::config::DockConfig;
-use super::model::{Card, DAY_MINUTES, DayWindow, Segment};
+use super::model::{Card, DAY_MINUTES, DayWindow, Join, Segment};
 use crate::config::DockSide;
 use timeparagon_core::marks::{self as look, Mark, Step, marks};
 
@@ -38,6 +38,11 @@ const TITLE_SIZE: f32 = 14.0;
 const BODY_SIZE: f32 = 12.0;
 const LINE_SPACING: f32 = 1.3;
 const BLOCK_GAP: f32 = 4.0;
+/// Height of the button on a clicked card that joins its call.
+const JOIN_HEIGHT: f32 = 28.0;
+/// The blocks a card starts with, its title and its time, which a join button
+/// goes under.
+const HEADING_BLOCKS: usize = 2;
 /// Hour lines are a faint gray.
 const HOUR_GRAY: Color = Color {
 	r: 0.6,
@@ -467,6 +472,8 @@ pub struct Scene<'a> {
 	/// Whether the pointer is on the back button.
 	pub button_hovered: bool,
 	pub add_hovered: bool,
+	/// Whether the pointer is on the pinned card's join button.
+	pub join_hovered: bool,
 	/// What the back button says when hovered.
 	pub back_label: &'a str,
 	/// Which way the back button's chevron points: toward the screen.
@@ -563,6 +570,8 @@ pub struct Renderer {
 	cards: Vec<(CardKey, Vec<Block>)>,
 	/// Where the last card landed, to be wiped before the next frame.
 	last_card: Option<PixelRect>,
+	/// Where the last frame drew the pinned card's join button, if it drew one.
+	join_rect: Option<(f32, f32, f32, f32)>,
 }
 
 impl Renderer {
@@ -571,6 +580,19 @@ impl Renderer {
 			warmup: Some(warmup),
 			..Self::default()
 		}
+	}
+
+	/// Where the last frame drew the pinned card's join button, in logical
+	/// pixels, so a click there can open the call.
+	pub fn join_rect(&self) -> Option<(f32, f32, f32, f32)> {
+		self.join_rect
+	}
+
+	/// Whether the last frame drew a join button under `(x, y)`.
+	pub fn hit_join(&self, x: f64, y: f64) -> bool {
+		let (x, y) = (x as f32, y as f32);
+		self.join_rect
+			.is_some_and(|(left, top, w, h)| x >= left && x < left + w && y >= top && y < top + h)
 	}
 
 	/// Paints a frame onto `pixmap` and says which parts of it changed.
@@ -588,6 +610,7 @@ impl Renderer {
 			clear_rect(pixmap, old);
 			damage.push(old);
 		}
+		self.join_rect = None;
 
 		let palette = &scene.palette;
 		// Fill the strip with the border colour, then inset the background.
@@ -745,6 +768,7 @@ impl Renderer {
 				layout,
 				palette,
 				&card,
+				None,
 				layout.axis_start() + layout.day_length(),
 				pixmap,
 			))
@@ -754,7 +778,7 @@ impl Renderer {
 				when: "Click to switch".to_owned(),
 				lines: Vec::new(),
 			};
-			Some(self.paint_card(layout, palette, &card, layout.axis_start(), pixmap))
+			Some(self.paint_card(layout, palette, &card, None, layout.axis_start(), pixmap))
 		} else {
 			// Hovering shows the short card, except over the pinned segment,
 			// which keeps showing everything. With nothing hovered, the
@@ -770,7 +794,13 @@ impl Renderer {
 				let (x, y, _, _) = layout.segment_rect(segment);
 				let anchor = if layout.side.is_vertical() { y } else { x };
 				let card = if full { &segment.full } else { &segment.card };
-				Some(self.paint_card(layout, palette, card, anchor, pixmap))
+				// Only the clicked card can be reached, so only it can join.
+				let join = segment
+					.join
+					.as_ref()
+					.filter(|_| full)
+					.map(|join| (join, scene.join_hovered));
+				Some(self.paint_card(layout, palette, card, join, anchor, pixmap))
 			})
 		};
 
@@ -785,12 +815,14 @@ impl Renderer {
 	}
 
 	/// Paints a card beside the strip, aligned with `anchor` along the strip,
-	/// and returns the patch it covers.
+	/// and returns the patch it covers. A `join` button, with whether it is
+	/// hovered, goes under the title and time, where it is never cut off.
 	fn paint_card(
 		&mut self,
 		layout: &Layout,
 		palette: &Palette,
 		card: &Card,
+		join: Option<(&Join, bool)>,
 		anchor: f32,
 		pixmap: &mut Pixmap,
 	) -> PixelRect {
@@ -798,6 +830,7 @@ impl Renderer {
 			text,
 			warmup,
 			cards,
+			join_rect,
 			..
 		} = self;
 		let (font_system, swash) = text_system(text, warmup);
@@ -822,8 +855,14 @@ impl Renderer {
 		};
 		let blocks = &mut cards[index].1;
 
+		let button = if join.is_some() {
+			JOIN_HEIGHT + BLOCK_GAP
+		} else {
+			0.0
+		};
 		let content: f32 = blocks.iter().map(|block| block.height).sum::<f32>()
-			+ BLOCK_GAP * blocks.len().saturating_sub(1) as f32;
+			+ BLOCK_GAP * blocks.len().saturating_sub(1) as f32
+			+ button;
 		let height = content + 2.0 * CARD_PADDING;
 
 		let rect = layout.card_rect(anchor, height);
@@ -832,9 +871,42 @@ impl Renderer {
 		fill_rounded(pixmap, layout, rect, CARD_RADIUS, palette.card, 1.0);
 		stroke_rounded(pixmap, layout, rect, CARD_RADIUS, palette.border, 1.0);
 
+		let bottom = card_y + height - CARD_PADDING + 0.5;
 		let mut cursor = card_y + CARD_PADDING;
-		for block in blocks {
-			if cursor + block.height > card_y + height - CARD_PADDING + 0.5 {
+		// The title and the time come first, then the button, then the rest.
+		let split = HEADING_BLOCKS.min(blocks.len());
+		let (heading, rest) = blocks.split_at_mut(split);
+		for block in heading {
+			draw_block(
+				pixmap,
+				layout,
+				font_system,
+				swash,
+				block,
+				card_x + CARD_PADDING,
+				cursor,
+			);
+			cursor += block.height + BLOCK_GAP;
+		}
+		if let Some((join, hovered)) = join
+			&& cursor + JOIN_HEIGHT <= bottom
+		{
+			let button = (card_x + CARD_PADDING, cursor, inner, JOIN_HEIGHT);
+			paint_join(
+				pixmap,
+				layout,
+				font_system,
+				swash,
+				palette,
+				&join.label,
+				hovered,
+				button,
+			);
+			*join_rect = Some(button);
+			cursor += JOIN_HEIGHT + BLOCK_GAP;
+		}
+		for block in rest {
+			if cursor + block.height > bottom {
 				break;
 			}
 			draw_block(
@@ -1055,6 +1127,49 @@ fn paint_button(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene) {
 			None,
 		);
 	}
+}
+
+/// Paints the button that joins a pinned card's call: the accent colour,
+/// stronger under the pointer, with the service's name centred on it.
+#[allow(clippy::too_many_arguments)]
+fn paint_join(
+	pixmap: &mut Pixmap,
+	layout: &Layout,
+	font_system: &mut FontSystem,
+	swash: &mut SwashCache,
+	palette: &Palette,
+	label: &str,
+	hovered: bool,
+	rect: (f32, f32, f32, f32),
+) {
+	let alpha = if hovered { 1.0 } else { 0.85 };
+	fill_rounded(pixmap, layout, rect, 6.0, palette.accent, alpha);
+	let (x, y, width, height) = rect;
+	let mut block = text_block(
+		font_system,
+		layout,
+		label,
+		BODY_SIZE,
+		Weight::BOLD,
+		text_color(palette.background),
+		width,
+	);
+	let shaped = block
+		.buffer
+		.layout_runs()
+		.map(|run| run.line_w)
+		.fold(0.0, f32::max)
+		/ layout.scale;
+	let top = y + (height - block.height) / 2.0;
+	draw_block(
+		pixmap,
+		layout,
+		font_system,
+		swash,
+		&mut block,
+		x + ((width - shaped) / 2.0).max(0.0),
+		top,
+	);
 }
 
 /// Draws a laid-out block with its top-left corner at a logical position.
@@ -1401,6 +1516,7 @@ mod tests {
 				..card.clone()
 			},
 			card,
+			join: None,
 		}
 	}
 
@@ -1434,6 +1550,7 @@ mod tests {
 					hour_lines: true,
 					button_hovered: false,
 					add_hovered: false,
+					join_hovered: false,
 					back_label: "",
 					side,
 					palette: palette(),
@@ -1530,6 +1647,7 @@ mod tests {
 			hour_lines,
 			button_hovered: false,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "",
 			side: DockSide::Left,
 			palette: palette(),
@@ -1565,6 +1683,7 @@ mod tests {
 			hour_lines: false,
 			button_hovered: false,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "",
 			side: DockSide::Left,
 			palette: palette(),
@@ -1582,6 +1701,75 @@ mod tests {
 
 		renderer.paint(&layout, &scene(None, None), &mut pixmap);
 		assert_eq!(pixmap.pixel(150, 615).unwrap().alpha(), 0);
+	}
+
+	#[test]
+	fn only_a_pinned_card_has_a_join_button_and_it_sits_under_the_time() {
+		let layout = Layout::new(&DockConfig::default(), 316, 1440, 1);
+		let (width, height) = layout.pixel_size();
+		let mut segments = [segment(600, 630)];
+		segments[0].join = Some(Join {
+			label: "Open in Zoom".into(),
+			url: "https://acme.zoom.us/j/1".into(),
+		});
+		let scene = |segments, hovered, pinned, join_hovered| Scene {
+			segments,
+			now_minute: None,
+			hovered,
+			pinned,
+			promoted: None,
+			menu: None,
+			day_offset_min: 0,
+			hour_lines: false,
+			button_hovered: false,
+			add_hovered: false,
+			join_hovered,
+			back_label: "",
+			side: DockSide::Left,
+			palette: palette(),
+		};
+		let mut renderer = Renderer::default();
+		let mut pixmap = Pixmap::new(width, height).unwrap();
+
+		renderer.paint(
+			&layout,
+			&scene(&segments, Some(0), None, false),
+			&mut pixmap,
+		);
+		assert_eq!(renderer.join_rect(), None);
+
+		renderer.paint(
+			&layout,
+			&scene(&segments, None, Some(0), false),
+			&mut pixmap,
+		);
+		let (x, y, w, h) = renderer.join_rect().unwrap();
+		let (card_x, card_y, _, _) = layout.card_rect(layout.segment_rect(&segments[0]).1, 0.0);
+		assert_eq!(x, card_x + CARD_PADDING);
+		assert!(y > card_y + CARD_PADDING + TITLE_SIZE);
+		assert_eq!(h, JOIN_HEIGHT);
+		let (cx, cy) = ((x + w / 2.0) as f64, (y + 2.0) as f64);
+		assert!(renderer.hit_join(cx, cy));
+		assert!(!renderer.hit_join(cx, (y - 2.0) as f64));
+		let resting = pixmap
+			.pixel((x + 3.0) as u32, (y + h / 2.0) as u32)
+			.unwrap();
+
+		renderer.paint(&layout, &scene(&segments, None, Some(0), true), &mut pixmap);
+		let hovered = pixmap
+			.pixel((x + 3.0) as u32, (y + h / 2.0) as u32)
+			.unwrap();
+		assert_ne!(resting, hovered);
+
+		// Hovering another span covers the pinned card, and its button goes.
+		let mut two = [segments[0].clone(), segment(900, 930)];
+		two[1].id = "other".into();
+		renderer.paint(&layout, &scene(&two, Some(1), Some(0), false), &mut pixmap);
+		assert_eq!(renderer.join_rect(), None);
+
+		let bare = [segment(600, 630)];
+		renderer.paint(&layout, &scene(&bare, None, Some(0), false), &mut pixmap);
+		assert_eq!(renderer.join_rect(), None);
 	}
 
 	fn palette() -> Palette {
@@ -1651,6 +1839,7 @@ mod tests {
 			hour_lines: false,
 			button_hovered: false,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "",
 			side: DockSide::Left,
 			palette: palette(),
@@ -1763,6 +1952,7 @@ mod tests {
 			hour_lines,
 			button_hovered: false,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "",
 			side: DockSide::Left,
 			palette: palette(),
@@ -1837,6 +2027,7 @@ mod tests {
 			hour_lines: false,
 			button_hovered: false,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "",
 			side: DockSide::Left,
 			palette: palette(),
@@ -1894,6 +2085,7 @@ mod tests {
 			hour_lines: false,
 			button_hovered: true,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "Open the side panel",
 			side: DockSide::Left,
 			palette: palette(),
@@ -1934,6 +2126,7 @@ mod tests {
 			hour_lines: false,
 			button_hovered: false,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "Open the side panel",
 			side: DockSide::Left,
 			palette: palette(),
@@ -1977,6 +2170,7 @@ mod tests {
 			hour_lines: false,
 			button_hovered: false,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "Open the side panel",
 			side: DockSide::Left,
 			palette: palette(),
@@ -2005,6 +2199,7 @@ mod tests {
 			hour_lines: false,
 			button_hovered: false,
 			add_hovered: false,
+			join_hovered: false,
 			back_label: "Open the side panel",
 			side: DockSide::Left,
 			palette: palette(),
@@ -2051,6 +2246,7 @@ mod tests {
 				hour_lines: false,
 				button_hovered: false,
 				add_hovered: false,
+				join_hovered: false,
 				back_label: "Open the side panel",
 				side: DockSide::Left,
 				palette: palette(),

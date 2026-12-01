@@ -22,7 +22,7 @@ pub mod inbox;
 pub mod layout;
 pub mod life;
 pub mod links;
-mod meetings;
+pub(crate) mod meetings;
 mod more_menu;
 mod nav_icon;
 pub mod notepad;

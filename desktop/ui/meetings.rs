@@ -30,9 +30,20 @@ impl Provider {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Meeting {
+pub(crate) struct Meeting {
 	provider: Provider,
 	url: String,
+}
+
+impl Meeting {
+	/// What a button that joins it says, such as "Open in Zoom".
+	pub(crate) fn label(&self) -> &'static str {
+		self.provider.label()
+	}
+
+	pub(crate) fn url(&self) -> &str {
+		&self.url
+	}
 }
 
 fn provider(url: &Url) -> Provider {
@@ -47,7 +58,7 @@ fn provider(url: &Url) -> Provider {
 /// Keep full invite URLs, including passwords and authentication parameters.
 /// Structured conference links may be another provider (or a dial-in number);
 /// only Zoom, Meet and Riverside links are promoted from free text.
-pub(super) fn links(event: &Event) -> Vec<Meeting> {
+pub(crate) fn links(event: &Event) -> Vec<Meeting> {
 	let mut meetings = Vec::new();
 	let mut seen = std::collections::HashSet::new();
 	let mut add = |value: &str, structured: bool| {

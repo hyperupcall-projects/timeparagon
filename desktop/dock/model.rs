@@ -111,6 +111,16 @@ pub struct Segment {
 	pub card: Card,
 	/// Everything about the segment, shown once it is clicked.
 	pub full: Card,
+	/// The call to join from the clicked card, when the event has one.
+	pub join: Option<Join>,
+}
+
+/// A button on the clicked card that opens the event's call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Join {
+	/// Names the service, such as "Open in Zoom".
+	pub label: String,
+	pub url: String,
 }
 
 /// What the hover card says about a segment.
@@ -182,6 +192,12 @@ pub fn segments(
 				location,
 				card: card(event, &assigned, false, time_format),
 				full: card(event, &assigned, true, time_format),
+				join: crate::ui::meetings::links(event)
+					.first()
+					.map(|meeting| Join {
+						label: meeting.label().to_owned(),
+						url: meeting.url().to_owned(),
+					}),
 			}
 		})
 		.collect();
@@ -579,5 +595,52 @@ mod tests {
 		};
 		assert_eq!(marked("standup"), (true, false));
 		assert_eq!(marked("lunch"), (false, true));
+	}
+
+	#[test]
+	fn a_segment_carries_the_call_to_join_from_its_text() {
+		let day = NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+		let mut podcast = event("podcast", "work", at(day, 9, 0), 60);
+		podcast.details.description =
+			"Record at https://riverside.fm/studio/acme?t=abc. Notes: https://example.com/doc"
+				.into();
+		let mut standup = event("standup", "work", at(day, 11, 0), 15);
+		standup.details.meeting = "https://meet.google.com/abc-defg-hij".into();
+		let store = store(
+			vec![podcast, standup, event("lunch", "work", at(day, 12, 0), 30)],
+			day,
+		);
+		let found = segments(
+			&store,
+			&CalendarSettings::default(),
+			day,
+			TimeFormat::TwentyFourHour,
+			None,
+			|_| (false, false),
+		);
+		let join = |id: &str| {
+			found
+				.iter()
+				.find(|segment| segment.id == id)
+				.unwrap()
+				.join
+				.clone()
+				.map(|join| (join.label, join.url))
+		};
+		assert_eq!(
+			join("podcast"),
+			Some((
+				"Open in Riverside".into(),
+				"https://riverside.fm/studio/acme?t=abc".into()
+			))
+		);
+		assert_eq!(
+			join("standup"),
+			Some((
+				"Open in Google Meet".into(),
+				"https://meet.google.com/abc-defg-hij".into()
+			))
+		);
+		assert_eq!(join("lunch"), None);
 	}
 }
