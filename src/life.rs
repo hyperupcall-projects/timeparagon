@@ -310,7 +310,6 @@ pub enum Action {
 	NewProject(String),
 	AddProject,
 	MoveProject(u64, u64),
-	MoveHabit(String, u64),
 
 	// A goal.
 	GoalName(u64, String),
@@ -699,15 +698,6 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			};
 			project.area = area;
 			queue_save(state)
-		}
-
-		Action::MoveHabit(habit, area) => {
-			let area = (area != PERSONAL_AREA).then_some(area);
-			let Some(habit) = state.habits.library.habit_mut(&habit) else {
-				return Task::none();
-			};
-			habit.area = area;
-			crate::habits::persist(state)
 		}
 
 		Action::GoalName(goal, name) => edit_goal(state, goal, |goal| goal.name = name),
@@ -1654,22 +1644,6 @@ mod tests {
 				.resolve_area(state.config.projects.items[0].area),
 			PERSONAL_AREA
 		);
-	}
-
-	#[test]
-	fn habits_can_be_moved_between_areas() {
-		let mut state = state();
-		let health = add(&mut state, "Health");
-		state
-			.habits
-			.library
-			.habits
-			.push(crate::habits::Habit::new("h1", "Stretch"));
-
-		let _ = update(&mut state, Action::MoveHabit("h1".into(), health));
-		assert_eq!(state.habits.library.habit("h1").unwrap().area, Some(health));
-		let _ = update(&mut state, Action::MoveHabit("h1".into(), PERSONAL_AREA));
-		assert_eq!(state.habits.library.habit("h1").unwrap().area, None);
 	}
 
 	#[test]

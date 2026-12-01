@@ -1296,10 +1296,6 @@ fn area_panel<'a>(
 		page = page.push(text(error).size(size).style(text::danger));
 	}
 
-	// Habits filed here that carry out none of its objectives.
-	page = page.push(gap());
-	page = page.push(unassigned_habits(state, area, metrics));
-
 	page = page.push(gap());
 	if area.id == crate::config::PERSONAL_AREA {
 		page = page.push(label(
@@ -1316,65 +1312,6 @@ fn area_panel<'a>(
 	}
 
 	page.into()
-}
-
-/// Habits in this area that no objective of it is carried out by.
-fn unassigned_habits<'a>(
-	state: &'a State,
-	area: &'a LifeArea,
-	metrics: &Metrics,
-) -> Element<'a, Message> {
-	let size = metrics.label();
-	let projects = &state.config.projects;
-	let options = area_choices(projects);
-	let current = options.iter().find(|choice| choice.id == area.id).cloned();
-
-	let habits: Vec<_> = state
-		.habits
-		.library
-		.habits
-		.iter()
-		.filter(|habit| projects.resolve_area(habit.area) == area.id && !area.has_habit(&habit.id))
-		.collect();
-	let mut list = column![heading("Other habits", Some(habits.len()), metrics)].spacing(6);
-	if habits.is_empty() {
-		list = list.push(label("Every habit here carries out an objective.", metrics));
-	}
-	for habit in habits {
-		let id = habit.id.clone();
-		let picker = controls::pick_list(options.clone(), current.clone(), move |to| {
-			msg(Action::MoveHabit(id.clone(), to.id))
-		})
-		.text_size(size - 1.0);
-		let goal = habit.goal_label();
-		let detail = if habit.archived {
-			format!("{goal} · Archived")
-		} else {
-			goal
-		};
-		list = list.push(
-			container(
-				row![
-					habit_dot(habit.color),
-					column![
-						text(&habit.name)
-							.size(size)
-							.wrapping(text::Wrapping::WordOrGlyph),
-						label(detail, metrics),
-					]
-					.spacing(2)
-					.width(Fill),
-					picker,
-				]
-				.spacing(8)
-				.align_y(Alignment::Center),
-			)
-			.padding([6, 8])
-			.width(Fill)
-			.style(controls::row_surface),
-		);
-	}
-	list.into()
 }
 
 fn goal_panel<'a>(
