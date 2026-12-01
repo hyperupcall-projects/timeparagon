@@ -199,12 +199,11 @@ fn wake_options(event: &Event) -> Vec<WakeOption> {
 	options
 }
 
-/// What the strip says: until when, or, once that has passed, that sleep has
-/// run past it.
+/// What the strip says: until the night's planned wake-up, or, once that has
+/// passed, that sleep has run past it.
 fn strip_title(event: &Event, now: DateTime<Local>, format: TimeFormat) -> String {
-	let target = target_wake(event);
-	let at = time_format::clock(target, format);
-	if now < target {
+	let at = time_format::clock(event.end, format);
+	if now < event.end {
 		format!("Sleeping until {at}")
 	} else {
 		format!("Sleeping past {at}")
@@ -613,8 +612,8 @@ mod tests {
 	fn the_strip_says_until_when_then_past_it() {
 		let event = running_night();
 		let format = TimeFormat::TwentyFourHour;
-		assert_eq!(strip_title(&event, at(3), format), "Sleeping until 08:40");
-		assert_eq!(strip_title(&event, at(9), format), "Sleeping past 08:40");
+		assert_eq!(strip_title(&event, at(3), format), "Sleeping until 09:00");
+		assert_eq!(strip_title(&event, at(9), format), "Sleeping past 09:00");
 	}
 
 	#[derive(Props, Clone, PartialEq)]
@@ -663,7 +662,7 @@ mod tests {
 	fn the_strip_says_only_until_when_with_more_info() {
 		let html = render(false);
 		for wanted in [
-			"Sleeping until 08:40",
+			"Sleeping until 09:00",
 			"More info",
 			"aria-haspopup=\"dialog\"",
 		] {
