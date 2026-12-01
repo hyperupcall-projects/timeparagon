@@ -4409,24 +4409,16 @@ textarea {
     font-variant-numeric: tabular-nums;
 }
 
-/* Looks like a button, though the whole bar is the one. */
+/* A `.btn small`, though the whole bar is the one button. */
 .sleep-strip-more {
     flex: none;
     display: inline-flex;
     align-items: center;
-    gap: 2px;
-    min-height: 32px;
-    padding: 0 6px 0 10px;
-    border: 1px solid var(--edge);
-    border-radius: 999px;
-    background: var(--card);
-    box-shadow: var(--shadow-button);
-    font-size: 13px;
-    white-space: nowrap;
 }
 
 .sleep-strip:active .sleep-strip-more {
     background: var(--pressed);
+    border-color: var(--edge-strong);
     box-shadow: var(--shadow-button-press);
 }
 

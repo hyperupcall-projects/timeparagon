@@ -252,16 +252,7 @@ pub fn SleepStrip(
 			onclick: move |_| on_open.call(()),
 			{moon_icon()}
 			span { class: "sleep-strip-title", "{title}" }
-			span { class: "sleep-strip-more",
-				"More info"
-				svg {
-					width: "14", height: "14", view_box: "0 0 24 24",
-					fill: "none", stroke: "currentColor", stroke_width: "2.5",
-					stroke_linecap: "round", stroke_linejoin: "round",
-					"aria-hidden": "true", "focusable": "false",
-					path { d: "M9 6 L15 12 L9 18" }
-				}
-			}
+			span { class: "btn small sleep-strip-more", "More info" }
 		}
 	}
 }
