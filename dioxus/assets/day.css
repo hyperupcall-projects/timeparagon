@@ -3007,7 +3007,7 @@ textarea {
 /* ---------------------------------------------------------------- habits */
 
 /*
- * The Habits tab, as the desktop lays it out (src/ui/habits.rs): the list fills
+ * The Habits tab, as the desktop lays it out (desktop/ui/habits.rs): the list fills
  * the tab, and a habit's page or form takes its place with Back at the top.
  * `--hc` is the habit's own color and `--hc-ink` the ink on it; both are
  * `--habit-*` palette variables, which follow the theme.

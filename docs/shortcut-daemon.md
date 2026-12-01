@@ -8,7 +8,7 @@ finally worked.
 
 The code samples below come from the original standalone `sidepanel` prototype
 (hence names like `sidepanel` in the layer-shell namespace); the current
-implementation lives in `src/panel/` (shortcuts, daemon) and `src/dock/`. TimeParagon is
+implementation lives in `desktop/panel/` (shortcuts, daemon) and `desktop/dock/`. TimeParagon is
 Wayland-only; there is deliberately no X11 path anywhere.
 
 ---

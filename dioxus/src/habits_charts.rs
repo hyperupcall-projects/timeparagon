@@ -1,5 +1,5 @@
 //! The marks and charts of the habit screens, drawn as the desktop draws them
-//! (`src/ui/habits_charts.rs`), which is the way Loop Habit Tracker does.
+//! (`desktop/ui/habits_charts.rs`), which is the way Loop Habit Tracker does.
 //!
 //! The desktop pans a chart with a drag. Here each chart is as wide as its
 //! history and scrolls sideways, starting at the newest, so a swipe pages

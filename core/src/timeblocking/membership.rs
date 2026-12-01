@@ -816,7 +816,7 @@ mod tests {
 		let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
 		let mut found = Vec::new();
 		let mut files = Vec::new();
-		for dir in ["core/src", "src", "dioxus/src"] {
+		for dir in ["core/src", "desktop", "dioxus/src"] {
 			let mut stack = vec![root.join(dir)];
 			while let Some(path) = stack.pop() {
 				for entry in std::fs::read_dir(&path).unwrap() {

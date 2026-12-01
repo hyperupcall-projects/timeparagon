@@ -1,4 +1,4 @@
-//! The Habits tab, laid out as the desktop's is (`src/ui/habits.rs`), which is
+//! The Habits tab, laid out as the desktop's is (`desktop/ui/habits.rs`), which is
 //! the way Loop Habit Tracker lays it out.
 //!
 //! The list is the tab's main screen: a score ring, the name, then today and

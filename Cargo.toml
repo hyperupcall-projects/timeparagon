@@ -6,6 +6,15 @@ publish = false
 description = "Master the day with TimeParagon"
 license = "GPL-3.0"
 
+# The desktop app's source lives in `desktop/` rather than Cargo's default
+# `src/`, beside `core/` and `dioxus/`.
+[lib]
+path = "desktop/lib.rs"
+
+[[bin]]
+name = "timeparagon"
+path = "desktop/main.rs"
+
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
