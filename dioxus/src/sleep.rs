@@ -108,7 +108,7 @@ fn show_running(event: &Event, format: TimeFormat) {
 	post("sleeping", &title, &body, Some(start.timestamp_millis()));
 }
 
-fn show_finished(event: &Event, format: TimeFormat) {
+pub(crate) fn show_finished(event: &Event, format: TimeFormat) {
 	let (title, body) = sleep::notification(event, sleep::Timer::Finish, format);
 	*SHOWN.lock().unwrap_or_else(|error| error.into_inner()) = Some(Shown::Slept);
 	post("slept", &title, &body, None);

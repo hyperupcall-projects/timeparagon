@@ -23,6 +23,7 @@ import org.json.JSONObject
 class SleepAlarmService : Service() {
     private val players = mutableMapOf<String, MediaPlayer>()
     private val deadlines = mutableMapOf<String, Long>()
+    private val ringing = SleepAlarmRinging()
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var focus: AudioFocusRequest? = null
@@ -31,8 +32,14 @@ class SleepAlarmService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        current = this
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null || intent.action == STOP) { stopSelf(); return START_NOT_STICKY }
+        if (intent?.action == STOP) { stopAndRecord(); return START_NOT_STICKY }
+        if (intent == null) { stopSelf(); return START_NOT_STICKY }
         SleepAlarms.ensureChannel(this)
         val stop = PendingIntent.getService(this, 0,
             Intent(this, SleepAlarmService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
@@ -41,7 +48,8 @@ class SleepAlarmService : Service() {
             else @Suppress("DEPRECATION") Notification.Builder(this).setPriority(Notification.PRIORITY_MAX)
         builder.setSmallIcon(R.drawable.timeparagon_reminder)
             .setContentTitle(if (intent.getBooleanExtra("test", false)) "Test sleep alarm" else "Wake up")
-            .setContentText("Sleep alarm is ringing. Tap Stop to silence all ringing sleep alarms.")
+            .setContentText(if (intent.getBooleanExtra("test", false)) "Tap Stop to silence this test."
+                else "Tap Stop to silence sleep alarms and record your wake-up time.")
             .setCategory(Notification.CATEGORY_ALARM).setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
@@ -62,6 +70,7 @@ class SleepAlarmService : Service() {
         val alarm = runCatching { JSONObject(intent.getStringExtra("alarm").orEmpty()) }.getOrNull()
         if (alarm != null) {
             val id = alarm.getString("id") + if (intent.getBooleanExtra("test", false)) ":test" else ""
+            ringing.start(id, if (intent.getBooleanExtra("test", false)) null else intent.getStringExtra("date"))
             play(alarm, id)
             val duration = if (intent.getBooleanExtra("test", false)) 10_000L else 10 * 60_000L
             val deadline = android.os.SystemClock.uptimeMillis() + duration
@@ -70,12 +79,23 @@ class SleepAlarmService : Service() {
             handler.postDelayed({
                 if (deadlines[id] == deadline) {
                     deadlines.remove(id)
+                    ringing.finish(id)
                     players.remove(id)?.release()
                     if (deadlines.isEmpty()) stopSelf()
                 }
             }, duration)
         } else { stopSelf() }
         return START_NOT_STICKY
+    }
+
+    private fun stopAndRecord() {
+        val at = System.currentTimeMillis()
+        try {
+            SleepAlarms.recordWakeups(this, ringing.stop(), at)
+        } catch (error: Exception) {
+            Log.e("SleepAlarms", "Could not record wake-up time", error)
+        }
+        stopSelf()
     }
 
     private fun play(alarm: JSONObject, id: String) {
@@ -111,7 +131,9 @@ class SleepAlarmService : Service() {
     }
 
     override fun onDestroy() {
+        if (current === this) current = null
         handler.removeCallbacksAndMessages(null)
+        ringing.stop()
         deadlines.clear()
         players.values.forEach { it.release() }; players.clear()
         wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null
@@ -120,5 +142,16 @@ class SleepAlarmService : Service() {
         super.onDestroy()
     }
 
-    companion object { const val STOP = "dev.kofler.timeparagon.sleepalarms.STOP" }
+    companion object {
+        const val STOP = "dev.kofler.timeparagon.sleepalarms.STOP"
+        @Volatile private var current: SleepAlarmService? = null
+
+        fun stop(context: android.content.Context) {
+            val service = current
+            if (service != null) {
+                service.handler.post { service.stopAndRecord() }
+            }
+            else context.stopService(Intent(context, SleepAlarmService::class.java))
+        }
+    }
 }

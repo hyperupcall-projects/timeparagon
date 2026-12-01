@@ -34,4 +34,22 @@ fun main() {
     TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
     check(next("2030-11-04 07:00")?.second == at("2030-11-04 08:00"))
     println("Sleep alarm recurrence: 16 checks passed")
+
+    val ringing = SleepAlarmRinging()
+    check(ringing.stop().isEmpty())
+    ringing.start("1:test", null)
+    check(ringing.stop().isEmpty())
+    ringing.start("1", "2030-11-04")
+    ringing.start("1:test", null)
+    ringing.finish("1:test")
+    ringing.start("2", "2030-11-04")
+    check(ringing.stop() == setOf("2030-11-04"))
+    check(ringing.stop().isEmpty())
+    ringing.start("1", "2030-11-04")
+    ringing.finish("1") // Unattended timeout never records a wake-up.
+    check(ringing.stop().isEmpty())
+    ringing.start("1", "2030-11-04")
+    ringing.start("2", "2030-11-05")
+    check(ringing.stop() == setOf("2030-11-04", "2030-11-05"))
+    println("Sleep alarm Stop: 6 checks passed")
 }

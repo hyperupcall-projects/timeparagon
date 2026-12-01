@@ -288,6 +288,10 @@ pub fn notify() {
 #[cfg(target_os = "android")]
 fn refresh() -> bool {
 	let config = day::load_config();
+	if let Err(error) = crate::sleep_alarms::record_wakeups(&config) {
+		eprintln!("Could not record alarm wake-up: {error}");
+		return false;
+	}
 	publish_theme();
 	// Standalone alarms do not depend on Google sign-in or calendar reminders.
 	crate::reminders::publish(&config);

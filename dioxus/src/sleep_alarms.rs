@@ -197,6 +197,68 @@ fn stop_alarms() {
 	crate::reminders::broadcast_extras("dev.kofler.timeparagon.sleepalarms.STOP", &[]);
 }
 
+/// Consume durable native Stop receipts only after the night is saved. Keeping
+/// the receipt on an error lets Android retry with the original timestamp.
+#[cfg(any(target_os = "android", test))]
+fn consume_wakeups(
+	directory: &Path,
+	mut record: impl FnMut(chrono::NaiveDate, chrono::DateTime<chrono::Local>) -> Result<(), String>,
+) -> Result<(), String> {
+	timeparagon_core::fsutil::locked(&directory.join("consume"), || {
+		let entries = match std::fs::read_dir(directory) {
+			Ok(entries) => entries,
+			Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+			Err(error) => return Err(error.to_string()),
+		};
+		let mut files = entries
+			.filter_map(Result::ok)
+			.map(|e| e.path())
+			.filter(|path| path.extension().is_some_and(|e| e == "json"))
+			.collect::<Vec<_>>();
+		files.sort();
+		for file in files {
+			#[derive(Deserialize)]
+			struct Wakeup {
+				date: chrono::NaiveDate,
+				at: i64,
+			}
+			let wake: Wakeup =
+				serde_json::from_slice(&std::fs::read(&file).map_err(|e| e.to_string())?)
+					.map_err(|e| e.to_string())?;
+			let at = chrono::DateTime::from_timestamp_millis(wake.at)
+				.ok_or("Invalid alarm Stop timestamp")?
+				.with_timezone(&chrono::Local);
+			record(wake.date, at)?;
+			std::fs::remove_file(file).map_err(|e| e.to_string())?;
+		}
+		Ok(())
+	})
+}
+
+#[cfg(target_os = "android")]
+pub fn record_wakeups(config: &Config) -> Result<(), String> {
+	let home = std::env::var_os("HOME").ok_or("Cannot locate alarm Stop receipts")?;
+	let mut consumed = false;
+	let result = consume_wakeups(
+		&PathBuf::from(home).join("sleep-alarm-wakeups"),
+		|date, at| {
+			if let Some(event) = sleep::record_alarm_wake(&config.calendar, date, at)? {
+				crate::sleep::show_finished(&event, config.appearance.time_format);
+			}
+			// Publish the completed night before removing its cancellation receipt.
+			publish(config);
+			consumed = true;
+			Ok(())
+		},
+	);
+	if consumed {
+		// Re-evaluate after removal too: an ignored early Stop may leave the
+		// plan unchanged, so publish alone need not send a SYNC broadcast.
+		crate::reminders::broadcast_extras("dev.kofler.timeparagon.sleepalarms.SYNC", &[]);
+	}
+	result
+}
+
 #[cfg(target_os = "android")]
 fn picked_sounds(settings: &Settings) -> Result<Option<Settings>, String> {
 	let Some(home) = std::env::var_os("HOME") else {
@@ -403,6 +465,39 @@ mod tests {
 	use super::*;
 	use chrono::{Duration, NaiveDate};
 	use timeparagon_core::calendar::{self, Details, Event};
+
+	#[test]
+	fn alarm_stop_receipts_keep_the_original_date_and_time_until_a_successful_save() {
+		let directory = tempfile::tempdir().unwrap();
+		let date = NaiveDate::from_ymd_opt(2030, 11, 4).unwrap();
+		// The alarm belongs to the fourth even if its offset rang after midnight.
+		let at = calendar::at_clock(date + Duration::days(1), 0, 15);
+		let receipt = directory.path().join("2030-11-04.json");
+		let bytes =
+			serde_json::to_vec(&serde_json::json!({"date": date, "at": at.timestamp_millis()}))
+				.unwrap();
+		std::fs::write(&receipt, &bytes).unwrap();
+		std::fs::write(directory.path().join("unfinished.json.new"), b"partial").unwrap();
+		let mut attempts = 0;
+		assert!(
+			consume_wakeups(directory.path(), |day, stopped| {
+				assert_eq!((day, stopped), (date, at));
+				attempts += 1;
+				Err("offline".into())
+			})
+			.is_err()
+		);
+		assert_eq!(std::fs::read(&receipt).unwrap(), bytes);
+		consume_wakeups(directory.path(), |day, stopped| {
+			assert_eq!((day, stopped), (date, at));
+			attempts += 1;
+			Ok(())
+		})
+		.unwrap();
+		assert!(!receipt.exists());
+		consume_wakeups(directory.path(), |_, _| panic!("already consumed")).unwrap();
+		assert_eq!(attempts, 2);
+	}
 
 	#[test]
 	fn multiple_alarms_keep_their_offsets_device_sounds_and_independent_volume() {

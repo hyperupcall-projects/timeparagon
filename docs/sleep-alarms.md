@@ -16,7 +16,18 @@ permission to read the whole music library is needed.
 The volume slider scales that sound against the phone's system alarm volume;
 it does not change other alarms or the system volume. **Test alarm** plays it
 for ten seconds. The ringing notification has **Stop**, which silences all
-currently ringing sleep alarms. Unattended ringing stops after ten minutes.
+currently ringing sleep alarms and records the time you pressed it as that
+night's actual wake-up time, rounded down to the minute. **Stop ringing sleep
+alarms** in Settings does the same. This works with the app closed and without
+a widget. The Stop timestamp is saved on the phone immediately; a background
+job applies it to the sleep record and syncs it when a connection is available.
+Later alarms for that night are cancelled immediately. An existing actual
+wake-up time is preserved. If you did not press **Go to bed**, the scheduled
+bedtime is used and remains marked as estimated. Alarms stopped before the
+night's sleep start do not record a wake-up.
+
+Test alarms and unattended timeouts do not record wake-up times. Unattended
+ringing stops after ten minutes.
 Android's alarm volume and Do Not Disturb settings still apply. A sound that
 cannot be opened falls back to the phone's default alarm sound.
 
@@ -81,4 +92,8 @@ set `KOTLINC` to its executable. Build Android with `scripts/build-android.sh`.
 On a phone, verify grants and denials, pick a device tone and an audio file,
 set different volumes on two alarms, then schedule alarms with the app closed
 and screen locked. Also verify Stop, reboot restoration, revoked exact access,
-and finishing or editing a night before its pending alarm fires.
+and finishing or editing a night before its pending alarm fires. Stop a real
+alarm with the app closed (also while offline), then verify the original Stop
+time appears as actual wake-up after syncing. Verify that test alarms,
+timeouts, and Stop with nothing ringing do not finish sleep, and that later
+alarms for the finished night stay cancelled.

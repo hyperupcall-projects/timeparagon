@@ -351,6 +351,106 @@ pub fn apply_timer(event: &mut Event, timer: Timer, now: DateTime<Local>) -> Res
 	Ok(())
 }
 
+/// Records an alarm's explicit Stop, preserving an already recorded wake-up.
+/// When bedtime was not timed, the planned start remains an estimate.
+fn apply_alarm_wake(event: &mut Event, at: DateTime<Local>) -> Result<bool, String> {
+	let record = event
+		.details
+		.sleep
+		.as_mut()
+		.ok_or("Missing sleep metadata")?;
+	if record.actual_end.is_some() {
+		return Ok(false);
+	}
+	let at = at
+		.with_second(0)
+		.and_then(|t| t.with_nanosecond(0))
+		.unwrap_or(at);
+	let start = record.actual_start.unwrap_or(event.start);
+	// An alarm offset can put it before this night even began.
+	if at < start {
+		return Ok(false);
+	}
+	if record.actual_start.is_none() {
+		record.actual_start = Some(start);
+		record.estimated_start = true;
+	}
+	record.actual_end = Some(at);
+	record.estimated_end = false;
+	event.details.description = description(event);
+	Ok(true)
+}
+
+/// Applies a phone's saved Stop timestamp to its night, even after midnight
+/// or an offline period. Blocking; acknowledge the receipt only after Google
+/// confirms the write. Read Google first to preserve a finish on another device.
+pub fn record_alarm_wake(
+	settings: &CalendarSettings,
+	wake_date: NaiveDate,
+	at: DateTime<Local>,
+) -> Result<Option<Event>, String> {
+	let calendar_id = settings
+		.app_calendar
+		.as_deref()
+		.ok_or("Sleep calendar is not configured")?;
+	let path = crate::task_db::path().ok_or("Cannot locate database")?;
+	let local = super::repository::all_events(&path)?
+		.into_iter()
+		.find(|event| {
+			event.calendar_id == calendar_id
+				&& event
+					.details
+					.sleep
+					.as_ref()
+					.is_some_and(|record| record.wake_date == wake_date)
+		});
+	if local.as_ref().is_some_and(|event| event.details.sending) {
+		return Err("A sleep edit is still being saved".into());
+	}
+	if local
+		.as_ref()
+		.and_then(|event| event.details.sleep.as_ref())
+		.is_some_and(|record| record.actual_end.is_some())
+	{
+		return Ok(None);
+	}
+	let token = super::GoogleClient::from_settings(settings).access_token()?;
+	let remote = get(&token, calendar_id, wake_date)?;
+	let new = remote.is_none();
+	let mut event = remote.or(local).unwrap_or_else(|| {
+		let (start, end) = plan(wake_date, &[times_for(settings, wake_date); 7]);
+		Event {
+			id: event_id(wake_date),
+			calendar_id: calendar_id.into(),
+			title: "Sleep".into(),
+			start,
+			end,
+			all_day: false,
+			color: COLOR,
+			completed: false,
+			details: super::Details {
+				sleep: Some(Record::planned(wake_date)),
+				..Default::default()
+			},
+		}
+	});
+	if !apply_alarm_wake(&mut event, at)? {
+		// Also refresh the local copy when another device already finished it.
+		remember(&event);
+		return Ok(None);
+	}
+	super::operations::submit_and_wait(
+		super::operations::Job::Sleep {
+			event: event.clone(),
+			new,
+		},
+		Some(&event),
+		&event.calendar_id,
+		&event.id,
+	)?;
+	Ok(Some(event))
+}
+
 fn collection(calendar_id: &str) -> String {
 	format!(
 		"{}/{}/events",
@@ -1050,6 +1150,49 @@ mod tests {
 		assert_eq!(record.actual_minutes(), Some(7 * 60 + 25));
 		assert_eq!(parsed.details.description, "12:40 – 8:05AM\n7h 25m / 8h");
 		assert_eq!(title(&parsed), "Sleep");
+	}
+
+	#[test]
+	fn alarm_stop_finishes_at_the_captured_minute_and_preserves_the_plan() {
+		let mut event = night();
+		let planned = (event.start, event.end);
+		apply_timer(&mut event, Timer::Start, at(2)).unwrap();
+		let stop = at(8) + Duration::minutes(7) + Duration::seconds(49);
+		assert!(apply_alarm_wake(&mut event, stop).unwrap());
+		let record = event.details.sleep.as_ref().unwrap();
+		assert_eq!(record.actual_start, Some(at(2)));
+		assert_eq!(record.actual_end, Some(at(8) + Duration::minutes(7)));
+		assert!(!record.estimated_end);
+		assert!(!record.sleeping());
+		assert_eq!(record.wake_date, date());
+		assert_eq!((event.start, event.end), planned);
+		let finished = event.clone();
+		assert!(!apply_alarm_wake(&mut event, at(10)).unwrap());
+		assert_eq!(event, finished); // A retry or another Stop cannot change it.
+	}
+
+	#[test]
+	fn alarm_stop_without_a_timer_keeps_bedtime_estimated_and_rejects_early_offsets() {
+		let mut event = night();
+		let planned = event.clone();
+		assert!(!apply_alarm_wake(&mut event, at(0)).unwrap());
+		assert_eq!(event, planned);
+		assert!(apply_alarm_wake(&mut event, at(8)).unwrap());
+		let record = event.details.sleep.as_ref().unwrap();
+		assert_eq!(record.actual_start, Some(event.start));
+		assert!(record.estimated_start);
+		assert_eq!(record.actual_end, Some(at(8)));
+		assert!(!record.estimated_end);
+	}
+
+	#[test]
+	fn alarm_stop_preserves_a_manually_recorded_wake_up_and_its_bedtime() {
+		let mut event = night();
+		apply_timer(&mut event, Timer::Start, at(2)).unwrap();
+		apply_timer(&mut event, Timer::Finish, at(7)).unwrap();
+		let manual = event.clone();
+		assert!(!apply_alarm_wake(&mut event, at(8)).unwrap());
+		assert_eq!(event, manual);
 	}
 
 	#[test]

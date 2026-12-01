@@ -35,8 +35,21 @@ class WidgetRefreshService : JobService() {
 
     companion object {
         const val JOB_ID = 7301
+        private const val WAKE_JOB_ID = 7302
         private const val TAG = "TimeParagonWidget"
         private const val PERIOD_MILLIS = 30 * 60 * 1000L
+
+        /** Runs even without a widget. The receipt preserves the offline Stop time. */
+        fun recordWakeups(context: Context) {
+            val scheduler = context.getSystemService(JobScheduler::class.java)
+            if (scheduler.getPendingJob(WAKE_JOB_ID) != null) return
+            scheduler.schedule(
+                JobInfo.Builder(WAKE_JOB_ID, ComponentName(context, WidgetRefreshService::class.java))
+                    .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                    .setPersisted(true)
+                    .build(),
+            )
+        }
 
         fun schedule(context: Context) {
             val scheduler = context.getSystemService(JobScheduler::class.java)

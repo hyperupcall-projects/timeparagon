@@ -10,6 +10,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import android.util.AtomicFile
+import dev.kofler.timeparagon.widget.WidgetRefreshService
 import org.json.JSONObject
 import java.io.File
 import java.util.Calendar
@@ -25,8 +27,36 @@ object SleepAlarms {
     private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
     fun load(context: Context): JSONObject? = runCatching {
-        JSONObject(File(context.filesDir, "sleep-alarms.json").readText())
+        JSONObject(File(context.filesDir, "sleep-alarms.json").readText()).also { plan ->
+            // A Stop takes effect before the background writer reaches Google.
+            val overrides = plan.getJSONArray("overrides")
+            for (file in wakeupFiles(context)) {
+                overrides.put(JSONObject().put("date", file.nameWithoutExtension)
+                    .put("at", 0).put("finished", true))
+            }
+        }
     }.getOrNull()
+
+    private fun wakeupFiles(context: Context): List<File> =
+        File(context.filesDir, "sleep-alarm-wakeups").listFiles().orEmpty()
+            .filter { it.extension == "json" }
+
+    /** Keep the original Stop time through offline periods and process death. */
+    fun recordWakeups(context: Context, dates: Set<String>, at: Long) {
+        val directory = File(context.filesDir, "sleep-alarm-wakeups").apply { mkdirs() }
+        for (date in dates) {
+            require(Regex("\\d{4}-\\d{2}-\\d{2}").matches(date))
+            val target = File(directory, "$date.json")
+            if (target.exists()) continue // The first Stop wins.
+            val file = AtomicFile(target)
+            val output = file.startWrite()
+            try {
+                output.write(JSONObject().put("date", date).put("at", at).toString().toByteArray(Charsets.UTF_8))
+                file.finishWrite(output)
+            } catch (error: Exception) { file.failWrite(output); throw error }
+        }
+        sync(context)
+    }
 
     fun exactAllowed(context: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
         context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
@@ -66,6 +96,7 @@ object SleepAlarms {
 
     /** Only one upcoming occurrence per rule is armed, then advanced on fire. */
     @Synchronized fun sync(context: Context) {
+        if (wakeupFiles(context).isNotEmpty()) WidgetRefreshService.recordWakeups(context)
         ensureChannel(context)
         val manager = context.getSystemService(AlarmManager::class.java)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -119,6 +150,7 @@ object SleepAlarms {
         if (!context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) return
         val service = Intent(context, SleepAlarmService::class.java)
             .putExtra("alarm", alarm.toString()).putExtra("test", test)
+            .putExtra("date", intent.getStringExtra("date"))
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service) else context.startService(service)
     }
 }
@@ -131,7 +163,7 @@ class SleepAlarmReceiver : BroadcastReceiver() {
                 when (intent.action) {
                     SleepAlarms.FIRE -> SleepAlarms.fire(context, intent)
                     SleepAlarms.TEST -> SleepAlarms.fire(context, intent, true)
-                    SleepAlarms.STOP -> context.stopService(Intent(context, SleepAlarmService::class.java))
+                    SleepAlarms.STOP -> SleepAlarmService.stop(context)
                     else -> SleepAlarms.sync(context)
                 }
             } catch (error: Exception) { Log.e("SleepAlarms", "Could not handle alarm", error) }
