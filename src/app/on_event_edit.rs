@@ -103,14 +103,8 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			Task::none()
 		}
 		EventEditMessage::EventEditDateChanged(text) => {
-			let habit = edited_event(state).is_some_and(|event| event.is_habit());
 			if let Some(draft) = state.calendar.edit_draft.as_mut() {
-				let duration = draft.end - draft.start;
 				draft.set_date_text(text);
-				if habit {
-					draft.end = draft.start + duration;
-					draft.end_date_text = draft.end.date_naive().to_string();
-				}
 			}
 			Task::none()
 		}
@@ -128,16 +122,9 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			Task::none()
 		}
 		EventEditMessage::EventEditStartChanged(text) => {
-			let habit = edited_event(state).is_some_and(|event| event.is_habit());
 			if let Some(draft) = state.calendar.edit_draft.as_mut() {
-				let duration = draft.end - draft.start;
 				draft.set_start_text(text);
 				draft.all_day = false;
-				if habit {
-					draft.end = draft.start + duration;
-					draft.end_text = calendar::clock_label(draft.end);
-					draft.end_date_text = draft.end.date_naive().to_string();
-				}
 			}
 			Task::none()
 		}

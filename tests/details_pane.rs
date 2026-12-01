@@ -304,6 +304,10 @@ fn dragged_habit_stays_editable_after_description_and_project_done() {
 	);
 	let _ = app::update(
 		&mut state,
+		Message::EventEdit(EventEditMessage::EventEditEndChanged("10:45".into())),
+	);
+	let _ = app::update(
+		&mut state,
 		Message::EventEdit(EventEditMessage::EventEditTitleChanged(
 			"Morning stretch".into(),
 		)),
@@ -321,7 +325,7 @@ fn dragged_habit_stays_editable_after_description_and_project_done() {
 }
 
 #[test]
-fn moving_a_habit_start_keeps_its_duration() {
+fn a_habits_start_and_end_can_be_edited_independently() {
 	let mut state = state();
 	let mut snapshot = calendar::sample_snapshot();
 	snapshot
@@ -336,12 +340,11 @@ fn moving_a_habit_start_keeps_its_duration() {
 		&mut state,
 		Message::Event(EventMessage::EventOpened("standup".into())),
 	);
-	let original = state.calendar.edit_draft.as_ref().unwrap();
-	let duration = original.end - original.start;
 	let _ = app::update(
 		&mut state,
 		Message::EventEdit(EventEditMessage::EventEditDateChanged("2026-11-02".into())),
 	);
+	let end = state.calendar.edit_draft.as_ref().unwrap().end;
 	let _ = app::update(
 		&mut state,
 		Message::EventEdit(EventEditMessage::EventEditStartChanged("23:30".into())),
@@ -349,7 +352,30 @@ fn moving_a_habit_start_keeps_its_duration() {
 	let draft = state.calendar.edit_draft.as_ref().unwrap();
 	assert_eq!(draft.start.date_naive().to_string(), "2026-11-02");
 	assert_eq!(calendar::clock_label(draft.start), "23:30");
-	assert_eq!(draft.end - draft.start, duration);
+	assert_eq!(draft.end, end);
+	let start = draft.start;
+	let _ = app::update(
+		&mut state,
+		Message::Event(EventMessage::EventEndDateChanged("2026-11-03".into())),
+	);
+	let _ = app::update(
+		&mut state,
+		Message::EventEdit(EventEditMessage::EventEditEndChanged("00:45".into())),
+	);
+	let draft = state.calendar.edit_draft.as_ref().unwrap();
+	assert_eq!(draft.start, start);
+	assert_eq!(draft.end_date_text, "2026-11-03");
+	assert_eq!(draft.end_text, "00:45");
+	assert_eq!((draft.end - draft.start).num_minutes(), 75);
+	assert!(draft.validate().is_ok());
+	let _ = app::update(
+		&mut state,
+		Message::EventEdit(EventEditMessage::EventEditLengthChanged(90)),
+	);
+	let draft = state.calendar.edit_draft.as_ref().unwrap();
+	assert_eq!(draft.start, start);
+	assert_eq!(draft.end_date_text, "2026-11-03");
+	assert_eq!(draft.end_text, "01:00");
 }
 
 #[test]
@@ -554,9 +580,13 @@ fn editing_a_habit_outside_the_visible_day_uses_the_calendar_editor() {
 		&mut state,
 		Message::EventEdit(EventEditMessage::EventEditStartChanged("10:00".into())),
 	);
+	let _ = app::update(
+		&mut state,
+		Message::EventEdit(EventEditMessage::EventEditEndChanged("11:15".into())),
+	);
 	let draft = state.calendar.edit_draft.as_ref().unwrap();
 	assert_eq!(draft.start_text, "10:00");
-	assert_eq!(draft.end_text, "10:30");
+	assert_eq!(draft.end_text, "11:15");
 	assert_eq!(draft.projects.ids, [7]);
 	state.calendar.apply_snapshot(calendar::sample_snapshot());
 	assert_eq!(

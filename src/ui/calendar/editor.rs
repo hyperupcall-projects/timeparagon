@@ -272,9 +272,8 @@ pub fn event_editor<'a>(
 			EventEditMessage::EventEditStartChanged,
 		),
 	};
-	// A habit's length is not edited here. An all-day end date is the last
-	// day covered, not Google's exclusive end.
-	let end = (!event.is_habit()).then(|| crate::ui::time_span::Endpoint {
+	// An all-day end date is the last day covered, not Google's exclusive end.
+	let end = crate::ui::time_span::Endpoint {
 		label: "End",
 		date: Some(
 			crate::ui::controls::date_chip(&draft.end_date_text, false, true, size, |v0| {
@@ -287,8 +286,8 @@ pub fn event_editor<'a>(
 			&draft.end_text,
 			EventEditMessage::EventEditEndChanged,
 		),
-	});
-	let length = (end.is_some() && !draft.all_day).then(|| {
+	};
+	let length = (!draft.all_day).then(|| {
 		crate::ui::time_span::length(
 			(draft.end - draft.start).num_minutes(),
 			None,
@@ -298,7 +297,11 @@ pub fn event_editor<'a>(
 		)
 	});
 	scheduling = scheduling.push(crate::ui::time_span::view(
-		start, length, end, all_day, metrics,
+		start,
+		length,
+		Some(end),
+		all_day,
+		metrics,
 	));
 	scheduling = scheduling.push(super::super::recurrence::editor(
 		&draft.rule,

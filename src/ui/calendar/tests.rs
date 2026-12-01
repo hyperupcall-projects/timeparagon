@@ -689,6 +689,62 @@ fn save_menu_overlays_the_scroll_pane_without_changing_layout() {
 }
 
 #[test]
+fn a_habit_uses_the_shared_end_clock_and_duration_controls() {
+	for width in [240.0, 360.0] {
+		let mut state = State::blank();
+		let mut snapshot = calendar::sample_snapshot();
+		let habit = snapshot
+			.events
+			.iter_mut()
+			.find(|e| e.id == "standup")
+			.unwrap();
+		habit.details.habit = true;
+		state.calendar = calendar::Store::with_snapshot(snapshot);
+		state.calendar.open_event = Some("standup".into());
+		let event = state.calendar.event("standup").unwrap();
+		state.calendar.edit_draft = Some(calendar::EditDraft::from_event(event));
+		let metrics = Metrics::of(Size::new(width, 1000.0));
+		let mut ui = iced_test::Simulator::with_size(
+			Default::default(),
+			metrics.size,
+			details_pane(&state, &metrics),
+		);
+		assert!(ui.find("Start").is_ok());
+		assert!(ui.find("End").is_ok());
+		assert!(ui.find("30 min").is_ok());
+		ui.click("+").unwrap();
+		assert!(ui.into_messages().any(|message| matches!(
+			message,
+			Message::EventEdit(EventEditMessage::EventEditLengthChanged(45))
+		)));
+
+		let end = state.calendar.edit_draft.as_ref().unwrap().end_text.clone();
+		let mut ui = iced_test::Simulator::with_size(
+			Default::default(),
+			metrics.size,
+			details_pane(&state, &metrics),
+		);
+		ui.click(end.as_str()).unwrap();
+		assert!(ui.into_messages().any(|message| matches!(
+			message,
+			Message::Picker(crate::ui::controls::Action::Clock(Some(key))) if key == "standup:end"
+		)));
+		state.clock_open = Some("standup:end".into());
+		let mut ui = iced_test::Simulator::with_size(
+			Default::default(),
+			metrics.size,
+			details_pane(&state, &metrics),
+		);
+		let evening = format!("{}:{}", end[..2].parse::<u32>().unwrap() + 12, &end[3..]);
+		ui.click("Night").unwrap();
+		assert!(ui.into_messages().any(|message| matches!(
+			message,
+			Message::EventEdit(EventEditMessage::EventEditEndChanged(value)) if value == evening
+		)));
+	}
+}
+
+#[test]
 fn an_open_event_is_edited_in_the_pane_without_an_edit_popup() {
 	let mut state = State::blank();
 	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
@@ -811,7 +867,7 @@ fn event_title_click_enters_rename_and_enter_saves() {
 }
 
 #[test]
-fn habit_details_show_start_day_repeat_projects_and_location() {
+fn habit_details_show_both_times_repeat_projects_and_location() {
 	let mut state = State::blank();
 	let mut snapshot = calendar::sample_snapshot();
 	let event = snapshot
@@ -835,13 +891,13 @@ fn habit_details_show_start_day_repeat_projects_and_location() {
 	for label in [
 		"Projects",
 		"Start",
+		"End",
 		"Repeat",
 		"Location",
 		"Save current event",
 	] {
 		assert!(ui.find(label).is_ok(), "{label}");
 	}
-	assert!(ui.find("End").is_err());
 	assert!(ui.find("Calendar").is_err());
 }
 
@@ -889,10 +945,16 @@ fn a_habit_planned_in_a_block_opens_with_habit_details() {
 			metrics.size,
 			details_pane(&state, &metrics),
 		);
-		for label in ["Habit", "Start", "Repeat", "Record habit", "Mark as done"] {
+		for label in [
+			"Habit",
+			"Start",
+			"End",
+			"Repeat",
+			"Record habit",
+			"Mark as done",
+		] {
 			assert!(ui.find(label).is_ok(), "{label}, focus={focus}");
 		}
-		assert!(ui.find("End").is_err());
 		assert!(ui.find("Ignore Task").is_err());
 		assert!(ui.find("Deadline").is_err());
 		ui.click("Record habit").unwrap();

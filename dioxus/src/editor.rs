@@ -1200,7 +1200,7 @@ fn EventEditor(
 				if assigned {
 					p { class: "hint", "Scheduled by its time block. Change it from the time block." }
 				}
-				Field { label: if habit { "Start day" } else { "Start Time" },
+				Field { label: "Start Time",
 					div { class: "editor-row",
 						input {
 							class: "client-input",
@@ -1208,7 +1208,7 @@ fn EventEditor(
 							aria_label: "Start date",
 							disabled: is_busy || assigned,
 							value: "{values.date_text}",
-							oninput: move |event| set_start_date(&mut draft.write(), event.value(), habit),
+							oninput: move |event| draft.write().set_date_text(event.value()),
 						}
 						input {
 							class: "client-input",
@@ -1216,33 +1216,35 @@ fn EventEditor(
 							aria_label: "Start time",
 							disabled: is_busy || assigned,
 							value: "{values.start_text}",
-							oninput: move |event| set_start_time(&mut draft.write(), event.value(), habit),
+							oninput: move |event| {
+								let mut draft = draft.write();
+								draft.set_start_text(event.value());
+								draft.all_day = false;
+							},
 						}
 					}
 				}
-				if !habit {
-					Field { label: "End Time",
-						div { class: "editor-row",
-							input {
-								class: "client-input",
-								r#type: "date",
-								aria_label: "End date",
-								disabled: is_busy || assigned,
-								value: "{values.end_date_text}",
-								oninput: move |event| draft.write().set_end_date_text(event.value()),
-							}
-							input {
-								class: "client-input",
-								r#type: "time",
-								aria_label: "End time",
-								disabled: is_busy || assigned,
-								value: "{values.end_text}",
-								oninput: move |event| {
-									let mut draft = draft.write();
-									draft.set_end_text(event.value());
-									draft.all_day = false;
-								},
-							}
+				Field { label: "End Time",
+					div { class: "editor-row",
+						input {
+							class: "client-input",
+							r#type: "date",
+							aria_label: "End date",
+							disabled: is_busy || assigned,
+							value: "{values.end_date_text}",
+							oninput: move |event| draft.write().set_end_date_text(event.value()),
+						}
+						input {
+							class: "client-input",
+							r#type: "time",
+							aria_label: "End time",
+							disabled: is_busy || assigned,
+							value: "{values.end_text}",
+							oninput: move |event| {
+								let mut draft = draft.write();
+								draft.set_end_text(event.value());
+								draft.all_day = false;
+							},
 						}
 					}
 				}
@@ -1461,27 +1463,6 @@ fn MeetingActions(event: Event, settings: CalendarSettings, on_saved: EventHandl
 		if let Some(message) = error() {
 			p { class: "editor-error", role: "alert", "{message}" }
 		}
-	}
-}
-
-/// A habit's end follows its start, so its length stays as it was.
-fn set_start_date(draft: &mut EditDraft, text: String, habit: bool) {
-	let duration = draft.end - draft.start;
-	draft.set_date_text(text);
-	if habit {
-		draft.end = draft.start + duration;
-		draft.end_date_text = draft.end.date_naive().to_string();
-	}
-}
-
-fn set_start_time(draft: &mut EditDraft, text: String, habit: bool) {
-	let duration = draft.end - draft.start;
-	draft.set_start_text(text);
-	draft.all_day = false;
-	if habit {
-		draft.end = draft.start + duration;
-		draft.end_text = calendar::clock_label(draft.end);
-		draft.end_date_text = draft.end.date_naive().to_string();
 	}
 }
 
@@ -3138,8 +3119,9 @@ mod tests {
 	}
 
 	#[test]
-	fn a_habit_offers_completion_and_a_start_day_but_no_end() {
+	fn a_habit_offers_completion_and_the_same_time_fields_as_an_event() {
 		let mut habit = event("h1", "blocks", "Stretch");
+		let event_html = render(habit.clone());
 		habit.details.habit = true;
 		let html = render(habit);
 		assert_offers(
@@ -3148,11 +3130,25 @@ mod tests {
 				"kind-chip",
 				">Habit<",
 				"Mark as done",
-				"Start day",
+				"Start Time",
+				"End Time",
+				"aria-label=\"Start date\"",
+				"aria-label=\"Start time\"",
+				"aria-label=\"End date\"",
+				"aria-label=\"End time\"",
 				"Repeat",
 			],
 		);
-		assert!(!html.contains("End Time"));
+		let scheduling = |html: &str| {
+			html.split("aria-label=\"Scheduling\"")
+				.nth(1)
+				.unwrap()
+				.split("</section>")
+				.next()
+				.unwrap()
+				.to_owned()
+		};
+		assert_eq!(scheduling(&html), scheduling(&event_html));
 	}
 
 	#[test]
@@ -3173,14 +3169,14 @@ mod tests {
 			&html,
 			&[
 				">Habit<",
-				"Start day",
+				"Start Time",
+				"End Time",
 				"Mark as done",
 				"Repeat",
 				"Scheduled by its time block",
 			],
 		);
 		assert!(html.contains("readonly"));
-		assert!(!html.contains("End Time"));
 		assert!(!html.contains("Complete task"));
 	}
 
