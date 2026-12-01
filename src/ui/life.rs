@@ -1196,7 +1196,7 @@ fn area_panel<'a>(
 
 	// Goals.
 	page = page.push(gap());
-	page = page.push(heading("Goals", Some(area.goals.len()), metrics));
+	page = page.push(heading("Goals", None, metrics));
 	for goal in &area.goals {
 		let progress = area.goal_progress(goal, &score);
 		let count = area.objectives_of(goal.id).count();
@@ -1250,7 +1250,7 @@ fn area_panel<'a>(
 		.into_iter()
 		.filter(|project| projects.resolve_area(project.area) == area.id)
 		.collect();
-	page = page.push(heading("Projects", Some(in_area.len()), metrics));
+	page = page.push(heading("Projects", None, metrics));
 	for project in in_area {
 		let tasks = project_tasks(state, project.id).len();
 		let serves = projects.objectives_of_project(project.id).count();
