@@ -3113,11 +3113,36 @@ fn every_life_page_and_panel_renders_with_goals_objectives_and_reviews() {
 	] {
 		life(&mut state, Action::Open(selection));
 		let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
+		let kind = match selection {
+			Selection::Area(_) => "Area",
+			Selection::Goal(_) => "Goal",
+			Selection::Objective(_) => "Objective",
+			Selection::Project(_) => "Project",
+		};
+		assert!(panel.find(kind).is_ok(), "{kind} chip");
+		assert!(panel.find("Area settings").is_err());
+		assert!(panel.find("Color").is_err(), "color is behind the chip");
 		if selection == Selection::Goal(goal) {
 			assert!(panel.find("Add objective").is_ok());
 			assert!(panel.find("Remove goal").is_err());
 		}
 	}
+	life(&mut state, Action::Rename("Thesis".into()));
+	{
+		let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
+		panel.click("Thesis").unwrap();
+		assert!(
+			panel
+				.into_messages()
+				.any(|message| matches!(message, Message::Life(Action::EditTitle)))
+		);
+	}
+	life(&mut state, Action::EditTitle);
+	{
+		let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
+		assert!(panel.find("Press Enter when done").is_ok());
+	}
+	life(&mut state, Action::FinishTitle);
 	let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
 	assert!(panel.find("Objectives it serves").is_ok());
 	panel.click("‹ Back").unwrap();

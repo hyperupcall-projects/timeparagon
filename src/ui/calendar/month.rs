@@ -614,15 +614,16 @@ const COLOR_MENU_PADDING: f32 = 12.0;
 
 /// A kind chip that opens `menu`, the item's color controls, below it. It
 /// takes the same heavier edge as an event on the grid when pointed at.
-fn color_chip<'a>(
-	state: &State,
-	event: &Event,
+/// `toggle` opens and closes the menu; `dismiss` closes it.
+pub(crate) fn color_chip<'a>(
 	kind: String,
 	color: Color,
+	open: bool,
+	toggle: Message,
+	dismiss: Message,
 	menu: Element<'a, Message>,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
-	let open = state.color_menu.as_deref() == Some(event.id.as_str());
 	let ink = on_color(color);
 	let chip = button(
 		text(kind)
@@ -631,9 +632,7 @@ fn color_chip<'a>(
 			.wrapping(text::Wrapping::None),
 	)
 	.padding([2.0, 8.0])
-	.on_press(Message::EventEdit(EventEditMessage::ColorMenuToggled(
-		event.id.clone(),
-	)))
+	.on_press(toggle)
 	.style(move |_, status| {
 		let hovered = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
 		button::Style {
@@ -654,7 +653,7 @@ fn color_chip<'a>(
 		chip,
 		iced::widget::opaque(card),
 		open,
-		Message::EventEdit(EventEditMessage::ColorMenuClosed),
+		dismiss,
 		COLOR_MENU_WIDTH,
 	)
 }
@@ -671,7 +670,15 @@ pub(crate) fn titled<'a>(
 ) -> Element<'a, Message> {
 	let (kind, color) = event_kind(state, event);
 	let chip = match color_menu {
-		Some(menu) => color_chip(state, event, kind, color, menu, metrics),
+		Some(menu) => color_chip(
+			kind,
+			color,
+			state.color_menu.as_deref() == Some(event.id.as_str()),
+			Message::EventEdit(EventEditMessage::ColorMenuToggled(event.id.clone())),
+			Message::EventEdit(EventEditMessage::ColorMenuClosed),
+			menu,
+			metrics,
+		),
 		None => kind_chip(kind, color, metrics),
 	};
 	row![container(title).width(Fill), chip]

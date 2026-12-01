@@ -4,16 +4,16 @@
 //! others.
 
 use chrono::{Datelike, NaiveDate};
+use iced::font::Weight;
 use iced::widget::{Space, button, column, container, progress_bar, row, text};
-use iced::{Alignment, Border, Color, Element, Fill, Length, Theme};
+use iced::{Alignment, Border, Color, Element, Fill, Font, Length, Theme};
 use timeparagon_core::notes::Pastel;
 
 use crate::app::{Message, State};
-use crate::calendar::colors;
 use crate::config::{LifeArea, Measure, Objective, Pace, ProjectsSettings, Status};
 use crate::life::{Action, Horizon, Open, Page, Selection, VisionMode, habit_score, project_tasks};
 
-use super::calendar::{color_circle, swatch_button};
+use super::calendar::{color_chip, color_circle, item_color_picker, kind_chip};
 use super::controls;
 use super::layout::Metrics;
 
@@ -396,32 +396,6 @@ fn segmented<'a, T: Copy + PartialEq + 'a>(
 		);
 	}
 	line.wrap().into()
-}
-
-fn color_picker<'a>(
-	current: Option<Color>,
-	on_pick: impl Fn(Option<Color>) -> Message,
-	metrics: &Metrics,
-) -> Element<'a, Message> {
-	let size = metrics.label();
-	let mut swatches = row![].spacing(6);
-	for color in colors::palette() {
-		swatches = swatches.push(swatch_button(
-			color,
-			current == Some(color),
-			on_pick(Some(color)),
-		));
-	}
-	let no_color = button(text("No color").size(size - 1.0).center())
-		.on_press(on_pick(None))
-		.style(if current.is_none() {
-			controls::primary
-		} else {
-			controls::secondary
-		});
-	column![swatches.wrap().vertical_spacing(6.0), no_color]
-		.spacing(6)
-		.into()
 }
 
 /// Remove, and then the yes or no that removing waits for.
@@ -1042,27 +1016,101 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	.into()
 }
 
-/// The kind of thing open, over its name.
+/// How the title of what is open is edited.
+struct TitleEdit<'a> {
+	/// The saved name, shown until the title is clicked.
+	name: &'a str,
+	/// What is typed into the box once it is.
+	typed: &'a str,
+	placeholder: &'static str,
+	on_input: Box<dyn Fn(String) -> Message + 'a>,
+}
+
+/// The name of what is open with its kind in a chip pinned to the top-right,
+/// as on an event's page. Pointing at the name outlines it, and clicking it
+/// turns it into a box to type a new one into. With `color_menu`, the chip
+/// opens it for choosing the color.
 fn panel_title<'a>(
+	open: &'a Open,
 	kind: &'static str,
 	color: Color,
-	title: Element<'a, Message>,
+	title: TitleEdit<'a>,
+	color_menu: Option<Element<'a, Message>>,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
-	column![
-		row![
-			color_circle(color),
-			text(kind.to_uppercase())
-				.size(metrics.label() - 2.0)
-				.style(text::secondary)
+	let size = metrics.label();
+	let title: Element<'a, Message> = if open.editing_title {
+		let mut field = column![
+			controls::text_input(title.placeholder, title.typed)
+				.id(iced::widget::Id::new(crate::life::TITLE_ID))
+				.on_input(title.on_input)
+				.on_submit(msg(Action::FinishTitle))
+				.size(size + 6.0)
+				.width(Fill),
 		]
-		.spacing(6)
-		.align_y(Alignment::Center),
-		title,
-	]
-	.spacing(4)
-	.width(Fill)
-	.into()
+		.spacing(4);
+		match &open.name_error {
+			Some(error) => field = field.push(text(error).size(size).style(text::danger)),
+			None => {
+				field = field.push(
+					text("Press Enter when done")
+						.size(size - 2.0)
+						.style(text::secondary),
+				)
+			}
+		}
+		field.into()
+	} else {
+		let untitled = title.name.trim().is_empty();
+		let shown = if untitled {
+			title.placeholder
+		} else {
+			title.name
+		};
+		let mut caption = text(shown)
+			.size(size + 6.0)
+			.font(Font {
+				weight: Weight::Bold,
+				..Font::DEFAULT
+			})
+			.wrapping(text::Wrapping::WordOrGlyph);
+		if untitled {
+			caption = caption.style(text::secondary);
+		}
+		button(caption)
+			.padding(0)
+			.width(Fill)
+			.style(controls::ghost)
+			.on_press(msg(Action::EditTitle))
+			.into()
+	};
+	let chip = match color_menu {
+		Some(menu) => color_chip(
+			kind.to_owned(),
+			color,
+			open.color_menu,
+			msg(Action::ColorMenu),
+			msg(Action::CloseColorMenu),
+			menu,
+			metrics,
+		),
+		None => kind_chip(kind.to_owned(), color, metrics),
+	};
+	row![container(title).width(Fill), chip]
+		.spacing(8)
+		.align_y(Alignment::Start)
+		.width(Fill)
+		.into()
+}
+
+/// The color controls under an area's or project's kind chip.
+fn color_menu<'a>(open: &'a Open, metrics: &Metrics) -> Element<'a, Message> {
+	item_color_picker(
+		&open.color_input,
+		metrics,
+		|input| msg(Action::ColorInput(input)),
+		|input| msg(Action::ColorInput(input)),
+	)
 }
 
 fn area_panel<'a>(
@@ -1076,12 +1124,16 @@ fn area_panel<'a>(
 	let score = score_of(state);
 
 	let mut page = column![panel_title(
-		"Life area",
+		open,
+		"Area",
 		area_color(area),
-		text(&area.name)
-			.size(size + 8.0)
-			.wrapping(text::Wrapping::WordOrGlyph)
-			.into(),
+		TitleEdit {
+			name: &area.name,
+			typed: &open.name,
+			placeholder: "Life area name",
+			on_input: Box::new(|name| msg(Action::Rename(name))),
+		},
+		Some(color_menu(open, metrics)),
 		metrics,
 	)]
 	.spacing(metrics.spacing)
@@ -1248,49 +1300,19 @@ fn area_panel<'a>(
 	page = page.push(gap());
 	page = page.push(unassigned_habits(state, area, metrics));
 
-	// Name, color and removal.
 	page = page.push(gap());
-	page = page.push(
-		button(
-			text(if open.settings_open {
-				"⌄ Area settings"
-			} else {
-				"› Area settings"
-			})
-			.size(size),
-		)
-		.on_press(msg(Action::ToggleSettings))
-		.style(controls::ghost),
-	);
-	if open.settings_open {
-		let name = controls::text_input("Life area name", &open.name)
-			.on_input(|name| msg(Action::Rename(name)))
-			.size(size)
-			.width(Fill);
-		let mut settings = column![label("Name", metrics), name].spacing(4).width(Fill);
-		if let Some(error) = &open.name_error {
-			settings = settings.push(text(error).size(size).style(text::danger));
-		}
-		settings = settings.push(label("Color", metrics)).push(color_picker(
-			area.color(),
-			|c| msg(Action::Color(c)),
+	if area.id == crate::config::PERSONAL_AREA {
+		page = page.push(label(
+			"Projects and habits not in another area are kept here, so it cannot be removed.",
 			metrics,
 		));
-		settings = settings.push(Space::new().height(Length::Fixed(6.0)));
-		if area.id == crate::config::PERSONAL_AREA {
-			settings = settings.push(label(
-				"Projects and habits not in another area are kept here, so it cannot be removed.",
-				metrics,
-			));
-		} else {
-			settings = settings.push(remove_control(
-				open,
-				"life area",
-				"Its projects and habits move to Personal, and its goals and objectives are removed.",
-				metrics,
-			));
-		}
-		page = page.push(settings);
+	} else {
+		page = page.push(remove_control(
+			open,
+			"life area",
+			"Its projects and habits move to Personal, and its goals and objectives are removed.",
+			metrics,
+		));
 	}
 
 	page.into()
@@ -1366,10 +1388,6 @@ fn goal_panel<'a>(
 	let id = goal.id;
 	let score = score_of(state);
 
-	let name = controls::text_input("Goal", &goal.name)
-		.on_input(move |name| msg(Action::GoalName(id, name)))
-		.size(size + 4.0)
-		.width(Fill);
 	let why = controls::text_input("Why does this matter to you?", &goal.why)
 		.on_input(move |why| msg(Action::GoalWhy(id, why)))
 		.size(size)
@@ -1380,7 +1398,19 @@ fn goal_panel<'a>(
 		.width(Fill);
 
 	let mut page = column![
-		panel_title("Goal", area_color(area), name.into(), metrics),
+		panel_title(
+			open,
+			"Goal",
+			area_color(area),
+			TitleEdit {
+				name: &goal.name,
+				typed: &goal.name,
+				placeholder: "Untitled goal",
+				on_input: Box::new(move |name| msg(Action::GoalName(id, name))),
+			},
+			None,
+			metrics,
+		),
 		segmented(
 			&Status::ALL,
 			goal.status,
@@ -1445,10 +1475,6 @@ fn objective_panel<'a>(
 	let pace = objective.pace(today, &score);
 	let time_format = state.config.appearance.time_format;
 
-	let name = controls::text_input("Objective", &objective.name)
-		.on_input(move |name| msg(Action::ObjectiveName(id, name)))
-		.size(size + 4.0)
-		.width(Fill);
 	let description =
 		controls::text_input("Details: what, how much, by when", &objective.description)
 			.on_input(move |description| msg(Action::ObjectiveDescription(id, description)))
@@ -1499,7 +1525,19 @@ fn objective_panel<'a>(
 	}
 
 	let mut page = column![
-		panel_title("Objective", area_color(area), name.into(), metrics),
+		panel_title(
+			open,
+			"Objective",
+			area_color(area),
+			TitleEdit {
+				name: &objective.name,
+				typed: &objective.name,
+				placeholder: "Untitled objective",
+				on_input: Box::new(move |name| msg(Action::ObjectiveName(id, name))),
+			},
+			None,
+			metrics,
+		),
 		description,
 		summary,
 		row![label("Goal", metrics), goal_picker]
@@ -1895,21 +1933,21 @@ fn project_panel<'a>(
 	let id = project.id;
 	let projects = &state.config.projects;
 
-	let name = controls::text_input("Project name", &open.name)
-		.on_input(|name| msg(Action::Rename(name)))
-		.size(size + 4.0)
-		.width(Fill);
 	let mut page = column![panel_title(
+		open,
 		"Project",
 		project.color().unwrap_or(NO_COLOR),
-		name.into(),
-		metrics
+		TitleEdit {
+			name: &project.name,
+			typed: &open.name,
+			placeholder: "Project name",
+			on_input: Box::new(|name| msg(Action::Rename(name))),
+		},
+		Some(color_menu(open, metrics)),
+		metrics,
 	)]
 	.spacing(metrics.spacing)
 	.width(Fill);
-	if let Some(error) = &open.name_error {
-		page = page.push(text(error).size(size).style(text::danger));
-	}
 
 	// What it is for.
 	let serves: Vec<_> = projects.objectives_of_project(id).collect();
@@ -1972,8 +2010,6 @@ fn project_panel<'a>(
 			area_picker,
 			label("Directory", metrics),
 			directory,
-			label("Color", metrics),
-			color_picker(project.color(), |c| msg(Action::Color(c)), metrics),
 		]
 		.spacing(4),
 	);

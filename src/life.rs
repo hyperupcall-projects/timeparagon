@@ -180,8 +180,13 @@ pub struct Open {
 	pub check_in_note: String,
 	/// A project's directory as typed; blank means none.
 	pub directory: String,
-	/// Whether the area's name, color and removal are shown.
-	pub settings_open: bool,
+	/// Whether the title is being typed into, rather than shown.
+	pub editing_title: bool,
+	/// Whether the color controls under the kind chip are open.
+	pub color_menu: bool,
+	/// The area's or project's color as given to the color controls: a
+	/// palette ID, a `#RRGGBB` color, or blank for none.
+	pub color_input: String,
 	/// Whether removing what is open is waiting for a yes.
 	pub confirm_remove: bool,
 }
@@ -206,13 +211,16 @@ impl Open {
 			check_in: String::new(),
 			check_in_note: String::new(),
 			directory: String::new(),
-			settings_open: false,
+			editing_title: false,
+			color_menu: false,
+			color_input: String::new(),
 			confirm_remove: false,
 		};
 		match selection {
 			Selection::Area(id) => {
 				if let Some(area) = projects.area(id) {
 					open.name = area.name.clone();
+					open.color_input = color_input(area.color);
 					open.vision = text_editor::Content::with_text(&area.vision);
 					// An empty vision opens ready to be written.
 					if area.vision.trim().is_empty() {
@@ -229,6 +237,7 @@ impl Open {
 			Selection::Project(id) => {
 				if let Some(project) = projects.get(id) {
 					open.name = project.name.clone();
+					open.color_input = color_input(project.color);
 					open.directory = project
 						.directory
 						.as_ref()
@@ -241,6 +250,14 @@ impl Open {
 		open
 	}
 }
+
+/// A color as the color controls take it.
+fn color_input(color: Option<crate::hex::HexColor>) -> String {
+	color.map(|color| color.to_string()).unwrap_or_default()
+}
+
+/// The ID of the title box of what is open, focused when it is clicked.
+pub const TITLE_ID: &str = "life-title";
 
 /// A number as typed back into a box: no needless `.0`.
 pub fn format_number(value: f64) -> String {
@@ -271,7 +288,15 @@ pub enum Action {
 	// What is open: an area or a project.
 	Rename(String),
 	Color(Option<Color>),
-	ToggleSettings,
+	/// The color controls picked a palette ID, a `#RRGGBB` color, or blank
+	/// for none.
+	ColorInput(String),
+	ColorMenu,
+	CloseColorMenu,
+	/// Start typing into the title of what is open.
+	EditTitle,
+	/// Stop typing into the title, unless what is typed cannot be kept.
+	FinishTitle,
 	Remove,
 	ConfirmRemove,
 	CancelRemove,
@@ -441,26 +466,63 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 
 		Action::Rename(name) => rename(state, name),
 
-		Action::Color(color) => match selected(state) {
-			Some(Selection::Area(id)) => {
-				let Some(area) = state.config.projects.area_mut(id) else {
-					return Task::none();
-				};
-				area.color = color.map(Into::into);
-				queue_save(state)
-			}
-			Some(Selection::Project(id)) => {
-				edit_project(state, id, |project| project.color = color.map(Into::into))
-			}
-			_ => Task::none(),
-		},
-
-		Action::ToggleSettings => {
+		Action::ColorInput(input) => {
+			let color = crate::calendar::colors::resolve(&input);
+			let task = update(state, Action::Color(color));
 			if let Some(open) = &mut state.life.open {
-				open.settings_open = !open.settings_open;
-				open.confirm_remove = false;
+				open.color_input = input;
+			}
+			task
+		}
+
+		Action::ColorMenu => {
+			if let Some(open) = &mut state.life.open {
+				open.color_menu = !open.color_menu;
 			}
 			Task::none()
+		}
+
+		Action::CloseColorMenu => {
+			if let Some(open) = &mut state.life.open {
+				open.color_menu = false;
+			}
+			Task::none()
+		}
+
+		Action::EditTitle => {
+			let Some(open) = &mut state.life.open else {
+				return Task::none();
+			};
+			open.editing_title = true;
+			iced::widget::operation::focus(iced::widget::Id::new(TITLE_ID))
+		}
+
+		Action::FinishTitle => {
+			if let Some(open) = &mut state.life.open
+				&& open.name_error.is_none()
+			{
+				open.editing_title = false;
+			}
+			Task::none()
+		}
+
+		Action::Color(color) => {
+			if let Some(open) = &mut state.life.open {
+				open.color_input = color_input(color.map(crate::hex::HexColor));
+			}
+			match selected(state) {
+				Some(Selection::Area(id)) => {
+					let Some(area) = state.config.projects.area_mut(id) else {
+						return Task::none();
+					};
+					area.color = color.map(Into::into);
+					queue_save(state)
+				}
+				Some(Selection::Project(id)) => {
+					edit_project(state, id, |project| project.color = color.map(Into::into))
+				}
+				_ => Task::none(),
+			}
 		}
 
 		Action::Remove => {
@@ -1517,6 +1579,51 @@ mod tests {
 				.projects
 				.is_empty()
 		);
+	}
+
+	#[test]
+	fn the_title_is_edited_in_place_and_kept_open_while_it_cannot_be_saved() {
+		let mut state = state();
+		let health = add(&mut state, "Health");
+		let _ = update(&mut state, Action::Open(Selection::Area(health)));
+		let editing = |state: &State| state.life.open.as_ref().unwrap().editing_title;
+		assert!(!editing(&state));
+		let _ = update(&mut state, Action::EditTitle);
+		assert!(editing(&state));
+
+		let _ = update(&mut state, Action::Rename("Personal".into()));
+		let _ = update(&mut state, Action::FinishTitle);
+		assert!(editing(&state), "a taken name stays to be fixed");
+
+		let _ = update(&mut state, Action::Rename("Fitness".into()));
+		let _ = update(&mut state, Action::FinishTitle);
+		assert!(!editing(&state));
+		assert_eq!(state.config.projects.area(health).unwrap().name, "Fitness");
+
+		// Opening something else starts with its title shown.
+		let _ = update(&mut state, Action::EditTitle);
+		let _ = update(&mut state, Action::Open(Selection::Area(PERSONAL_AREA)));
+		assert!(!editing(&state));
+	}
+
+	#[test]
+	fn the_kind_chip_opens_the_color_controls() {
+		let mut state = state();
+		let health = add(&mut state, "Health");
+		let _ = update(&mut state, Action::Open(Selection::Area(health)));
+		let _ = update(&mut state, Action::ColorMenu);
+		assert!(state.life.open.as_ref().unwrap().color_menu);
+
+		let _ = update(&mut state, Action::ColorInput("#112233".into()));
+		let color = state.config.projects.area(health).unwrap().color();
+		assert_eq!(color, Some(Color::from_rgb8(0x11, 0x22, 0x33)));
+		assert_eq!(state.life.open.as_ref().unwrap().color_input, "#112233");
+
+		let _ = update(&mut state, Action::ColorInput(String::new()));
+		assert_eq!(state.config.projects.area(health).unwrap().color(), None);
+
+		let _ = update(&mut state, Action::CloseColorMenu);
+		assert!(!state.life.open.as_ref().unwrap().color_menu);
 	}
 
 	#[test]
