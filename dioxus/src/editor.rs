@@ -128,6 +128,7 @@ fn Sheet(
 	source: day::Source,
 	color: String,
 	on_close: EventHandler<()>,
+	color_chip: Option<Element>,
 	footer: Option<Element>,
 	children: Element,
 ) -> Element {
@@ -139,10 +140,14 @@ fn Sheet(
 					div { class: "modal-titles",
 						div { class: "modal-title-row",
 							h2 { class: "modal-title", "{title}" }
-							span {
-								class: "kind-chip",
-								style: "background: {css_color(source.color)}; color: {css_color(on_color(source.color))};",
-								"{source.name}"
+							if let Some(chip) = color_chip {
+								{chip}
+							} else {
+								span {
+									class: "kind-chip",
+									style: "background: {css_color(source.color)}; color: {css_color(on_color(source.color))};",
+									"{source.name}"
+								}
 							}
 						}
 					}
@@ -156,6 +161,75 @@ fn Sheet(
 				div { class: "modal-body editor-body", {children} }
 				if let Some(footer) = footer {
 					div { class: "editor-footer", {footer} }
+				}
+			}
+		}
+	}
+}
+
+/// The desktop's kind chip opens the item's color controls below the heading.
+#[component]
+fn ColorChip(
+	source: day::Source,
+	value: String,
+	busy: bool,
+	on_input: EventHandler<String>,
+	on_pick: EventHandler<String>,
+) -> Element {
+	let mut open = use_signal(|| false);
+	let mut trigger = use_signal(|| None::<std::rc::Rc<MountedData>>);
+	let dismiss = use_callback(move |()| {
+		open.set(false);
+		if let Some(button) = trigger.peek().clone() {
+			spawn(async move {
+				let _ = button.set_focus(true).await;
+			});
+		}
+	});
+	rsx! {
+		div { class: "editor-color-control",
+			onkeydown: move |event| {
+				if open() && event.key() == Key::Escape {
+					event.stop_propagation();
+					event.prevent_default();
+					dismiss.call(());
+				}
+			},
+			button {
+				class: "kind-chip color-chip",
+				r#type: "button",
+				disabled: busy,
+				style: "background: {css_color(source.color)}; color: {css_color(on_color(source.color))};",
+				aria_label: "Change color for {source.name}",
+				aria_haspopup: "dialog",
+				aria_expanded: open(),
+				onmounted: move |event| trigger.set(Some(event.data())),
+				onclick: move |_| {
+					if open() {
+						dismiss.call(());
+					} else {
+						open.set(true);
+					}
+				},
+				"{source.name}"
+			}
+			if open() {
+				div { class: "color-menu-dismiss", onclick: move |_| dismiss.call(()) }
+				div {
+					class: "color-menu",
+					role: "dialog",
+					aria_label: "Change color",
+					tabindex: "-1",
+					onmounted: move |event| async move {
+						let _ = event.set_focus(true).await;
+					},
+					ColorField {
+						value, busy, on_input,
+						on_pick: move |value| {
+							dismiss.call(());
+							on_pick.call(value);
+						},
+					}
 				}
 			}
 		}
@@ -434,9 +508,20 @@ fn TaskEditor(
 	rsx! {
 		Sheet {
 			title: "{title}",
-			source,
+			source: source.clone(),
 			color,
 			on_close: close,
+			color_chip: rsx! {
+				ColorChip { source, value: values.color_input.clone(), busy: is_busy,
+					on_input: move |v| fields.write().color_input = v,
+					on_pick: move |v: String| {
+						match calendar::colors::selection(&v) {
+							Ok(color) => apply.call(Change::Color(color)),
+							Err(message) => error.set(Some(message)),
+						}
+					},
+				}
+			},
 			if let Some(message) = error() {
 				p { class: "editor-error", role: "alert", "{message}" }
 			}
@@ -631,15 +716,6 @@ fn TaskEditor(
 				}
 			}
 			FormSection { title: "Organization",
-				ColorField { value: values.color_input.clone(), busy: is_busy,
-					on_input: move |v| fields.write().color_input = v,
-					on_pick: move |v: String| {
-						match calendar::colors::selection(&v) {
-							Ok(color) => apply.call(Change::Color(color)),
-							Err(message) => error.set(Some(message)),
-						}
-					},
-				}
 				ProjectsField {
 					selected: projects,
 					projects: context.projects.clone(),
@@ -1230,9 +1306,15 @@ fn EventEditor(
 	rsx! {
 		Sheet {
 			title: "{title}",
-			source,
+			source: source.clone(),
 			color,
 			on_close: close,
+			color_chip: rsx! {
+				ColorChip { source, value: values.color_input.clone(), busy: is_busy,
+					on_input: move |v| draft.write().color_input = v,
+					on_pick: move |v| draft.write().color_input = v,
+				}
+			},
 			footer,
 			if let Some(message) = error() {
 				p { class: "editor-error", role: "alert", "{message}" }
@@ -1375,10 +1457,6 @@ fn EventEditor(
 				}
 			}
 			FormSection { title: "Organization",
-				ColorField { value: values.color_input.clone(), busy: is_busy,
-					on_input: move |v| draft.write().color_input = v,
-					on_pick: move |v| draft.write().color_input = v,
-				}
 				ProjectsField {
 					selected: values.projects.ids.clone(),
 					projects: context.projects.clone(),
@@ -3329,27 +3407,37 @@ pub(crate) fn ColorField(
 	on_input: EventHandler<String>,
 	on_pick: EventHandler<String>,
 ) -> Element {
-	let custom = if value.starts_with('#') {
-		value.clone()
-	} else {
-		"#336699".to_owned()
-	};
+	let selected = calendar::colors::resolve(&value);
+	let custom = selected
+		.map(|color| timeparagon_core::hex::HexColor(color).to_string())
+		.unwrap_or_else(|| "#336699".to_owned());
 	rsx! {
 		Field { label: "Color",
-			div { style: "display:flex;gap:6px;flex-wrap:wrap",
-				for color in timeparagon_core::calendar::colors::palette() {
-					button {
-						r#type: "button", disabled: busy, aria_label: "Choose {css_color(color)}",
-						style: "background:{css_color(color)};color:{css_color(on_color(color))};width:28px;height:28px;border-radius:6px",
-						onclick: move |_| on_pick.call(timeparagon_core::calendar::colors::event_id(color).unwrap().to_owned()),
-						if timeparagon_core::calendar::colors::resolve(&value) == Some(color) { "✓" } else { " " }
+			div { class: "item-color-palette",
+				{calendar::colors::palette().into_iter().map(|color| {
+					let id = calendar::colors::event_id(color).unwrap();
+					let name = calendar::colors::event_name(id).unwrap_or_default();
+					rsx! {
+						button {
+							key: "{id}", class: "item-color-swatch",
+							r#type: "button", disabled: busy, aria_label: "Choose {name}", title: "{name}",
+							aria_pressed: selected == Some(color),
+							style: "background:{css_color(color)};color:{css_color(on_color(color))};",
+							onclick: move |_| on_pick.call(id.to_owned()),
+							if selected == Some(color) { "✓" }
+						}
 					}
-				}
+				})}
+			}
+			label { class: "item-color-custom",
+				"Custom color"
 				input { r#type: "color", disabled: busy, aria_label: "Custom color", value: "{custom}",
 					oninput: move |event| on_input.call(event.value()),
 					onchange: move |event| on_pick.call(event.value()),
 				}
-				button { class: "btn", r#type: "button", disabled: busy, onclick: move |_| on_pick.call(String::new()), "Default" }
+			}
+			button { class: "btn editor-wide", r#type: "button", disabled: busy || value.trim().is_empty(),
+				onclick: move |_| on_pick.call(String::new()), "Reset to default"
 			}
 			p { class: "hint", "Custom colors sync to Google Calendar on calendars you own." }
 		}

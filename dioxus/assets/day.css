@@ -1140,6 +1140,7 @@ textarea {
 }
 
 .modal-head {
+    position: relative;
     flex: none;
     display: flex;
     align-items: flex-start;
@@ -1189,6 +1190,73 @@ textarea {
     font-size: 12px;
     line-height: 16px;
     white-space: nowrap;
+}
+
+.editor-color-control {
+    flex: none;
+}
+
+.color-chip {
+    position: relative;
+    z-index: 2;
+    appearance: none;
+    cursor: pointer;
+}
+
+.color-chip:hover,
+.color-chip[aria-expanded="true"] {
+    border-color: currentColor;
+}
+
+.color-menu-dismiss {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+}
+
+.color-menu {
+    position: absolute;
+    top: calc(100% - 2px);
+    right: 12px;
+    z-index: 3;
+    width: min(264px, calc(100% - 24px));
+    max-height: calc(88vh - 100px);
+    overflow-y: auto;
+    padding: 12px;
+    background: var(--card);
+    color: var(--on-card);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-floating);
+}
+
+.item-color-palette {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 8px;
+    max-width: 240px;
+}
+
+.item-color-swatch {
+    appearance: none;
+    width: 100%;
+    aspect-ratio: 1;
+    padding: 0;
+    border: 1px solid var(--event-edge);
+    border-radius: 50%;
+    cursor: pointer;
+}
+
+.item-color-swatch:hover,
+.item-color-swatch[aria-pressed="true"] {
+    border: 2px solid currentColor;
+}
+
+.item-color-custom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
 }
 
 .modal-sub {
@@ -1573,6 +1641,10 @@ textarea {
     height: 92vh;
     height: 92dvh;
     max-height: none;
+}
+
+.editor .modal-head {
+    z-index: 4;
 }
 
 .editor-body {
