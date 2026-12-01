@@ -4360,40 +4360,189 @@ textarea {
     box-shadow: inset 0 0 0 1.5px currentColor;
 }
 
-/* While sleep is being timed, under the navigation on every page. */
+/* While sleep is being timed, under the navigation on every page: one line
+ * saying until when, the whole bar opening the details. */
 .sleep-strip {
+    appearance: none;
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    margin: 0;
+    padding: 4px 8px 4px 12px;
+    border: 0;
+    border-bottom: 1px solid var(--hairline);
     background: var(--card);
     color: var(--on-card);
-    border-bottom: 1px solid var(--hairline);
+    text-align: left;
+    cursor: pointer;
 }
 
-.sleep-strip-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+.sleep-strip:active {
+    background: var(--pressed);
+}
+
+.sleep-strip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.sleep-strip-icon {
+    flex: none;
+    color: var(--muted);
 }
 
 .sleep-strip-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Looks like a button, though the whole bar is the one. */
+.sleep-strip-more {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 32px;
+    padding: 0 6px 0 10px;
+    border: 1px solid var(--edge);
+    border-radius: 999px;
+    background: var(--card);
+    box-shadow: var(--shadow-button);
     font-size: 13px;
+    white-space: nowrap;
+}
+
+.sleep-strip:active .sleep-strip-more {
+    background: var(--pressed);
+    box-shadow: var(--shadow-button-press);
+}
+
+/* The details: time asleep against the target, then the wake-up times. */
+.sleep-sheet .modal-body {
+    gap: 18px;
+}
+
+.sleep-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sleep-summary-label {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.sleep-summary-value {
+    font-size: 32px;
+    line-height: 1.1;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.sleep-progress {
+    height: 8px;
+    margin-top: 4px;
+    overflow: hidden;
+    background: var(--hairline);
+    border-radius: 999px;
+}
+
+.sleep-progress-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: inherit;
+}
+
+.sleep-wake {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.sleep-wake-heading {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+}
+
+.sleep-wake-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-control);
+    overflow: hidden;
+}
+
+.sleep-wake-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.sleep-wake-row + .sleep-wake-row {
+    border-top: 1px solid var(--hairline);
+}
+
+.sleep-wake-row[data-target="true"] {
+    background: var(--accent-soft);
+    color: var(--on-accent-soft);
+}
+
+.sleep-wake-row[data-passed="true"] {
+    color: var(--muted);
+}
+
+.sleep-wake-amount {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.sleep-wake-badge {
+    padding: 1px 8px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font-size: 11px;
     font-weight: 700;
 }
 
-.sleep-strip-detail {
+.sleep-wake-relative {
     font-size: 12px;
     color: var(--muted);
-    overflow-wrap: anywhere;
 }
 
-.sleep-strip-error {
-    font-size: 12px;
-    color: var(--danger);
+.sleep-wake-row[data-target="true"] .sleep-wake-relative {
+    color: inherit;
+    opacity: 0.8;
+}
+
+.sleep-wake-time {
+    min-width: 4.5em;
+    text-align: right;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.sleep-finish {
+    width: 100%;
+    min-height: 44px;
 }
 
 .sleep-predictions {

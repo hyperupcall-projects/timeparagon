@@ -1,9 +1,11 @@
 //! Timing a night's sleep, as on the desktop: Start sleep and Finish sleep on
-//! the night, a strip with the wake-up times while it runs, the notification
-//! Android keeps up meanwhile, and the weekly schedule in Settings.
+//! the night, a strip saying until when while it runs with the details a tap
+//! away, the notification Android keeps up meanwhile, and the weekly schedule
+//! in Settings.
 
 use std::sync::Mutex;
 
+use chrono::{DateTime, Local};
 use dioxus::prelude::*;
 use timeparagon_core::calendar::time_format::{self, TimeFormat};
 use timeparagon_core::calendar::{self, Event, sleep};
@@ -131,17 +133,9 @@ fn post(state: &str, title: &str, body: &str, since: Option<i64>) {
 	let _ = (state, title, body, since);
 }
 
-/// While sleep is being timed: since when and for how long, the wake-up times
-/// for 6 to 9 hours and the target, and Finish sleep.
-#[component]
-pub fn SleepStrip(
-	event: Event,
-	time_format: TimeFormat,
-	busy: bool,
-	error: Option<String>,
-	on_finish: EventHandler<Event>,
-) -> Element {
-	// The elapsed time moves on without anything else changing.
+/// Re-renders the component every 30 seconds, so the time slept moves on
+/// without anything else changing.
+fn use_clock_tick() {
 	let mut tick = use_signal(|| 0u32);
 	use_future(move || async move {
 		loop {
@@ -150,6 +144,140 @@ pub fn SleepStrip(
 		}
 	});
 	let _ = tick();
+}
+
+/// "45m", "8h" or "7h 45m".
+fn span_label(minutes: i64) -> String {
+	if minutes < 60 {
+		format!("{}m", minutes.max(0))
+	} else {
+		sleep::minutes_label(minutes)
+	}
+}
+
+/// When the running night meets its target: the planned amount of sleep,
+/// counted from when sleep began.
+fn target_wake(event: &Event) -> DateTime<Local> {
+	sleep::prediction_start(event) + (event.end - event.start)
+}
+
+/// One wake-up time in the details: after how much sleep, when, and whether
+/// it is the night's target.
+#[derive(Debug, Clone, PartialEq)]
+struct WakeOption {
+	amount: String,
+	at: DateTime<Local>,
+	target: bool,
+}
+
+/// The wake-up times for 6 to 9 hours in order, the target among them; a
+/// target of a whole number of those hours marks its row rather than
+/// repeating it.
+fn wake_options(event: &Event) -> Vec<WakeOption> {
+	let start = sleep::prediction_start(event);
+	let target = target_wake(event);
+	let mut options: Vec<WakeOption> = sleep::PREDICTED_HOURS
+		.iter()
+		.map(|&hours| {
+			let at = start + chrono::Duration::hours(hours);
+			WakeOption {
+				amount: format!("{hours}h"),
+				at,
+				target: at == target,
+			}
+		})
+		.collect();
+	if !options.iter().any(|option| option.target) {
+		options.push(WakeOption {
+			amount: sleep::minutes_label((target - start).num_minutes()),
+			at: target,
+			target: true,
+		});
+		options.sort_by_key(|option| option.at);
+	}
+	options
+}
+
+/// What the strip says: until when, or, once that has passed, that sleep has
+/// run past it.
+fn strip_title(event: &Event, now: DateTime<Local>, format: TimeFormat) -> String {
+	let target = target_wake(event);
+	let at = time_format::clock(target, format);
+	if now < target {
+		format!("Sleeping until {at}")
+	} else {
+		format!("Sleeping past {at}")
+	}
+}
+
+fn moon_icon() -> Element {
+	rsx! {
+		svg {
+			class: "sleep-strip-icon",
+			width: "18", height: "18", view_box: "0 0 24 24",
+			fill: "none", stroke: "currentColor", stroke_width: "2",
+			stroke_linecap: "round", stroke_linejoin: "round",
+			"aria-hidden": "true", "focusable": "false",
+			path { d: "M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" }
+		}
+	}
+}
+
+/// While sleep is being timed, under the navigation on every page: until
+/// when, and More info, which opens [`SleepSheet`]. The whole bar opens it,
+/// so it is easy to hit half asleep.
+#[component]
+pub fn SleepStrip(
+	event: Event,
+	time_format: TimeFormat,
+	expanded: bool,
+	on_open: EventHandler<()>,
+) -> Element {
+	use_clock_tick();
+	if !event
+		.details
+		.sleep
+		.as_ref()
+		.is_some_and(sleep::Record::sleeping)
+	{
+		return rsx! {};
+	}
+	let title = strip_title(&event, timeparagon_core::clock::now(), time_format);
+	rsx! {
+		button {
+			class: "sleep-strip",
+			r#type: "button",
+			aria_haspopup: "dialog",
+			aria_expanded: "{expanded}",
+			onclick: move |_| on_open.call(()),
+			{moon_icon()}
+			span { class: "sleep-strip-title", "{title}" }
+			span { class: "sleep-strip-more",
+				"More info"
+				svg {
+					width: "14", height: "14", view_box: "0 0 24 24",
+					fill: "none", stroke: "currentColor", stroke_width: "2.5",
+					stroke_linecap: "round", stroke_linejoin: "round",
+					"aria-hidden": "true", "focusable": "false",
+					path { d: "M9 6 L15 12 L9 18" }
+				}
+			}
+		}
+	}
+}
+
+/// The running night in detail: how long so far against the target, when to
+/// wake for 6 to 9 hours, and Wake up.
+#[component]
+pub fn SleepSheet(
+	event: Event,
+	time_format: TimeFormat,
+	busy: bool,
+	error: Option<String>,
+	on_finish: EventHandler<Event>,
+	on_close: EventHandler<()>,
+) -> Element {
+	use_clock_tick();
 	let Some(start) = event
 		.details
 		.sleep
@@ -158,24 +286,121 @@ pub fn SleepStrip(
 	else {
 		return rsx! {};
 	};
-	let elapsed = sleep::minutes_label((timeparagon_core::clock::now() - start).num_minutes());
-	let since = time_format::clock(start, time_format);
-	let predictions = sleep::predictions_line(&event, time_format);
+	let now = timeparagon_core::clock::now();
+	let slept = (now - start).num_minutes().max(0);
+	let target = (event.end - event.start).num_minutes().max(0);
+	let target_label = sleep::minutes_label(target);
+	let progress = if target == 0 {
+		100
+	} else {
+		(slept * 100 / target).min(100)
+	};
+	let remaining = target - slept;
+	let goal = if remaining > 0 {
+		format!(
+			"{} to go of your {target_label} target",
+			span_label(remaining)
+		)
+	} else {
+		format!("{} past your {target_label} target", span_label(-remaining))
+	};
+	let since = format!(
+		"Since {} on {}",
+		time_format::clock(start, time_format),
+		start.format("%A")
+	);
+	let slept_label = span_label(slept);
+	let rows = wake_options(&event).into_iter().map(|option| {
+		let passed = option.at <= now;
+		let when = time_format::clock(option.at, time_format);
+		let relative = if passed {
+			"Passed".to_owned()
+		} else {
+			format!("in {}", span_label((option.at - now).num_minutes().max(1)))
+		};
+		rsx! {
+			li {
+				key: "{option.amount}",
+				class: "sleep-wake-row",
+				"data-passed": "{passed}",
+				"data-target": "{option.target}",
+				span { class: "sleep-wake-amount",
+					"{option.amount}"
+					if option.target {
+						span { class: "sleep-wake-badge", "Target" }
+					}
+				}
+				span { class: "sleep-wake-relative", "{relative}" }
+				span { class: "sleep-wake-time", "{when}" }
+			}
+		}
+	});
 	let disabled = busy || !can_press(&event);
 	rsx! {
-		div { class: "sleep-strip", role: "status", aria_label: "Sleep timer",
-			div { class: "sleep-strip-text",
-				span { class: "sleep-strip-title", "Sleeping since {since} · {elapsed}" }
-				span { class: "sleep-strip-detail", "Wake up: {predictions}" }
-				if let Some(message) = error {
-					span { class: "sleep-strip-error", role: "alert", "{message}" }
+		div {
+			class: "modal-backdrop",
+			onclick: move |_| on_close.call(()),
+			div {
+				class: "modal sleep-sheet",
+				role: "dialog",
+				aria_modal: "true",
+				aria_labelledby: "sleep-sheet-title",
+				onclick: move |event| event.stop_propagation(),
+				onkeydown: move |event| {
+					if event.key() == Key::Escape {
+						on_close.call(());
+					}
+				},
+				div { class: "modal-head",
+					div { class: "modal-titles",
+						h2 { id: "sleep-sheet-title", class: "modal-title", "Sleeping" }
+						p { class: "modal-sub", "{since}" }
+					}
+					button {
+						class: "modal-close",
+						r#type: "button",
+						title: "Close",
+						aria_label: "Close",
+						onmounted: move |mounted| async move {
+							let _ = mounted.set_focus(true).await;
+						},
+						onclick: move |_| on_close.call(()),
+						"×"
+					}
 				}
-			}
-			button {
-				class: "btn small",
-				disabled,
-				onclick: move |_| on_finish.call(event.clone()),
-				if busy { "Saving…" } else { "Finish sleep" }
+				div { class: "modal-body",
+					section { class: "sleep-summary", aria_label: "Time asleep",
+						span { class: "sleep-summary-label", "Asleep for" }
+						strong { class: "sleep-summary-value", "{slept_label}" }
+						div {
+							class: "sleep-progress",
+							role: "progressbar",
+							aria_label: "Progress toward your sleep target",
+							aria_valuemin: "0",
+							aria_valuemax: "{target}",
+							aria_valuenow: "{slept.min(target)}",
+							aria_valuetext: "{slept_label} of {target_label}",
+							div { class: "sleep-progress-fill", style: "width: {progress}%" }
+						}
+						span { class: "hint", "{goal}" }
+					}
+					section { class: "sleep-wake", aria_labelledby: "sleep-wake-heading",
+						h3 { id: "sleep-wake-heading", class: "sleep-wake-heading", "Wake-up times" }
+						ul { class: "sleep-wake-list", {rows} }
+					}
+					if let Some(message) = error {
+						p { class: "error-text", role: "alert", "{message}" }
+					}
+				}
+				div { class: "editor-footer",
+					button {
+						class: "btn primary sleep-finish",
+						r#type: "button",
+						disabled,
+						onclick: move |_| on_finish.call(event.clone()),
+						if busy { "Saving…" } else { "{sleep::Timer::Finish.label()}" }
+					}
+				}
 			}
 		}
 	}
@@ -349,26 +574,8 @@ mod tests {
 		);
 	}
 
-	#[derive(Props, Clone, PartialEq)]
-	struct HarnessProps {
-		event: Event,
-	}
-
-	#[allow(non_snake_case)]
-	fn Harness(props: HarnessProps) -> Element {
-		rsx! {
-			SleepStrip {
-				event: props.event,
-				time_format: TimeFormat::TwentyFourHour,
-				busy: false,
-				error: None,
-				on_finish: |_| {},
-			}
-		}
-	}
-
-	#[test]
-	fn the_strip_offers_finish_with_the_wake_up_times() {
+	/// Night "n" planned 01:00–09:00 (8h), started at 00:40.
+	fn running_night() -> Event {
 		let mut event = night("n", 1);
 		sleep::apply_timer(
 			&mut event,
@@ -376,14 +583,113 @@ mod tests {
 			at(1) - Duration::minutes(20),
 		)
 		.unwrap();
-		let mut dom = VirtualDom::new_with_props(Harness, HarnessProps { event });
+		event
+	}
+
+	#[test]
+	fn a_whole_hour_target_marks_its_row() {
+		let options = wake_options(&running_night());
+		let amounts: Vec<_> = options.iter().map(|o| o.amount.as_str()).collect();
+		assert_eq!(amounts, ["6h", "7h", "8h", "9h"]);
+		let target: Vec<_> = options.iter().filter(|o| o.target).collect();
+		assert_eq!(target.len(), 1);
+		assert_eq!(target[0].amount, "8h");
+		assert_eq!(target[0].at, at(8) + Duration::minutes(40));
+	}
+
+	#[test]
+	fn any_other_target_gets_its_own_row_in_order() {
+		let mut event = running_night();
+		event.end -= Duration::minutes(30);
+		let options = wake_options(&event);
+		let amounts: Vec<_> = options.iter().map(|o| o.amount.as_str()).collect();
+		assert_eq!(amounts, ["6h", "7h", "7h 30m", "8h", "9h"]);
+		assert!(options[2].target);
+		assert_eq!(options.iter().filter(|o| o.target).count(), 1);
+	}
+
+	#[test]
+	fn the_strip_says_until_when_then_past_it() {
+		let event = running_night();
+		let format = TimeFormat::TwentyFourHour;
+		assert_eq!(strip_title(&event, at(3), format), "Sleeping until 08:40");
+		assert_eq!(strip_title(&event, at(9), format), "Sleeping past 08:40");
+	}
+
+	#[derive(Props, Clone, PartialEq)]
+	struct HarnessProps {
+		event: Event,
+		sheet: bool,
+	}
+
+	#[allow(non_snake_case)]
+	fn Harness(props: HarnessProps) -> Element {
+		if props.sheet {
+			rsx! {
+				SleepSheet {
+					event: props.event,
+					time_format: TimeFormat::TwentyFourHour,
+					busy: false,
+					error: None,
+					on_finish: |_| {},
+					on_close: |_| {},
+				}
+			}
+		} else {
+			rsx! {
+				SleepStrip {
+					event: props.event,
+					time_format: TimeFormat::TwentyFourHour,
+					expanded: false,
+					on_open: |_| {},
+				}
+			}
+		}
+	}
+
+	fn render(sheet: bool) -> String {
+		let _clock = timeparagon_core::clock::freeze((at(7) + Duration::minutes(10)).to_utc());
+		let props = HarnessProps {
+			event: running_night(),
+			sheet,
+		};
+		let mut dom = VirtualDom::new_with_props(Harness, props);
 		dom.rebuild_in_place();
-		let html = dioxus_ssr::render(&dom);
+		dioxus_ssr::render(&dom)
+	}
+
+	#[test]
+	fn the_strip_says_only_until_when_with_more_info() {
+		let html = render(false);
 		for wanted in [
-			"Sleeping since 00:40",
-			"Wake up: 6h 06:40",
-			"Target 8h",
-			"Finish sleep",
+			"Sleeping until 08:40",
+			"More info",
+			"aria-haspopup=\"dialog\"",
+		] {
+			assert!(html.contains(wanted), "missing {wanted} in {html}");
+		}
+		for unwanted in ["06:40", "Wake up"] {
+			assert!(!html.contains(unwanted), "unexpected {unwanted} in {html}");
+		}
+	}
+
+	#[test]
+	fn the_sheet_shows_time_asleep_wake_up_times_and_finish() {
+		let html = render(true);
+		for wanted in [
+			"Since 00:40",
+			"Asleep for",
+			"6h 30m",
+			"1h 30m to go of your 8h target",
+			"06:40",
+			"Passed",
+			"07:40",
+			"in 30m",
+			"08:40",
+			"Target",
+			"09:40",
+			"Wake-up times",
+			">Wake up<",
 		] {
 			assert!(html.contains(wanted), "missing {wanted} in {html}");
 		}

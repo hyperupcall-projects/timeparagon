@@ -56,13 +56,15 @@ pub(super) fn SleepStatus() -> Element {
 	let SleepControl {
 		sleep_busy,
 		mut sleep_error,
-		..
+		press_sleep,
 	} = use_context::<SleepControl>();
-	let SleepControl { press_sleep, .. } = use_context::<SleepControl>();
 	let DayData {
 		snapshot: snapshot_memo,
 		..
 	} = use_context::<DayData>();
+	// The night whose details are open, by id, so the next night does not
+	// open them by itself.
+	let mut details = use_signal(|| None::<String>);
 	let snapshot = snapshot_memo();
 	let today = day::today(&config.read().calendar);
 	let time_format = config.read().appearance.time_format;
@@ -72,30 +74,44 @@ pub(super) fn SleepStatus() -> Element {
 		.as_ref()
 		.is_some_and(|snapshot| (snapshot.day - today).num_days().abs() <= 1);
 	sleep::sync_notification(running.as_ref(), settled, time_format);
-	let sleep_strip = running.map(|event| {
+	let open = running
+		.as_ref()
+		.is_some_and(|event| details().as_deref() == Some(event.id.as_str()));
+	let sleep_strip = running.clone().map(|event| {
+		let id = event.id.clone();
 		rsx! {
 			sleep::SleepStrip {
+				event,
+				time_format,
+				expanded: open,
+				on_open: move |()| details.set(Some(id.clone())),
+			}
+		}
+	});
+	let sleep_sheet = running.filter(|_| open).map(|event| {
+		rsx! {
+			sleep::SleepSheet {
 				event,
 				time_format,
 				busy: sleep_busy(),
 				error: sleep_error(),
 				on_finish: move |night| press_sleep.call(night),
+				on_close: move |()| details.set(None),
 			}
 		}
 	});
-	// A failed Start has no strip to show its error in.
-	let sleep_banner = sleep_error()
-		.filter(|_| sleep_strip.is_none())
-		.map(|message| {
-			rsx! {
-				div { class: "banner error",
-					span { class: "banner-text", "Sleep: {message}" }
-					div { class: "spacer" }
-					button { class: "btn small", onclick: move |_| sleep_error.set(None), "Dismiss" }
-				}
+	// The sheet shows its own error; otherwise, as after a failed Start or a
+	// Finish from the night on the grid, a banner does.
+	let sleep_banner = sleep_error().filter(|_| !open).map(|message| {
+		rsx! {
+			div { class: "banner error", role: "alert",
+				span { class: "banner-text", "Sleep: {message}" }
+				div { class: "spacer" }
+				button { class: "btn small", onclick: move |_| sleep_error.set(None), "Dismiss" }
 			}
-		});
-	rsx! { {sleep_banner} {sleep_strip} }
+		}
+	});
+	rsx! { {sleep_banner} {sleep_strip} {sleep_sheet} }
 }
 
 #[component]
