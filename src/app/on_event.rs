@@ -200,8 +200,8 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 					&state.calendar.events,
 					crate::timeblocking::day_start_hour(state),
 				)
-				&& state.timeblocking.block.as_deref() != Some(parent.id.as_str())
-				&& state.timeblocking.focus.as_deref() != Some(parent.id.as_str())
+				&& state.timeblocking.block.is_none()
+				&& state.timeblocking.focus.is_none()
 			{
 				return crate::timeblocking::update(
 					state,
@@ -236,9 +236,9 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 				let mut draft = calendar::EditDraft::from_event(&event);
 				draft.loading = (event.details.habit || event.is_calendar_task())
 					&& event.details.recurring_event_id.is_some();
-				// A block's panel and the event pane are two different
-				// sidebars; opening one closes the other.
-				if state.timeblocking.block.is_some() && !is_task {
+				// Every task opens beside Plan, including tasks stored as
+				// Calendar events. Only an ordinary event replaces Plan.
+				if state.timeblocking.block.is_some() && !event.is_task() {
 					close_block = Some(crate::timeblocking::close(state));
 				}
 				if !is_task {

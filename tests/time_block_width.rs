@@ -460,11 +460,41 @@ fn a_task_opened_from_the_focus_page_goes_beside_it_and_each_closes_alone() {
 
 #[test]
 fn plan_and_its_task_open_successive_panes_to_the_right_of_the_day() {
+	assert_plan_task_panes(false, false);
+}
+
+#[test]
+fn a_calendar_task_in_plan_opens_a_third_view_without_closing_plan() {
+	assert_plan_task_panes(true, false);
+}
+
+#[test]
+fn an_available_task_from_another_block_opens_beside_the_current_plan() {
+	assert_plan_task_panes(false, true);
+}
+
+fn assert_plan_task_panes(calendar_task: bool, other_block: bool) {
 	use timeparagon::app::Pane;
+	let task_id = if calendar_task {
+		"calendar-task"
+	} else {
+		"task:example"
+	};
 	for screen in [Screen::Calendar, Screen::Today] {
 		let mut state = state(true, screen);
-		let block = timeblocking::block_key(state.calendar.event("standup").unwrap());
+		let mut block = state.calendar.event("standup").unwrap().clone();
+		if other_block {
+			block.id = "other-block".into();
+			block.start += chrono::Duration::hours(2);
+			block.end += chrono::Duration::hours(2);
+			state.calendar.add_event(block.clone());
+		}
+		let block = timeblocking::block_key(&block);
 		let task = state.calendar.event_mut("task:example").unwrap();
+		if calendar_task {
+			task.id = task_id.into();
+			task.calendar_id = "work".into();
+		}
 		task.title = "Plan pane task".into();
 		task.details.task_data = Some(timeparagon::task_db::TaskData {
 			id: 1,
@@ -476,6 +506,10 @@ fn plan_and_its_task_open_successive_panes_to_the_right_of_the_day() {
 		});
 		let main_size = state.main_size;
 		let _ = actions(app::update(&mut state, opening("standup")));
+		if other_block {
+			state.timeblocking.available_all = true;
+			state.timeblocking.available_planned = true;
+		}
 		let editor = state.editor_window.unwrap();
 		let plan_width = state.overlay_width();
 		assert!(state.timeblocking.focus.is_none());
@@ -486,23 +520,25 @@ fn plan_and_its_task_open_successive_panes_to_the_right_of_the_day() {
 		assert_eq!(state.overlay_panes(), expected);
 
 		// Click the same task title rendered in the planning pane.
-		let title = state.calendar.event("task:example").unwrap().title.clone();
+		let title = state.calendar.event(task_id).unwrap().title.clone();
 		let mut ui = iced_test::Simulator::with_size(
 			iced_test::core::Settings::default(),
 			Size::new(plan_width, 900.0),
 			timeparagon::ui::editor_window(&state),
 		);
 		ui.click(title.as_str()).unwrap();
-		let message = ui
-			.into_messages()
-			.find(|message| {
-				matches!(
-					message,
-					Message::Event(EventMessage::EventOpened(id)) if id == "task:example"
-				)
-			})
-			.expect("task title opens its details");
-		let result = actions(app::update(&mut state, message));
+		let messages: Vec<_> = ui.into_messages().collect();
+		assert!(
+			messages.iter().any(|message| matches!(
+				message,
+				Message::Event(EventMessage::EventOpened(id)) if id == task_id
+			)),
+			"task title opens its details"
+		);
+		let result: Vec<_> = messages
+			.into_iter()
+			.flat_map(|message| actions(app::update(&mut state, message)))
+			.collect();
 		expected.push(Pane::Detail);
 		assert_eq!(state.overlay_panes(), expected);
 		assert_eq!(state.editor_window, Some(editor));
@@ -520,5 +556,37 @@ fn plan_and_its_task_open_successive_panes_to_the_right_of_the_day() {
 		let task = ui.find("Complete task").unwrap().bounds();
 		assert!(plan.x + plan.width < task.x);
 		assert_eq!(ui.find("Actions").is_ok(), state.day_plan_active());
+		drop(ui);
+
+		if screen == Screen::Calendar
+			&& calendar_task
+			&& let Ok(path) = std::env::var("PLAN_PANE_PREVIEW")
+		{
+			// A combined preview of the main window and its two editor panes.
+			state.calendar.hour_height = 24.0;
+			let mut preview: iced_test::Simulator<'_, Message> = iced_test::Simulator::with_size(
+				iced_test::core::Settings::default(),
+				Size::new(main_size.width + state.overlay_width(), 900.0),
+				iced::widget::row![
+					iced::widget::container(timeparagon::ui::view(&state)).width(main_size.width),
+					iced::widget::container(timeparagon::ui::editor_window(&state))
+						.width(state.overlay_width()),
+				],
+			);
+			preview
+				.snapshot(&iced::Theme::Light)
+				.unwrap()
+				.matches_image(path)
+				.unwrap();
+		}
+
+		let _ = actions(app::update(
+			&mut state,
+			Message::Event(EventMessage::EventClosed),
+		));
+		assert_eq!(state.timeblocking.block.as_deref(), Some("standup"));
+		assert!(state.calendar.open_event.is_none());
+		expected.pop();
+		assert_eq!(state.overlay_panes(), expected);
 	}
 }
