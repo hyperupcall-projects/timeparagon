@@ -5,9 +5,12 @@ are only active on the phone where they are configured. Their settings and
 chosen audio files stay on that device, independently of database sync and
 ordinary bedtime reminders.
 
-Press **Add sleep alarm** for each alarm. Choose **Minutes before**, **On
-wake-up** or **Minutes after**, a sound, and its volume. Each alarm can be
-switched off or deleted separately. Choose from TimeParagon's tones, the
+Each alarm has one compact row, such as **20 minutes before wake up, play
+Morning** or **On wake up, play Device default**, with **Edit** on the right.
+Press **Add sleep alarm** to add an alarm and open its editor. **Edit** opens
+the same popup, with timing, sound, volume, enable/disable, test and delete
+controls. Changes save immediately; **Done** closes the popup. Disabled alarms
+show **Off** in their row. Choose from TimeParagon's tones, the
 phone's alarm sounds, or **Choose audio file…** to open Android's file picker.
 Selected files (up to 32 MB) are copied into private app storage, so moving the
 original file or losing access to its provider does not break playback. No
@@ -17,8 +20,8 @@ The volume slider scales that sound against the phone's system alarm volume;
 it does not change other alarms or the system volume. **Test alarm** plays it
 for ten seconds. The ringing notification has **Stop**, which silences all
 currently ringing sleep alarms and records the time you pressed it as that
-night's actual wake-up time, rounded down to the minute. **Stop ringing sleep
-alarms** in Settings does the same. This works with the app closed and without
+night's actual wake-up time, rounded down to the minute. **Stop ringing** in
+the alarm editor does the same. This works with the app closed and without
 a widget. The Stop timestamp is saved on the phone immediately; a background
 job applies it to the sleep record and syncs it when a connection is available.
 Later alarms for that night are cancelled immediately. An existing actual
@@ -41,8 +44,10 @@ at most once for that wake-up date, even after a clock edit or reboot.
 
 Setup's **Notifications** page includes **Sleep alarm access**. Press **Allow
 sleep alarms** to grant notification access and, where required, **Alarms &
-reminders** access. Adding an alarm offers the same flow. Settings shows denied
-notification, exact-alarm and alarm-channel access and lets you reopen it.
+reminders** access. Adding or re-enabling an alarm automatically checks for
+missing access and opens Android's permission prompt or system settings as
+needed. Permissions already granted are left alone. The Sleep Alarms list
+has no permission status panel or permission-check button.
 Android 13+ grants the existing calendar-app `USE_EXACT_ALARM` declaration;
 Android 12 uses the special `SCHEDULE_EXACT_ALARM` settings page when needed.
 

@@ -4994,18 +4994,36 @@ textarea {
     overflow-wrap: anywhere;
 }
 
-.sleep-alarm-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-    margin-block: 14px;
-    border: 1px solid var(--edge);
-    border-radius: 12px;
+.sleep-alarm-list {
+    min-width: 0;
 }
-.sleep-alarm-heading { display: flex; align-items: center; gap: 12px; }
-.sleep-alarm-heading .source-row { flex: 1; min-width: 0; }
+.sleep-alarm-list:empty { display: none; }
+.sleep-alarm-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 40px;
+    padding-block: 4px;
+}
+.sleep-alarm-row + .sleep-alarm-row { border-top: 1px solid var(--hairline); }
+.sleep-alarm-summary {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+}
+.sleep-alarm-row[data-enabled="false"] .sleep-alarm-summary,
+.sleep-alarm-off { color: var(--muted); }
+.sleep-alarm-off { font-size: 12px; }
+.sleep-alarm-row .btn { flex: none; }
+.sleep-alarm-actions,
+.sleep-alarm-editor .state-actions { margin-top: 0; }
+.sleep-alarm-editor { width: min(420px, 100%); }
+.sleep-alarm-editor .editor-footer { flex-direction: row; justify-content: space-between; }
 .sleep-alarm-timing { display: flex; gap: 10px; }
 .sleep-alarm-timing select { flex: 1; min-width: 0; }
 .sleep-alarm-timing input { width: 90px; }
-.sleep-alarm-card input[type="range"] { width: 100%; min-height: 40px; }
+.sleep-alarm-editor input[type="range"] { width: 100%; min-height: 32px; }

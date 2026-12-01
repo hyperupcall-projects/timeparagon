@@ -304,7 +304,7 @@ fn picked_sounds(settings: &Settings) -> Result<Option<Settings>, String> {
 	Ok(Some(next))
 }
 
-/// Shared by first-run setup and Settings. Keep polling while mounted so a
+/// First-run setup's permission step. Keep polling while mounted so a
 /// return from Android settings reflects both grants and denials immediately.
 #[component]
 pub fn Permissions() -> Element {
@@ -341,37 +341,20 @@ pub fn SleepAlarms(config: Signal<Config>) -> Element {
 	let initial = use_hook(load);
 	let mut settings = use_signal(|| initial.clone().unwrap_or_default());
 	let mut error = use_signal(|| initial.err());
-	let mut sounds = use_signal(Vec::<Sound>::new);
+	let mut editing = use_signal(|| None::<u64>);
+	#[cfg(target_os = "android")]
 	use_future(move || async move {
 		loop {
-			crate::reminders::request_device_info();
 			tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-			let info = crate::reminders::device_info().unwrap_or_default();
-			#[cfg(target_os = "android")]
-			{
-				let picked = picked_sounds(&settings.peek());
-				match picked {
-					Ok(Some(next)) => {
-						settings.set(next);
-						error.set(None);
-						crate::reminders::republish(&config.peek());
-					}
-					Err(message) => error.set(Some(message)),
-					Ok(None) => {}
+			let picked = picked_sounds(&settings.peek());
+			match picked {
+				Ok(Some(next)) => {
+					settings.set(next);
+					error.set(None);
+					crate::reminders::republish(&config.peek());
 				}
-			}
-			let mut choices = Sound::builtin_choices();
-			choices.extend(info.alarm_sounds.into_iter().map(|s| Sound::Device {
-				name: s.name,
-				uri: s.uri,
-			}));
-			for alarm in &settings.peek().alarms {
-				if !choices.contains(&alarm.sound) {
-					choices.push(alarm.sound.clone());
-				}
-			}
-			if choices != *sounds.peek() {
-				sounds.set(choices);
+				Err(message) => error.set(Some(message)),
+				Ok(None) => {}
 			}
 		}
 	});
@@ -386,77 +369,200 @@ pub fn SleepAlarms(config: Signal<Config>) -> Element {
 				settings.set(next);
 				error.set(None);
 				crate::reminders::republish(&config.peek());
+				true
 			}
-			Err(message) => error.set(Some(message)),
+			Err(message) => {
+				error.set(Some(message));
+				false
+			}
 		}
 	};
-	let rows = settings().alarms.into_iter().enumerate().map(|(index, alarm)| {
+	let rows = settings().alarms.into_iter().map(|alarm| {
 		let id = alarm.id;
-		let direction = alarm.offset_minutes.signum();
-		let mut choices = sounds();
-		if choices.is_empty() { choices = Sound::builtin_choices(); }
-		if !choices.contains(&alarm.sound) { choices.push(alarm.sound.clone()); }
-		let selected = choices.iter().position(|s| *s == alarm.sound).unwrap_or(0);
-		let options = choices.iter().enumerate().map(|(i, sound)| rsx! { option { value: "{i}", selected: i == selected, "{sound.label()}" } }).collect::<Vec<_>>();
-		let update = move |settings: &mut Settings, change: Box<dyn FnOnce(&mut Alarm)>| { if let Some(alarm) = settings.alarms.iter_mut().find(|a| a.id == id) { change(alarm); } };
 		rsx! {
-			div { key: "{id}", class: "sleep-alarm-card",
-				div { class: "sleep-alarm-heading",
-					button { class: "source-row", role: "switch", aria_label: "Enable sleep alarm {index + 1}", aria_checked: alarm.enabled.to_string(),
-						onclick: move |_| apply(Box::new(move |s| update(s, Box::new(|a| a.enabled = !a.enabled)))),
-						span { class: "source-name", "Alarm {index + 1}" }
-						span { class: "source-switch", span { class: "source-knob" } }
-					}
-					button { class: "btn danger", r#type: "button", aria_label: "Delete sleep alarm {index + 1}", onclick: move |_| apply(Box::new(move |s| s.alarms.retain(|a| a.id != id))), "Delete" }
+			AlarmRow { key: "{id}", alarm, on_edit: move |_| editing.set(Some(id)) }
+		}
+	});
+	let edited = settings()
+		.alarms
+		.into_iter()
+		.find(|alarm| Some(alarm.id) == editing());
+	rsx! {
+		h3 { class: "settings-heading", "Sleep Alarms" }
+		if edited.is_none() {
+			if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
+		}
+		div { class: "sleep-alarm-list", {rows} }
+		div { class: "state-actions sleep-alarm-actions",
+			button { class: "btn primary", r#type: "button", onclick: move |_| {
+				let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
+				let id = now.max(settings.peek().alarms.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1));
+				if apply(Box::new(move |s| s.alarms.push(Alarm { id, ..Alarm::default() }))) {
+					editing.set(Some(id));
+					request_permission();
 				}
-				label { r#for: "sleep-alarm-when-{id}", "Relative to wake-up" }
-				div { class: "sleep-alarm-timing",
-					select { id: "sleep-alarm-when-{id}", class: "client-input", value: "{direction}",
-						onchange: move |event: FormEvent| { if let Ok(direction) = event.value().parse::<i32>() { apply(Box::new(move |s| update(s, Box::new(move |a| a.offset_minutes = direction * a.offset_minutes.abs().max(1))))); } },
-						option { value: "-1", selected: direction == -1, "Minutes before" }
-						option { value: "0", selected: direction == 0, "On wake-up" }
-						option { value: "1", selected: direction == 1, "Minutes after" }
-					}
-					if direction != 0 {
-						input { class: "client-input", r#type: "number", min: "1", max: "1440", step: "1", aria_label: "Minutes from wake-up for alarm {index + 1}", value: "{alarm.offset_minutes.abs()}",
-							onchange: move |event: FormEvent| { if let Ok(minutes) = event.value().parse::<i32>() { apply(Box::new(move |s| update(s, Box::new(move |a| a.offset_minutes = direction * minutes.clamp(1, 1440))))); } },
-						}
-					}
-				}
-				label { r#for: "sleep-alarm-sound-{id}", "Alarm sound" }
-				select { id: "sleep-alarm-sound-{id}", class: "client-input", value: "{selected}",
-					onchange: move |event: FormEvent| { if let Some(sound) = event.value().parse::<usize>().ok().and_then(|i| choices.get(i).cloned()) { apply(Box::new(move |s| update(s, Box::new(move |a| a.sound = sound)))); } },
-					{options.into_iter()}
-				}
-				button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| choose_file(id), "Choose audio file…" }
-				label { r#for: "sleep-alarm-volume-{id}", "Volume · {alarm.volume}%" }
-				input { id: "sleep-alarm-volume-{id}", r#type: "range", min: "0", max: "100", step: "1", value: "{alarm.volume}", aria_label: "Volume for sleep alarm {index + 1}",
-					oninput: move |event: FormEvent| { if let Ok(volume) = event.value().parse::<u8>() { apply(Box::new(move |s| update(s, Box::new(move |a| a.volume = volume.min(100))))); } },
-				}
-				button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| test_alarm(id), "Test alarm" }
+			}, "Add sleep alarm" }
+		}
+		if let Some(alarm) = edited {
+			AlarmEditor {
+				key: "{alarm.id}",
+				on_change: move |change: AlarmEdit| {
+					let id = alarm.id;
+					apply(Box::new(move |s| {
+						if let Some(alarm) = s.alarms.iter_mut().find(|a| a.id == id) { change(alarm); }
+					}));
+				},
+				on_delete: move |_| {
+					let id = alarm.id;
+					if apply(Box::new(move |s| s.alarms.retain(|a| a.id != id))) { editing.set(None); }
+				},
+				on_close: move |_| editing.set(None),
+				error: error(),
+				alarm,
+			}
+		}
+	}
+}
+
+#[component]
+fn AlarmRow(alarm: Alarm, on_edit: EventHandler<()>) -> Element {
+	let when = match alarm.offset_minutes {
+		0 => "On wake up".to_owned(),
+		minutes => format!(
+			"{} minute{} {} wake up",
+			minutes.unsigned_abs(),
+			if minutes.unsigned_abs() == 1 { "" } else { "s" },
+			if minutes < 0 { "before" } else { "after" }
+		),
+	};
+	let summary = format!("{when}, play {}", alarm.sound.label());
+	rsx! {
+		div { class: "sleep-alarm-row", "data-enabled": "{alarm.enabled}",
+			span { class: "sleep-alarm-summary", title: "{summary}", "{summary}" }
+			if !alarm.enabled { span { class: "sleep-alarm-off", "Off" } }
+			button { class: "btn small", r#type: "button", aria_label: "Edit {summary}", aria_haspopup: "dialog",
+				onclick: move |_| on_edit.call(()), "Edit"
+			}
+		}
+	}
+}
+
+type AlarmEdit = Box<dyn FnOnce(&mut Alarm)>;
+
+#[component]
+fn AlarmEditor(
+	alarm: Alarm,
+	on_change: EventHandler<AlarmEdit>,
+	on_delete: EventHandler<()>,
+	on_close: EventHandler<()>,
+	error: Option<String>,
+) -> Element {
+	let mut info = use_signal(|| crate::reminders::device_info().unwrap_or_default());
+	// Device sounds are only needed while editing. Permission requests belong
+	// to adding or enabling an alarm, not to viewing the settings list.
+	use_future(move || async move {
+		crate::reminders::request_device_info();
+		for _ in 0..8 {
+			tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+			if let Some(found) = crate::reminders::device_info() {
+				info.set(found);
 			}
 		}
 	});
+	let id = alarm.id;
+	let direction = alarm.offset_minutes.signum();
+	let mut choices = Sound::builtin_choices();
+	choices.extend(info().alarm_sounds.into_iter().map(|sound| Sound::Device {
+		name: sound.name,
+		uri: sound.uri,
+	}));
+	if !choices.contains(&alarm.sound) {
+		choices.push(alarm.sound.clone());
+	}
+	let selected = choices
+		.iter()
+		.position(|sound| *sound == alarm.sound)
+		.unwrap_or(0);
+	let options = choices
+		.iter()
+		.enumerate()
+		.map(|(i, sound)| {
+			rsx! {
+				option { value: "{i}", selected: i == selected, "{sound.label()}" }
+			}
+		})
+		.collect::<Vec<_>>();
 	rsx! {
-		h3 { class: "settings-heading", "Sleep Alarms" }
-		p { class: "hint", "Sleep alarms are only active on this phone. These alarms and device sounds stay on this phone." }
-		p { class: "hint", "Alarms follow your sleep schedule and each night's edits. While timing sleep, wake-up follows your sleep target. Finishing sleep cancels that night's remaining alarms." }
-		p { class: "hint", "Each volume slider scales the phone's alarm volume. Silent mode, Do Not Disturb and Android alarm settings can affect playback." }
-		Permissions {}
-		if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
-		if settings().alarms.is_empty() { p { class: "hint", "No sleep alarms yet." } }
-		{rows}
-		if !settings().alarms.is_empty() {
-			button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| stop_alarms(), "Stop ringing sleep alarms" }
+		div { class: "modal-backdrop", onclick: move |_| on_close.call(()),
+			div { class: "modal sleep-alarm-editor", role: "dialog", aria_modal: "true", aria_labelledby: "sleep-alarm-title",
+				onclick: move |event| event.stop_propagation(),
+				onkeydown: move |event| { if event.key() == Key::Escape { on_close.call(()); } },
+				div { class: "modal-head",
+					h2 { id: "sleep-alarm-title", class: "modal-title", "Sleep alarm" }
+					button { class: "modal-close", r#type: "button", aria_label: "Close sleep alarm", title: "Close",
+						onmounted: move |mounted| async move { let _ = mounted.set_focus(true).await; },
+						onclick: move |_| on_close.call(()), "×"
+					}
+				}
+				div { class: "modal-body",
+					if let Some(message) = error { p { class: "error-text", role: "alert", "{message}" } }
+					button { class: "source-row", r#type: "button", role: "switch", aria_checked: "{alarm.enabled}",
+						onclick: move |_| {
+							on_change.call(Box::new(|alarm| alarm.enabled = !alarm.enabled));
+							if !alarm.enabled { request_permission(); }
+						},
+						span { class: "source-name", "Enabled" }
+						span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+					}
+					div { class: "alarm-field",
+						span { "Relative to wake up" }
+						div { class: "sleep-alarm-timing",
+							select { class: "client-input", aria_label: "Relative to wake up", value: "{direction}",
+								onchange: move |event: FormEvent| { if let Ok(direction) = event.value().parse::<i32>() {
+									on_change.call(Box::new(move |alarm| alarm.offset_minutes = direction * alarm.offset_minutes.abs().max(1)));
+								} },
+								option { value: "-1", selected: direction == -1, "Minutes before" }
+								option { value: "0", selected: direction == 0, "On wake up" }
+								option { value: "1", selected: direction == 1, "Minutes after" }
+							}
+							if direction != 0 {
+								input { class: "client-input", r#type: "number", min: "1", max: "1440", step: "1", aria_label: "Minutes from wake up", value: "{alarm.offset_minutes.abs()}",
+									onchange: move |event: FormEvent| { if let Ok(minutes) = event.value().parse::<i32>() {
+										on_change.call(Box::new(move |alarm| alarm.offset_minutes = direction * minutes.clamp(1, 1440)));
+									} },
+								}
+							}
+						}
+					}
+					label { class: "alarm-field",
+						span { "Sound" }
+						select { class: "client-input", value: "{selected}",
+							onchange: move |event: FormEvent| { if let Some(sound) = event.value().parse::<usize>().ok().and_then(|i| choices.get(i).cloned()) {
+								on_change.call(Box::new(move |alarm| alarm.sound = sound));
+							} },
+							{options.into_iter()}
+						}
+					}
+					button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| choose_file(id), "Choose audio file…" }
+					label { class: "alarm-field",
+						span { "Volume · {alarm.volume}%" }
+						input { r#type: "range", min: "0", max: "100", step: "1", value: "{alarm.volume}", aria_label: "Volume",
+							oninput: move |event: FormEvent| { if let Ok(volume) = event.value().parse::<u8>() {
+								on_change.call(Box::new(move |alarm| alarm.volume = volume.min(100)));
+							} },
+						}
+					}
+					div { class: "state-actions",
+						button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| test_alarm(id), "Test alarm" }
+						button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| stop_alarms(), "Stop ringing" }
+					}
+				}
+				div { class: "editor-footer",
+					button { class: "btn danger", r#type: "button", onclick: move |_| on_delete.call(()), "Delete" }
+					button { class: "btn primary", r#type: "button", onclick: move |_| on_close.call(()), "Done" }
+				}
+			}
 		}
-		button { class: "btn primary", r#type: "button", onclick: move |_| {
-			request_permission();
-			apply(Box::new(|s| {
-				let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_micros() as u64;
-				let id = now.max(s.alarms.iter().map(|a| a.id).max().unwrap_or(0).saturating_add(1));
-				s.alarms.push(Alarm { id, ..Alarm::default() });
-			}));
-		}, "Add sleep alarm" }
 	}
 }
 
@@ -465,6 +571,177 @@ mod tests {
 	use super::*;
 	use chrono::{Duration, NaiveDate};
 	use timeparagon_core::calendar::{self, Details, Event};
+
+	#[test]
+	fn settings_stays_compact_and_edits_update_the_summary_through_the_popup() {
+		use dioxus::core::{AttributeValue, ElementId, Mutation, Mutations};
+		use dioxus::html::{
+			Code, Location, Modifiers, PlatformEventData, SerializedFormData,
+			SerializedHtmlEventConverter, SerializedKeyboardData, SerializedMouseData,
+			set_event_converter,
+		};
+		use std::{any::Any, rc::Rc};
+		let runtime = tokio::runtime::Builder::new_current_thread()
+			.enable_time()
+			.build()
+			.unwrap();
+		let _runtime = runtime.enter();
+
+		fn settings() -> Element {
+			let config = use_signal(Config::default);
+			rsx! { SleepAlarms { config } }
+		}
+		let mut page = VirtualDom::new(settings);
+		page.rebuild_in_place();
+		let html = dioxus_ssr::render(&page);
+		assert!(html.contains("Add sleep alarm"));
+		assert!(!html.contains("permission"));
+		assert!(!html.contains("class=\"hint\""));
+		assert!(!html.contains("<select"));
+
+		fn preview() -> Element {
+			let mut alarm = use_signal(|| Alarm {
+				offset_minutes: -20,
+				sound: Sound::Device {
+					name: "Morning".into(),
+					uri: "content://morning".into(),
+				},
+				volume: 25,
+				..Alarm::default()
+			});
+			let mut editing = use_signal(|| false);
+			rsx! {
+				main { class: "settings-body",
+					section { class: "settings-section",
+						h3 { class: "settings-heading", "Sleep Alarms" }
+						div { class: "sleep-alarm-list",
+							AlarmRow { alarm: alarm(), on_edit: move |_| editing.set(true) }
+							AlarmRow { alarm: Alarm { id: 2, ..Alarm::default() }, on_edit: |_| {} }
+							AlarmRow { alarm: Alarm { id: 3, offset_minutes: 10, enabled: false, ..Alarm::default() }, on_edit: |_| {} }
+						}
+						div { class: "state-actions sleep-alarm-actions", button { class: "btn primary", "Add sleep alarm" } }
+					}
+				}
+				if editing() {
+					AlarmEditor { alarm: alarm(), error: None,
+						on_change: move |change: AlarmEdit| change(&mut alarm.write()),
+						on_close: move |_| editing.set(false), on_delete: |_| {},
+					}
+				}
+			}
+		}
+		fn listener(edits: &Mutations, name: &str, index: usize) -> ElementId {
+			edits
+				.edits
+				.iter()
+				.filter_map(|edit| match edit {
+					Mutation::NewEventListener { name: found, id } if found == name => Some(*id),
+					_ => None,
+				})
+				.nth(index)
+				.unwrap()
+		}
+		fn labelled(edits: &Mutations, label: &str) -> ElementId {
+			edits
+				.edits
+				.iter()
+				.find_map(|edit| match edit {
+					Mutation::SetAttribute {
+						name: "aria-label",
+						value: AttributeValue::Text(found),
+						id,
+						..
+					} if found == label => Some(*id),
+					_ => None,
+				})
+				.unwrap()
+		}
+		fn dispatch(dom: &VirtualDom, name: &str, id: ElementId, data: impl Any) {
+			let data = Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>;
+			dom.runtime()
+				.handle_event(name, dioxus::core::Event::new(data, true), id);
+		}
+		fn save_preview(name: &str, html: &str) {
+			if let Ok(directory) = std::env::var("TIMEPARAGON_SLEEP_ALARM_PREVIEW") {
+				std::fs::write(Path::new(&directory).join(name), format!(
+					"<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{}</style>{html}",
+					crate::style::STYLESHEET.as_str()
+				)).unwrap();
+			}
+		}
+		set_event_converter(Box::new(SerializedHtmlEventConverter));
+		let mut dom = VirtualDom::new(preview);
+		let rows = dom.rebuild_to_vec();
+		let html = dioxus_ssr::render(&dom);
+		for summary in [
+			"20 minutes before wake up, play Morning",
+			"On wake up, play Device default",
+			"10 minutes after wake up, play Device default",
+		] {
+			assert!(html.contains(summary), "{html}");
+		}
+		assert!(!html.contains("role=\"dialog\""));
+		assert!(!html.contains("<input"));
+		save_preview("list.html", &html);
+		dispatch(
+			&dom,
+			"click",
+			labelled(&rows, "Edit 20 minutes before wake up, play Morning"),
+			SerializedMouseData::default(),
+		);
+		let editor = dom.render_immediate_to_vec();
+		let html = dioxus_ssr::render(&dom);
+		for control in [
+			"role=\"dialog\"",
+			"aria-checked=\"true\"",
+			"Minutes before",
+			"Choose audio file…",
+			"Volume · 25%",
+			"Test alarm",
+			"Stop ringing",
+			"Delete",
+			"Done",
+		] {
+			assert!(html.contains(control), "{control} missing from {html}");
+		}
+		save_preview("editor.html", &html);
+		// Direction and volume changes must update the saved row immediately.
+		dispatch(
+			&dom,
+			"change",
+			listener(&editor, "change", 0),
+			SerializedFormData::new("1".into(), Vec::new()),
+		);
+		dom.render_immediate_to_vec();
+		dispatch(
+			&dom,
+			"input",
+			listener(&editor, "input", 0),
+			SerializedFormData::new("75".into(), Vec::new()),
+		);
+		dom.render_immediate_to_vec();
+		let html = dioxus_ssr::render(&dom);
+		assert!(html.contains("20 minutes after wake up, play Morning"));
+		assert!(html.contains("Volume · 75%"));
+		// Escape keeps the edit and returns to the compact list.
+		dispatch(
+			&dom,
+			"keydown",
+			listener(&editor, "keydown", 0),
+			SerializedKeyboardData::new(
+				Key::Escape,
+				Code::Escape,
+				Location::Standard,
+				false,
+				Modifiers::empty(),
+				false,
+			),
+		);
+		dom.render_immediate_to_vec();
+		let html = dioxus_ssr::render(&dom);
+		assert!(!html.contains("role=\"dialog\""));
+		assert!(html.contains("20 minutes after wake up, play Morning"));
+	}
 
 	#[test]
 	fn alarm_stop_receipts_keep_the_original_date_and_time_until_a_successful_save() {

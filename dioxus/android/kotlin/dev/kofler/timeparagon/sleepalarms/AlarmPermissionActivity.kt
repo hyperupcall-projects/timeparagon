@@ -13,24 +13,22 @@ import dev.kofler.timeparagon.reminders.Reminders
 /** Requests notification and exact-alarm access in sequence, then re-arms. */
 class AlarmPermissionActivity : Activity() {
     private var notificationAsked = false
+    private var channelAsked = false
     private var exactAsked = false
     private var waiting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         notificationAsked = savedInstanceState?.getBoolean("notificationAsked") ?: false
+        channelAsked = savedInstanceState?.getBoolean("channelAsked") ?: false
         exactAsked = savedInstanceState?.getBoolean("exactAsked") ?: false
         waiting = savedInstanceState?.getBoolean("waiting") ?: false
-    }
-
-    override fun onResume() {
-        super.onResume()
-        waiting = false
-        advance()
+        if (!waiting) advance()
     }
 
     override fun onSaveInstanceState(out: Bundle) {
         out.putBoolean("notificationAsked", notificationAsked)
+        out.putBoolean("channelAsked", channelAsked)
         out.putBoolean("exactAsked", exactAsked)
         out.putBoolean("waiting", waiting)
         super.onSaveInstanceState(out)
@@ -46,22 +44,19 @@ class AlarmPermissionActivity : Activity() {
                 requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
                 return
             }
-            runCatching { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
-                .onSuccess { return }
-            waiting = false
+            if (openSettings(notificationSettings())) return
         }
-        if (Build.VERSION.SDK_INT >= 26 && !notificationAsked && notifications.getNotificationChannel(SleepAlarms.CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
-            notificationAsked = true; waiting = true
-            runCatching { startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName).putExtra(Settings.EXTRA_CHANNEL_ID, SleepAlarms.CHANNEL)) }
-                .onSuccess { return }
-            waiting = false
+        if (Build.VERSION.SDK_INT >= 26 && !channelAsked && notifications.areNotificationsEnabled() &&
+            notifications.getNotificationChannel(SleepAlarms.CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
+            channelAsked = true
+            if (openSettings(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, SleepAlarms.CHANNEL))) return
         }
         if (!exactAsked && !SleepAlarms.exactAllowed(this) && Build.VERSION.SDK_INT >= 31) {
-            exactAsked = true; waiting = true
-            runCatching { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).setData(Uri.parse("package:$packageName"))) }
-                .onSuccess { return }
-            waiting = false
+            exactAsked = true
+            if (openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                    .setData(Uri.parse("package:$packageName")))) return
         }
         Thread { runCatching { SleepAlarms.sync(applicationContext); Reminders.writeDeviceInfo(applicationContext) } }.start()
         finish()
@@ -69,7 +64,34 @@ class AlarmPermissionActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 1) return
+        waiting = false
+        // After a permanent denial Android no longer shows the runtime prompt.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED &&
+            !shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS") &&
+            openSettings(notificationSettings())) return
+        advance()
+    }
+
+    /** Advance only after the system screen returns, never on an intermediate resume. */
+    @Deprecated("Activity result bridge")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 2) return
         waiting = false
         advance()
+    }
+
+    private fun openSettings(intent: Intent): Boolean {
+        waiting = true
+        return runCatching { startActivityForResult(intent, 2); true }
+            .getOrElse { waiting = false; false }
+    }
+
+    private fun notificationSettings(): Intent = if (Build.VERSION.SDK_INT >= 26) {
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+    } else {
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName"))
     }
 }
