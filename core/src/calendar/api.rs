@@ -1565,6 +1565,9 @@ pub fn save_event_scope(
 	if draft.labels == original.details.labels {
 		private.remove("ttLabels");
 	}
+	if draft.options.notification_settings == original.details.options.notification_settings {
+		private.remove(super::event_options::NOTIFICATIONS_PROPERTY);
+	}
 	if draft.habit_changed {
 		let habit = draft.habit_id.clone();
 		if series_id.is_some() && scope == SaveScope::Current {
@@ -2403,7 +2406,14 @@ fn details_of(entry: &EventEntry) -> crate::calendar::Details {
 
 	crate::calendar::Details {
 		sleep: super::sleep::Record::from_properties(&entry.extended_properties),
-		options: entry.options.clone(),
+		options: {
+			let mut options = entry.options.clone();
+			options.notification_settings = entry.extended_properties["private"]
+				[super::event_options::NOTIFICATIONS_PROPERTY]
+				.as_str()
+				.and_then(|value| serde_json::from_str(value).ok());
+			options
+		},
 		task_updated_at: None,
 		projects: super::projects::read(&entry.extended_properties),
 		task_data: None,
@@ -3360,6 +3370,13 @@ mod tests {
 		assert_eq!(body["reminders"]["overrides"][0]["minutes"], 30);
 		assert_eq!(body["reminders"]["useDefault"], false);
 		assert!(body.get("default_reminders").is_none());
+		let entry: EventEntry = serde_json::from_value(body).unwrap();
+		let cached = serde_json::to_string(&details_of(&entry)).unwrap();
+		let details: crate::calendar::Details = serde_json::from_str(&cached).unwrap();
+		assert!(details.options.notifications().calendar);
+		assert!(details.options.notifications().category);
+		assert_eq!(details.options.additional_reminders().len(), 1);
+		assert_eq!(details.options.additional_reminders()[0].minutes, 10);
 	}
 
 	#[test]

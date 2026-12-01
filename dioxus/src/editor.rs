@@ -1260,11 +1260,6 @@ fn EventEditor(
 						draft.rule.apply_action(action, anchor);
 					},
 				}
-				NotificationsEditor {
-					options: values.options.clone(),
-					busy: is_busy || assigned,
-					on_action: move |action| draft.write().options.update(action),
-				}
 			}
 			FormSection { title: "Information",
 				Field { label: "Description",
@@ -1358,14 +1353,20 @@ fn EventEditor(
 							}
 						}
 					}
-					PresenceEditor {
-						options: values.options.clone(),
-						busy: is_busy,
-						on_action: move |action| draft.write().options.update(action),
-					}
 				}
 			}
-
+			FormSection { title: "Other",
+				PresenceEditor {
+					options: values.options.clone(),
+					busy: is_busy,
+					on_action: move |action| draft.write().options.update(action),
+				}
+				NotificationsEditor {
+					options: values.options.clone(),
+					busy: is_busy || assigned,
+					on_action: move |action| draft.write().options.update(action),
+				}
+			}
 		}
 	}
 }
@@ -1739,13 +1740,6 @@ fn SleepEditor(
 						disabled: is_busy,
 						value: "{values.end_text}",
 						oninput: move |event| draft.write().set_end_text(event.value()),
-					}
-				}
-				p { class: "hint",
-					if record.automatic {
-						"Planned from your weekly sleep schedule. Save changes for this night, this and future matching weekdays, or all days of the week from this night onward."
-					} else {
-						"Recorded sleep. These times are preserved when your schedule changes."
 					}
 				}
 			}
@@ -2685,89 +2679,88 @@ fn RepeatEditor(
 	}
 }
 
-/// Google-style notification rows followed by availability and visibility.
+/// The default reminder switch followed by additional notification rows.
 #[component]
 fn NotificationsEditor(
 	options: EventOptions,
 	busy: bool,
 	on_action: EventHandler<OptionAction>,
 ) -> Element {
-	let use_default = options.reminders.use_default;
-	let overrides = options.reminders.overrides.clone();
-	let can_add = overrides.len() < 5;
+	let settings = options.notifications();
+	let overrides = settings.additional;
+	let can_add = options.can_add_notification();
 
 	rsx! {
 		Field { label: "Notifications",
-			label { class: "editor-check",
-				input {
-					r#type: "checkbox",
-					disabled: busy,
-					checked: use_default,
-					onchange: move |event| on_action.call(OptionAction::Defaults(event.checked())),
-				}
-				"Use calendar default notifications"
+			ReminderDefault {
+				label: "Enable default calendar reminder",
+				help: timeparagon_core::calendar::event_options::CALENDAR_REMINDER_HELP,
+				checked: settings.calendar,
+				busy,
+				on_toggle: move |enabled| on_action.call(OptionAction::Defaults(enabled)),
 			}
-			if use_default {
-				for (index, reminder) in options.default_reminders.iter().enumerate() {
-					p { key: "{index}", class: "hint", "{reminder.method} · {reminder.minutes} minutes before" }
-				}
-			} else if overrides.is_empty() {
+			ReminderDefault {
+				label: "Enable default category reminder",
+				help: timeparagon_core::calendar::event_options::CATEGORY_REMINDER_HELP,
+				checked: settings.category,
+				busy,
+				on_toggle: move |enabled| on_action.call(OptionAction::CategoryDefault(enabled)),
+			}
+			if !settings.calendar && !settings.category && overrides.is_empty() {
 				p { class: "empty-note", "No notifications" }
 			}
-			if !use_default {
-				for (index, reminder) in overrides.into_iter().enumerate() {
-					div { key: "{index}", class: "editor-reminder",
-						div { class: "editor-row",
-							select {
-								class: "client-input",
-								aria_label: "Notification method",
-								disabled: busy,
-								onchange: move |event| {
-									let method = if event.value() == "Email" { Method::Email } else { Method::Notification };
-									on_action.call(OptionAction::Method(index, method));
-								},
-								for method in [Method::Notification, Method::Email] {
-									option { selected: reminder.method == method, value: "{method}", "{method}" }
-								}
-							}
-							button {
-								class: "modal-close",
-								aria_label: "Remove notification",
-								disabled: busy,
-								onclick: move |_| on_action.call(OptionAction::Remove(index)),
-								"×"
+			for (index, reminder) in overrides.into_iter().enumerate() {
+				div { key: "{index}", class: "editor-reminder",
+					div { class: "editor-row",
+						select {
+							class: "client-input",
+							aria_label: "Notification method",
+							disabled: busy,
+							onchange: move |event| {
+								let method = if event.value() == "Email" { Method::Email } else { Method::Notification };
+								on_action.call(OptionAction::Method(index, method));
+							},
+							for method in [Method::Notification, Method::Email] {
+								option { selected: reminder.method == method, value: "{method}", "{method}" }
 							}
 						}
-						div { class: "editor-inline",
-							input {
-								class: "client-input editor-short",
-								r#type: "number",
-								inputmode: "numeric",
-								min: "0",
-								aria_label: "Notification time",
-								disabled: busy,
-								value: reminder.input.clone().unwrap_or_else(|| (reminder.minutes / reminder.unit.factor()).to_string()),
-								oninput: move |event| on_action.call(OptionAction::Minutes(index, event.value())),
-							}
-							select {
-								class: "client-input",
-								aria_label: "Notification unit",
-								disabled: busy,
-								onchange: move |event| {
-									let unit = match event.value().as_str() {
-										"hours" => Unit::Hours,
-										"days" => Unit::Days,
-										"weeks" => Unit::Weeks,
-										_ => Unit::Minutes,
-									};
-									on_action.call(OptionAction::Unit(index, unit));
-								},
-								for unit in [Unit::Minutes, Unit::Hours, Unit::Days, Unit::Weeks] {
-									option { selected: reminder.unit == unit, value: "{unit}", "{unit}" }
-								}
-							}
-							"before"
+						button {
+							class: "modal-close",
+							aria_label: "Remove notification",
+							disabled: busy,
+							onclick: move |_| on_action.call(OptionAction::Remove(index)),
+							"×"
 						}
+					}
+					div { class: "editor-inline",
+						input {
+							class: "client-input editor-short",
+							r#type: "number",
+							inputmode: "numeric",
+							min: "0",
+							aria_label: "Notification time",
+							disabled: busy,
+							value: reminder.input.clone().unwrap_or_else(|| (reminder.minutes / reminder.unit.factor()).to_string()),
+							oninput: move |event| on_action.call(OptionAction::Minutes(index, event.value())),
+						}
+						select {
+							class: "client-input",
+							aria_label: "Notification unit",
+							disabled: busy,
+							onchange: move |event| {
+								let unit = match event.value().as_str() {
+									"hours" => Unit::Hours,
+									"days" => Unit::Days,
+									"weeks" => Unit::Weeks,
+									_ => Unit::Minutes,
+								};
+								on_action.call(OptionAction::Unit(index, unit));
+							},
+							for unit in [Unit::Minutes, Unit::Hours, Unit::Days, Unit::Weeks] {
+								option { selected: reminder.unit == unit, value: "{unit}", "{unit}" }
+							}
+						}
+						"before"
 					}
 				}
 			}
@@ -2776,6 +2769,33 @@ fn NotificationsEditor(
 				disabled: busy || !can_add,
 				onclick: move |_| on_action.call(OptionAction::Add),
 				"Add notification"
+			}
+		}
+	}
+}
+
+#[component]
+fn ReminderDefault(
+	label: &'static str,
+	help: &'static str,
+	checked: bool,
+	busy: bool,
+	on_toggle: EventHandler<bool>,
+) -> Element {
+	rsx! {
+		div { class: "editor-reminder-default",
+			button {
+				class: "source-row",
+				role: "switch",
+				aria_checked: checked.to_string(),
+				disabled: busy,
+				onclick: move |_| on_toggle.call(!checked),
+				span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+				span { class: "source-name", "{label}" }
+			}
+			details { class: "editor-reminder-info",
+				summary { aria_label: "About {label}", title: help, "ⓘ" }
+				p { "{help}" }
 			}
 		}
 	}
@@ -2798,35 +2818,37 @@ fn PresenceEditor(
 			.collect();
 
 	rsx! {
-		Field { label: "Availability",
-			select {
-				class: "client-input",
-				aria_label: "Availability",
-				disabled: busy,
-				onchange: move |event| {
-					let value = if event.value() == "Free" { Availability::Free } else { Availability::Busy };
-					on_action.call(OptionAction::Availability(value));
-				},
-				for value in [Availability::Busy, Availability::Free] {
-					option { selected: options.transparency == value, value: "{value}", "{value}" }
+		div { class: "editor-presence",
+			Field { label: "Availability",
+				select {
+					class: "client-input",
+					aria_label: "Availability",
+					disabled: busy,
+					onchange: move |event| {
+						let value = if event.value() == "Free" { Availability::Free } else { Availability::Busy };
+						on_action.call(OptionAction::Availability(value));
+					},
+					for value in [Availability::Busy, Availability::Free] {
+						option { selected: options.transparency == value, value: "{value}", "{value}" }
+					}
 				}
 			}
-		}
-		Field { label: "Visibility",
-			select {
-				class: "client-input",
-				aria_label: "Visibility",
-				disabled: busy,
-				onchange: move |event| {
-					let chosen = event.value();
-					let value = [Visibility::Default, Visibility::Public, Visibility::Private, Visibility::Confidential]
-						.into_iter()
-						.find(|value| value.to_string() == chosen)
-						.unwrap_or_default();
-					on_action.call(OptionAction::Visibility(value));
-				},
-				for value in visibilities {
-					option { selected: options.visibility == value, value: "{value}", "{value}" }
+			Field { label: "Visibility",
+				select {
+					class: "client-input",
+					aria_label: "Visibility",
+					disabled: busy,
+					onchange: move |event| {
+						let chosen = event.value();
+						let value = [Visibility::Default, Visibility::Public, Visibility::Private, Visibility::Confidential]
+							.into_iter()
+							.find(|value| value.to_string() == chosen)
+							.unwrap_or_default();
+						on_action.call(OptionAction::Visibility(value));
+					},
+					for value in visibilities {
+						option { selected: options.visibility == value, value: "{value}", "{value}" }
+					}
 				}
 			}
 		}
@@ -3105,6 +3127,33 @@ mod tests {
 			],
 		);
 		assert!(!html.contains("Save current event"));
+		let sections: Vec<_> = [
+			"Scheduling",
+			"Information",
+			"Organization",
+			"Meeting",
+			"Other",
+		]
+		.into_iter()
+		.map(|title| html.find(&format!("aria-label=\"{title}\"")).unwrap())
+		.collect();
+		assert!(sections.windows(2).all(|pair| pair[0] < pair[1]));
+		let other = &html[*sections.last().unwrap()..];
+		let fields: Vec<_> = [
+			"editor-presence",
+			"Availability",
+			"Visibility",
+			"Notifications",
+			"Enable default calendar reminder",
+			"Enable default category reminder",
+			"Add notification",
+		]
+		.into_iter()
+		.map(|label| other.find(label).unwrap())
+		.collect();
+		assert!(fields.windows(2).all(|pair| pair[0] < pair[1]));
+		assert_eq!(other.matches("role=\"switch\"").count(), 2);
+		assert_eq!(other.matches("class=\"editor-reminder-info\"").count(), 2);
 	}
 
 	#[test]

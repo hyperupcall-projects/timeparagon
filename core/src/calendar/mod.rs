@@ -593,8 +593,14 @@ impl EditDraft {
 	/// user cannot write to would be refused.
 	pub fn changes(&self, original: &Event) -> bool {
 		let saved = Self::from_event(original);
-		let options =
-			|o: &event_options::EventOptions| (o.reminders.clone(), o.transparency, o.visibility);
+		let options = |o: &event_options::EventOptions| {
+			(
+				o.reminders.clone(),
+				o.notification_settings.clone(),
+				o.transparency,
+				o.visibility,
+			)
+		};
 		self.title != saved.title
 			|| self.description != saved.description
 			|| self.color_input != saved.color_input

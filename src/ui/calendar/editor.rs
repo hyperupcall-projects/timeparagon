@@ -296,13 +296,16 @@ pub fn event_editor<'a>(
 			|minutes| Message::EventEdit(EventEditMessage::EventEditLengthChanged(minutes)),
 		)
 	});
-	scheduling = scheduling.push(crate::ui::time_span::view(
-		start,
-		length,
-		Some(end),
-		all_day,
-		metrics,
-	));
+	scheduling = scheduling.push(
+		container(crate::ui::time_span::view(
+			start,
+			length,
+			Some(end),
+			all_day,
+			metrics,
+		))
+		.padding(iced::Padding::ZERO.bottom(6.0)),
+	);
 	scheduling = scheduling.push(super::super::recurrence::editor(
 		&draft.rule,
 		state.config.calendar.first_day_of_week,
@@ -333,9 +336,6 @@ pub fn event_editor<'a>(
 			.width(Fill),
 		);
 	}
-	scheduling = scheduling.push(event_notifications(&draft.options, metrics, |v| {
-		Message::EventEdit(EventEditMessage::EventEditOptions(v))
-	}));
 	let mut information = column![super::super::description::preview(
 		&event.id,
 		&draft.description,
@@ -473,11 +473,11 @@ pub fn event_editor<'a>(
 				metrics,
 			));
 		}
-		meeting = meeting.push(event_presence(&draft.options, metrics, |v| {
-			Message::EventEdit(EventEditMessage::EventEditOptions(v))
-		}));
 		body = body.push(item_section(Section::Meeting, meeting, metrics));
 	}
+	body = body.push(event_other(&draft.options, metrics, |v| {
+		Message::EventEdit(EventEditMessage::EventEditOptions(v))
+	}));
 
 	if !creating && state.calendar.open_event.as_deref() != Some(event.id.as_str()) {
 		body = body.push(event_save_control(state, event, metrics));
@@ -490,84 +490,121 @@ fn is_new_habit(event: &Event) -> bool {
 	event.id == crate::habits::NEW_HABIT_ID || event.id == crate::inbox::ENTRY_HABIT_ID
 }
 
+pub(super) fn event_other<'a>(
+	options: &'a calendar::event_options::EventOptions,
+	metrics: &Metrics,
+	message: fn(calendar::event_options::Action) -> Message,
+) -> Element<'a, Message> {
+	form_section(
+		"Other",
+		column![
+			event_presence(options, metrics, message),
+			container(event_notifications(options, metrics, message))
+				.padding(iced::Padding::ZERO.top(8.0)),
+		]
+		.spacing(metrics.spacing)
+		.width(Fill),
+		metrics,
+	)
+}
+
 pub(super) fn event_notifications<'a>(
 	options: &'a calendar::event_options::EventOptions,
 	metrics: &Metrics,
 	message: fn(calendar::event_options::Action) -> Message,
 ) -> Element<'a, Message> {
-	use calendar::event_options::{Action, Method, Unit};
+	use calendar::event_options::{
+		Action, CALENDAR_REMINDER_HELP, CATEGORY_REMINDER_HELP, Method, Unit,
+	};
 	let size = metrics.label();
+	let settings = options.notifications();
+	let toggle = |label: &'static str, checked: bool, help: &'static str, action| {
+		crate::ui::controls::with_info(
+			button(
+				row![
+					crate::ui::controls::toggler(checked).size(size + 5.0),
+					text(label).size(size).width(Fill),
+				]
+				.spacing(8)
+				.align_y(Alignment::Center),
+			)
+			.width(Fill)
+			.padding(0)
+			.style(crate::ui::controls::ghost)
+			.on_press(message(action)),
+			help,
+			size,
+		)
+	};
 	let mut notifications = column![
 		crate::ui::controls::field_label("Notifications", size),
-		crate::ui::controls::checkbox(options.reminders.use_default)
-			.label("Use calendar default notifications")
-			.on_toggle(move |v| message(Action::Defaults(v)))
-			.text_size(size),
+		toggle(
+			"Enable default calendar reminder",
+			settings.calendar,
+			CALENDAR_REMINDER_HELP,
+			Action::Defaults(!settings.calendar)
+		),
+		toggle(
+			"Enable default category reminder",
+			settings.category,
+			CATEGORY_REMINDER_HELP,
+			Action::CategoryDefault(!settings.category)
+		),
 	]
 	.spacing(8)
 	.width(Fill);
-	if options.reminders.use_default {
-		for reminder in &options.default_reminders {
-			notifications = notifications.push(
-				text(format!(
-					"{} · {} minutes before",
-					reminder.method, reminder.minutes
-				))
-				.size(size)
-				.style(text::secondary),
-			);
-		}
+	if !settings.calendar && !settings.category && settings.additional.is_empty() {
+		notifications =
+			notifications.push(text("No notifications").size(size).style(text::secondary));
 	}
-	if !options.reminders.use_default {
-		if options.reminders.overrides.is_empty() {
-			notifications =
-				notifications.push(text("No notifications").size(size).style(text::secondary));
-		}
-		for (i, reminder) in options.reminders.overrides.iter().enumerate() {
-			notifications = notifications.push(
-				column![
-					row![
-						crate::ui::controls::pick_list(
-							[Method::Notification, Method::Email],
-							Some(reminder.method),
-							move |v| message(Action::Method(i, v))
-						)
-						.text_size(size)
-						.width(Fill),
-						button(text("×").size(size))
-							.on_press(message(Action::Remove(i)))
-							.style(crate::ui::controls::ghost),
-					]
-					.spacing(8)
-					.align_y(Alignment::Center),
-					row![
-						crate::ui::controls::text_input(
-							"10",
-							&reminder.input.clone().unwrap_or_else(|| (reminder.minutes
-								/ reminder.unit.factor())
-							.to_string())
-						)
-						.on_input(move |v| message(Action::Minutes(i, v)))
-						.size(size)
-						.width(80),
-						crate::ui::controls::pick_list(
-							[Unit::Minutes, Unit::Hours, Unit::Days, Unit::Weeks],
-							Some(reminder.unit),
-							move |v| message(Action::Unit(i, v))
-						)
-						.text_size(size),
-						text("before").size(size),
-					]
-					.spacing(8)
-					.align_y(Alignment::Center),
+	for (i, reminder) in options.additional_reminders().iter().enumerate() {
+		notifications = notifications.push(
+			column![
+				row![
+					crate::ui::controls::pick_list(
+						[Method::Notification, Method::Email],
+						Some(reminder.method),
+						move |v| message(Action::Method(i, v))
+					)
+					.text_size(size)
+					.width(Fill),
+					button(text("×").size(size))
+						.on_press(message(Action::Remove(i)))
+						.style(crate::ui::controls::ghost),
 				]
-				.spacing(6),
-			);
-		}
+				.spacing(8)
+				.align_y(Alignment::Center),
+				row![
+					crate::ui::controls::text_input(
+						"10",
+						&reminder.input.clone().unwrap_or_else(|| (reminder.minutes
+							/ reminder.unit.factor())
+						.to_string())
+					)
+					.on_input(move |v| message(Action::Minutes(i, v)))
+					.size(size)
+					.width(80),
+					crate::ui::controls::pick_list(
+						[Unit::Minutes, Unit::Hours, Unit::Days, Unit::Weeks],
+						Some(reminder.unit),
+						move |v| message(Action::Unit(i, v))
+					)
+					.text_size(size),
+					text("before").size(size),
+				]
+				.spacing(8)
+				.align_y(Alignment::Center),
+			]
+			.spacing(6),
+		);
 	}
 	notifications = notifications.push(
 		button(text("Add notification").size(size))
-			.on_press_maybe((options.reminders.overrides.len() < 5).then_some(message(Action::Add)))
+			.on_press_maybe(
+				options
+					.can_add_notification()
+					.then_some(message(Action::Add)),
+			)
 			.style(crate::ui::controls::ghost),
 	);
 	notifications.into()
@@ -580,22 +617,30 @@ pub(super) fn event_presence<'a>(
 ) -> Element<'a, Message> {
 	use calendar::event_options::{Action, Availability, Visibility};
 	let size = metrics.label();
-	column![
-		crate::ui::controls::field_label("Availability", size),
-		crate::ui::controls::pick_list(
-			[Availability::Busy, Availability::Free],
-			Some(options.transparency),
-			move |v| message(Action::Availability(v))
-		)
-		.text_size(size)
+	row![
+		column![
+			crate::ui::controls::field_label("Availability", size),
+			crate::ui::controls::pick_list(
+				[Availability::Busy, Availability::Free],
+				Some(options.transparency),
+				move |v| message(Action::Availability(v))
+			)
+			.text_size(size)
+			.width(Fill),
+		]
+		.spacing(6)
 		.width(Fill),
-		crate::ui::controls::field_label("Visibility", size),
-		crate::ui::controls::pick_list(
-			[Visibility::Default, Visibility::Public, Visibility::Private],
-			Some(options.visibility),
-			move |v| message(Action::Visibility(v))
-		)
-		.text_size(size)
+		column![
+			crate::ui::controls::field_label("Visibility", size),
+			crate::ui::controls::pick_list(
+				[Visibility::Default, Visibility::Public, Visibility::Private],
+				Some(options.visibility),
+				move |v| message(Action::Visibility(v))
+			)
+			.text_size(size)
+			.width(Fill),
+		]
+		.spacing(6)
 		.width(Fill),
 	]
 	.spacing(10)
@@ -975,20 +1020,21 @@ pub(super) fn sleep_editor<'a>(
 		metrics,
 	);
 	let mut body = column![
-        titled(state, event, text("Sleep").size(metrics.label() + 6.0).font(Font {
-            weight: Weight::Bold,
-            ..Font::DEFAULT
-        }), None, metrics),
-        text(calendar::sleep::duration(&preview)).size(metrics.label() + 10.0),
-        text(if record.automatic {
-            "Planned from your weekly sleep schedule. Save changes for this night, this and future matching weekdays, or all days of the week from this night onward."
-        } else { "Recorded sleep. These times are preserved when your schedule changes." }).size(metrics.label() - 1.0).style(text::secondary),
-        item_section(
-            Section::Occurrence,
-            times,
-            metrics,
-        ),
-    ].spacing(metrics.spacing).width(Fill);
+		titled(
+			state,
+			event,
+			text("Sleep").size(metrics.label() + 6.0).font(Font {
+				weight: Weight::Bold,
+				..Font::DEFAULT
+			}),
+			None,
+			metrics
+		),
+		text(calendar::sleep::duration(&preview)).size(metrics.label() + 10.0),
+		item_section(Section::Occurrence, times, metrics,),
+	]
+	.spacing(metrics.spacing)
+	.width(Fill);
 	body = body.push(actual_sleep(state, draft, record, &preview, metrics));
 	let mut save = crate::ui::controls::action_button(
 		text(if draft.saving {

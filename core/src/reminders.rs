@@ -263,12 +263,10 @@ impl ReminderSettings {
 		*self == Self::default()
 	}
 
-	/// Whether anything at all will be reminded.
+	/// Whether to plan reminders. Events may have their own reminders even
+	/// when every category's default is switched off.
 	pub fn any_enabled(&self) -> bool {
 		self.enabled
-			&& Category::ALL
-				.into_iter()
-				.any(|category| self.get(category).enabled)
 	}
 }
 
@@ -341,8 +339,7 @@ pub fn plan(
 
 	for event in &timed {
 		let category = Category::of(event, context.app_calendar);
-		let category_settings = settings.get(category);
-		if !category_settings.enabled || event.start <= from {
+		if event.start <= from {
 			continue;
 		}
 		for minutes in leads(event, category, settings) {
@@ -399,8 +396,32 @@ fn reminds(event: &Event) -> bool {
 
 /// The lead times, in minutes, an event is reminded at.
 fn leads(event: &Event, category: Category, settings: &ReminderSettings) -> Vec<u32> {
+	let options = &event.details.options;
+	let current = settings.get(category);
+	if let Some(notifications) = &options.notification_settings {
+		let mut minutes = Vec::new();
+		if notifications.category && current.enabled {
+			minutes.push(current.minutes_before);
+		}
+		let calendar = notifications
+			.calendar
+			.then_some(options.default_reminders.iter())
+			.into_iter()
+			.flatten();
+		minutes.extend(
+			calendar
+				.chain(notifications.additional.iter())
+				.filter(|reminder| reminder.method == Method::Notification)
+				.map(|reminder| reminder.minutes),
+		);
+		minutes.sort_unstable();
+		minutes.dedup();
+		return minutes;
+	}
+	if !current.enabled {
+		return Vec::new();
+	}
 	if category == Category::Events && settings.use_calendar_reminders {
-		let options = &event.details.options;
 		let reminders = if options.reminders.use_default {
 			&options.default_reminders
 		} else {
@@ -683,6 +704,69 @@ mod tests {
 		let due = run(&[standup], &settings, &PlaceSettings::default());
 		assert_eq!(due.len(), 1);
 		assert_eq!(due[0].at, at(8, 50));
+	}
+
+	#[test]
+	fn calendar_category_and_extra_reminders_are_independent_and_deduplicated() {
+		use crate::calendar::event_options::Action;
+		let mut standup = event("standup", "work", at(9, 0));
+		standup.details.options.default_reminders.push(Reminder {
+			method: Method::Notification,
+			minutes: 30,
+			unit: Unit::Minutes,
+			input: None,
+		});
+		standup.details.options.update(Action::Add);
+		standup
+			.details
+			.options
+			.update(Action::Minutes(0, "5".into()));
+		let mut settings = enabled();
+		for (calendar, category, expected) in [
+			(true, true, vec![at(8, 30), at(8, 50), at(8, 55)]),
+			(false, true, vec![at(8, 50), at(8, 55)]),
+			(true, false, vec![at(8, 30), at(8, 55)]),
+			(false, false, vec![at(8, 55)]),
+		] {
+			standup.details.options.update(Action::Defaults(calendar));
+			standup
+				.details
+				.options
+				.update(Action::CategoryDefault(category));
+			let times: Vec<_> = run(&[standup.clone()], &settings, &PlaceSettings::default())
+				.iter()
+				.map(|due| due.at)
+				.collect();
+			assert_eq!(times, expected);
+		}
+		// Category settings may be off without suppressing the extra reminder.
+		for category in Category::ALL {
+			settings.get_mut(category).enabled = false;
+		}
+		assert!(settings.any_enabled());
+		assert_eq!(
+			run(&[standup.clone()], &settings, &PlaceSettings::default()).len(),
+			1
+		);
+		settings.events.enabled = true;
+		standup
+			.details
+			.options
+			.update(Action::CategoryDefault(true));
+		standup
+			.details
+			.options
+			.update(Action::Minutes(0, "10".into()));
+		assert_eq!(
+			run(&[standup.clone()], &settings, &PlaceSettings::default()).len(),
+			1
+		);
+		standup
+			.details
+			.options
+			.update(Action::CategoryDefault(false));
+		standup.details.options.update(Action::Remove(0));
+		assert!(run(&[standup], &settings, &PlaceSettings::default()).is_empty());
 	}
 
 	#[test]

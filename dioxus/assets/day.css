@@ -1604,6 +1604,58 @@ textarea {
     min-width: 0;
 }
 
+.editor-presence {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.editor-presence .client-input {
+    width: 100%;
+    min-width: 0;
+}
+
+.editor-presence + .editor-field {
+    margin-top: 8px;
+}
+
+.editor-reminder-default {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.editor-reminder-info {
+    position: relative;
+    color: var(--muted);
+}
+
+.editor-reminder-info summary {
+    display: block;
+    padding: 8px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.editor-reminder-info summary::-webkit-details-marker {
+    display: none;
+}
+
+.editor-reminder-info p {
+    position: absolute;
+    right: 0;
+    z-index: 3;
+    width: min(250px, 70vw);
+    margin: 4px 0 0;
+    padding: 12px;
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+}
+
 .editor-wrap {
     display: flex;
     flex-wrap: wrap;

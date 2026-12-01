@@ -46,24 +46,44 @@ fn event_options_show_fields_and_emit_notification_changes() {
 	let mut ui = iced_test::Simulator::with_size(
 		iced_test::core::Settings::default(),
 		Size::new(360.0, 700.0),
-		iced::widget::column![
-			event_notifications(&options, &metrics, |v0| {
-				Message::EventEdit(EventEditMessage::EventEditOptions(v0))
-			}),
-			event_presence(&options, &metrics, |v0| {
-				Message::EventEdit(EventEditMessage::EventEditOptions(v0))
-			}),
-		],
+		event_other(&options, &metrics, |v0| {
+			Message::EventEdit(EventEditMessage::EventEditOptions(v0))
+		}),
 	);
-	assert!(ui.find("Availability").is_ok());
-	assert!(ui.find("Visibility").is_ok());
+	let availability = ui.find("Availability").unwrap().bounds();
+	let visibility = ui.find("Visibility").unwrap().bounds();
+	assert_eq!(availability.y, visibility.y);
+	assert!(availability.x + availability.width <= visibility.x);
+	let notifications = ui.find("Notifications").unwrap().bounds();
+	let calendar = ui
+		.find("Enable default calendar reminder")
+		.unwrap()
+		.bounds();
+	let category = ui
+		.find("Enable default category reminder")
+		.unwrap()
+		.bounds();
+	let add = ui.find("Add notification").unwrap().bounds();
+	assert!(visibility.y < notifications.y && notifications.y < calendar.y);
+	assert!(calendar.y < category.y && category.y < add.y);
+	ui.click("Enable default calendar reminder").unwrap();
+	ui.click("Enable default category reminder").unwrap();
 	ui.click("Add notification").unwrap();
-	assert!(ui.into_messages().any(|m| matches!(
-		m,
-		Message::EventEdit(EventEditMessage::EventEditOptions(
-			calendar::event_options::Action::Add
-		))
-	)));
+	let actions: Vec<_> = ui
+		.into_messages()
+		.filter_map(|message| match message {
+			Message::EventEdit(EventEditMessage::EventEditOptions(action)) => Some(action),
+			_ => None,
+		})
+		.collect();
+	assert!(matches!(
+		actions.as_slice(),
+		[
+			calendar::event_options::Action::Defaults(false),
+			calendar::event_options::Action::CategoryDefault(false),
+			calendar::event_options::Action::Add,
+		]
+	));
 }
 
 #[test]
@@ -184,10 +204,16 @@ fn event_footer_and_delete_menu_keep_their_layout() {
 		let zoom = ui.find("Open in Zoom").unwrap().bounds();
 		let projects = ui.find("Projects").unwrap().bounds();
 		assert!(description.y < projects.y && projects.y < zoom.y);
-		let sections: Vec<_> = ["Occurrence", "Information", "Organization", "Meeting"]
-			.into_iter()
-			.map(|label| ui.find(label).unwrap().bounds())
-			.collect();
+		let sections: Vec<_> = [
+			"Occurrence",
+			"Information",
+			"Organization",
+			"Meeting",
+			"Other",
+		]
+		.into_iter()
+		.map(|label| ui.find(label).unwrap().bounds())
+		.collect();
 		assert!(sections.windows(2).all(|pair| pair[0].y < pair[1].y));
 		let labels = [
 			"Save current event",
