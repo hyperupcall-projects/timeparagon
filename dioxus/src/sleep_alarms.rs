@@ -388,7 +388,7 @@ pub fn SleepAlarms(config: Signal<Config>) -> Element {
 		.into_iter()
 		.find(|alarm| Some(alarm.id) == editing());
 	rsx! {
-		h3 { class: "settings-heading", "Sleep Alarms" }
+		AlarmHeading {}
 		if edited.is_none() {
 			if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
 		}
@@ -419,6 +419,23 @@ pub fn SleepAlarms(config: Signal<Config>) -> Element {
 				on_close: move |_| editing.set(None),
 				error: error(),
 				alarm,
+			}
+		}
+	}
+}
+
+#[component]
+fn AlarmHeading() -> Element {
+	rsx! {
+		div { class: "sleep-alarm-title",
+			h3 { class: "settings-heading", "Sleep Alarms" }
+			details { class: "settings-info",
+				summary { aria_label: "About Sleep Alarms", title: "About Sleep Alarms", "ⓘ" }
+				p {
+					"Alarms ring only on this phone and follow your sleep schedule or current sleep target. "
+					"Stopping a morning alarm records your wake-up time and cancels later alarms that night. "
+					"Volume is relative to your phone’s alarm volume."
+				}
 			}
 		}
 	}
@@ -613,7 +630,7 @@ mod tests {
 			rsx! {
 				main { class: "settings-body",
 					section { class: "settings-section",
-						h3 { class: "settings-heading", "Sleep Alarms" }
+						AlarmHeading {}
 						div { class: "sleep-alarm-list",
 							AlarmRow { alarm: alarm(), on_edit: move |_| editing.set(true) }
 							AlarmRow { alarm: Alarm { id: 2, ..Alarm::default() }, on_edit: |_| {} }

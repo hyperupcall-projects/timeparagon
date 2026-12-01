@@ -5,6 +5,9 @@ are only active on the phone where they are configured. Their settings and
 chosen audio files stay on that device, independently of database sync and
 ordinary bedtime reminders.
 
+The **ⓘ** beside the title opens a short note about scheduling, recording
+wake-up times and phone volume. This information stays hidden until opened.
+
 Each alarm has one compact row, such as **20 minutes before wake up, play
 Morning** or **On wake up, play Device default**, with **Edit** on the right.
 Press **Add sleep alarm** to add an alarm and open its editor. **Edit** opens

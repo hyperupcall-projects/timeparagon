@@ -1746,23 +1746,27 @@ textarea {
     gap: 8px;
 }
 
-.editor-reminder-info {
+.editor-reminder-info,
+.settings-info {
     position: relative;
     color: var(--muted);
 }
 
-.editor-reminder-info summary {
+.editor-reminder-info summary,
+.settings-info summary {
     display: block;
     padding: 8px;
     cursor: pointer;
     list-style: none;
 }
 
-.editor-reminder-info summary::-webkit-details-marker {
+.editor-reminder-info summary::-webkit-details-marker,
+.settings-info summary::-webkit-details-marker {
     display: none;
 }
 
-.editor-reminder-info p {
+.editor-reminder-info p,
+.settings-info p {
     position: absolute;
     right: 0;
     z-index: 3;
@@ -4994,6 +4998,12 @@ textarea {
     overflow-wrap: anywhere;
 }
 
+.sleep-alarm-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
 .sleep-alarm-list {
     min-width: 0;
 }
