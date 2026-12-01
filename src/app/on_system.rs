@@ -358,6 +358,7 @@ pub(super) fn update(state: &mut State, message: SystemMessage) -> Task<Message>
 				state.editor_window = None;
 				if state.life_panel_open() {
 					state.life.open = None;
+					state.life.beside = None;
 					return Task::none();
 				}
 				// Overview visibility belongs to its toggle, even if the

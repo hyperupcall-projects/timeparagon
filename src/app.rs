@@ -1128,6 +1128,16 @@ impl State {
 				.is_some_and(|open| open.selection.exists(&self.config.projects))
 	}
 
+	/// A goal or project is open to the right of the area's page.
+	pub fn life_beside_open(&self) -> bool {
+		self.life_panel_open()
+			&& self
+				.life
+				.beside
+				.as_ref()
+				.is_some_and(|beside| beside.selection.exists(&self.config.projects))
+	}
+
 	/// The map picker is shown in the floating window at the right of the
 	/// panel, never in the panel itself. The dock has no such window, so
 	/// there it covers the dock instead.
@@ -2290,7 +2300,11 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 			Some(Message::System(SystemMessage::Dismiss))
 		}
 		Key::Named(Named::Escape) => {
-			if state.life_panel_open() {
+			if state.life_beside_open() {
+				Some(Message::Life(crate::life::Action::Beside(Box::new(
+					crate::life::Action::Close,
+				))))
+			} else if state.life_panel_open() {
 				Some(Message::Life(crate::life::Action::Close))
 			} else if state.calendar.open_event.is_some() {
 				Some(Message::Event(EventMessage::EventClosed))

@@ -25,6 +25,8 @@ pub enum Pane {
 	Month,
 	Habit,
 	Life,
+	/// The goal or project opened to the right of a life area's page.
+	LifeBeside,
 }
 
 /// Which edge a drag handle sits on.
@@ -122,6 +124,9 @@ impl State {
 			panes.push(Pane::Detail);
 		} else if visible && self.life_panel_open() {
 			panes.push(Pane::Life);
+			if self.life_beside_open() {
+				panes.push(Pane::LifeBeside);
+			}
 		} else if visible && self.habit_panel_open() {
 			panes.push(Pane::Habit);
 			if self.calendar_details_open() {
@@ -164,6 +169,7 @@ impl State {
 			Pane::Week | Pane::Month => self.weekly_window_width(),
 			Pane::Habit => views.habit_width(ui::habits::PANEL_WIDTH),
 			Pane::Life => views.life_width(ui::life::PANEL_WIDTH),
+			Pane::LifeBeside => views.life_beside_width(ui::life::PANEL_WIDTH),
 		}
 	}
 
@@ -207,6 +213,7 @@ impl State {
 			}
 			Pane::Habit => views.habit_width = Some(width),
 			Pane::Life => views.life_width = Some(width),
+			Pane::LifeBeside => views.life_beside_width = Some(width),
 		}
 	}
 

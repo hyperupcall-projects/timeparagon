@@ -1,7 +1,8 @@
 //! The Life tab. The main window shows one of three pages (Areas, Timeline,
 //! Review) and the side panel shows whatever was picked
 //! from them: a life area, goal, objective or project, each linking on to the
-//! others.
+//! others. A goal or project picked from an area's page opens in a second
+//! panel to its right.
 
 use chrono::{Datelike, NaiveDate};
 use iced::font::Weight;
@@ -29,6 +30,24 @@ fn msg(action: Action) -> Message {
 
 fn open_msg(selection: Selection) -> Message {
 	msg(Action::Open(selection))
+}
+
+fn open_beside_msg(selection: Selection) -> Message {
+	msg(Action::OpenBeside(selection))
+}
+
+/// A goal or project card on an area's page, outlined in the accent while
+/// it is open in the panel beside.
+fn picked_card(picked: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+	move |theme, status| {
+		if !picked {
+			return controls::secondary(theme, status);
+		}
+		let mut style = controls::subtle_primary(theme, status);
+		style.border.color = theme.extended_palette().primary.base.color;
+		style.border.width = 2.0;
+		style
+	}
 }
 
 fn area_color(area: &LifeArea) -> Color {
@@ -485,6 +504,11 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	// Keep the pages visible when the panel has its own side window. Embedded
 	// hosts without a main window still need somewhere to show the details.
 	if state.editor_window.is_none() && state.life_panel_open() {
+		// With no room for both, what was picked from the area takes its
+		// place until it is closed.
+		if state.life_beside_open() {
+			return beside_panel(state, metrics);
+		}
 		return panel(state, metrics);
 	}
 
@@ -998,9 +1022,25 @@ fn review_check_in<'a>(
 // The side panel.
 
 pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
-	let Some(open) = &state.life.open else {
+	match &state.life.open {
+		Some(open) => open_panel(state, open, metrics),
+		None => Space::new().into(),
+	}
+}
+
+/// The goal or project opened to the right of an area's page. What it sends
+/// is done to it rather than to the area's page.
+pub fn beside_panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+	let Some(open) = &state.life.beside else {
 		return Space::new().into();
 	};
+	open_panel(state, open, metrics).map(|message| match message {
+		Message::Life(action) => msg(Action::Beside(Box::new(action))),
+		message => message,
+	})
+}
+
+fn open_panel<'a>(state: &'a State, open: &'a Open, metrics: &Metrics) -> Element<'a, Message> {
 	let size = metrics.label();
 	let projects = &state.config.projects;
 
@@ -1108,7 +1148,7 @@ fn panel_title<'a>(
 	};
 	let title: Element<'a, Message> = if open.editing_title {
 		let input = controls::text_input(title.placeholder, title.typed)
-			.id(iced::widget::Id::new(crate::life::TITLE_ID))
+			.id(iced::widget::Id::new(open.title_id))
 			.on_input(title.on_input)
 			.on_submit(msg(Action::FinishTitle))
 			.size(size + 6.0)
@@ -1204,6 +1244,11 @@ fn area_panel<'a>(
 	let size = metrics.label();
 	let projects = &state.config.projects;
 	let score = score_of(state);
+	// The goal or project open in the panel beside, marked in the lists.
+	let picked = state
+		.life_beside_open()
+		.then(|| state.life.beside.as_ref().map(|beside| beside.selection))
+		.flatten();
 
 	let mut page = column![panel_title(
 		open,
@@ -1305,10 +1350,10 @@ fn area_panel<'a>(
 		words = words.push(label(plural(count, "objective", "objectives"), metrics));
 		page = page.push(
 			button(words)
-				.on_press(open_msg(Selection::Goal(goal.id)))
+				.on_press(open_beside_msg(Selection::Goal(goal.id)))
 				.padding([8, 10])
 				.width(Fill)
-				.style(controls::secondary),
+				.style(picked_card(picked == Some(Selection::Goal(goal.id)))),
 		);
 	}
 	if area.goals.is_empty() {
@@ -1362,10 +1407,10 @@ fn area_panel<'a>(
 				.spacing(8)
 				.align_y(Alignment::Center),
 			)
-			.on_press(open_msg(Selection::Project(project.id)))
+			.on_press(open_beside_msg(Selection::Project(project.id)))
 			.padding([6, 10])
 			.width(Fill)
-			.style(controls::secondary),
+			.style(picked_card(picked == Some(Selection::Project(project.id)))),
 		);
 	}
 	page = page.push(add_row(

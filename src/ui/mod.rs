@@ -78,9 +78,24 @@ pub fn editor_window(state: &State) -> Element<'_, Message> {
 				.into();
 		}
 		if state.life_panel_open() {
+			// A goal or project picked from an area's page goes beside it.
+			let page = if state.life_beside_open() {
+				let width = state.pane_width(Pane::Life).min(size.width);
+				let area = Metrics::of(Size::new(width, size.height));
+				let rest = Metrics::of(Size::new((size.width - width).max(1.0), size.height));
+				row![
+					container(life::panel(state, &area)).width(width),
+					iced::widget::rule::vertical(1),
+					container(life::beside_panel(state, &rest)).width(Fill),
+				]
+				.height(Fill)
+				.into()
+			} else {
+				life::panel(state, &Metrics::of(size))
+			};
 			let metrics = Metrics::of(size);
 			// Date pickers opened from the panel belong to this window.
-			let mut layers = vec![life::panel(state, &metrics)];
+			let mut layers = vec![page];
 			push_editor_dialogs(&mut layers, state, &metrics);
 			return container(iced::widget::stack(layers))
 				.width(Fill)

@@ -9,7 +9,9 @@
 //!   week's focus, and reflect.
 //!
 //! Anything picked from them opens in the side panel, which steps between an
-//! area, a goal, an objective and a project like pages in a browser.
+//! area, a goal, an objective and a project like pages in a browser. A goal or
+//! project picked from an area's page opens in a second panel to its right
+//! instead, so the area stays in view with what was picked marked in it.
 //!
 //! What is shown lives in the config beside the projects
 //! (`config::ProjectsSettings`), so it is saved and synced with them. This
@@ -119,6 +121,11 @@ pub struct Workspace {
 	pub add_error: Option<String>,
 	/// What is open in the side panel.
 	pub open: Option<Open>,
+	/// What is open in the panel to the right of an area's page: a goal or
+	/// project picked from it, and anything stepped into from there.
+	pub beside: Option<Open>,
+	/// Whether an action is being run against `beside` rather than `open`.
+	in_beside: bool,
 	pub review: ReviewDraft,
 	/// The area card being dragged to a new place in the list.
 	pub dragging: Option<AreaDrag>,
@@ -148,6 +155,7 @@ impl std::fmt::Debug for Workspace {
 			.field("new_name", &self.new_name)
 			.field("add_error", &self.add_error)
 			.field("open", &self.open.as_ref().map(|open| open.selection))
+			.field("beside", &self.beside.as_ref().map(|open| open.selection))
 			.finish()
 	}
 }
@@ -211,6 +219,8 @@ pub struct Open {
 	pub color_input: String,
 	/// Whether removing what is open is waiting for a yes.
 	pub confirm_remove: bool,
+	/// The ID of its title box, which differs between the two panels.
+	pub title_id: &'static str,
 }
 
 impl Open {
@@ -239,6 +249,11 @@ impl Open {
 			color_menu: false,
 			color_input: String::new(),
 			confirm_remove: false,
+			title_id: if state.life.in_beside {
+				BESIDE_TITLE_ID
+			} else {
+				TITLE_ID
+			},
 		};
 		match selection {
 			Selection::Area(id) => {
@@ -287,6 +302,8 @@ fn color_input(color: Option<crate::hex::HexColor>) -> String {
 
 /// The ID of the title box of what is open, focused when it is clicked.
 pub const TITLE_ID: &str = "life-title";
+/// The same, in the panel to the right of an area's page.
+pub const BESIDE_TITLE_ID: &str = "life-beside-title";
 
 /// A number as typed back into a box: no needless `.0`.
 pub fn format_number(value: f64) -> String {
@@ -309,6 +326,11 @@ pub enum Action {
 	Add,
 	/// Open something in the side panel, remembering what was open before.
 	Open(Selection),
+	/// Open a goal or project picked from the area's page in the panel to
+	/// its right, leaving the area's page as it is.
+	OpenBeside(Selection),
+	/// Do something in the panel to the right of the area's page.
+	Beside(Box<Action>),
 	/// Go back to what was open before.
 	Back,
 	Close,
@@ -449,7 +471,43 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		let _ = queue_save(state);
 	}
 
+	let before = selected(state);
+	let task = match action {
+		Action::Beside(action) => match *action {
+			// An area always opens in the main panel.
+			Action::Open(Selection::Area(id)) => run(state, Action::Open(Selection::Area(id))),
+			action => {
+				if state.life.beside.is_none() {
+					return Task::none();
+				}
+				std::mem::swap(&mut state.life.open, &mut state.life.beside);
+				state.life.in_beside = true;
+				let task = run(state, action);
+				state.life.in_beside = false;
+				std::mem::swap(&mut state.life.open, &mut state.life.beside);
+				task
+			}
+		},
+		action => run(state, action),
+	};
+	// The panel beside belongs to the area's page it was opened from.
+	if selected(state) != before
+		|| !matches!(before, Some(Selection::Area(_)))
+		|| state
+			.life
+			.beside
+			.as_ref()
+			.is_some_and(|beside| !beside.selection.exists(&state.config.projects))
+	{
+		state.life.beside = None;
+	}
+	task
+}
+
+/// Carries out `action` against the panel in `state.life.open`.
+fn run(state: &mut State, action: Action) -> Task<Message> {
 	match action {
+		Action::Beside(action) => run(state, *action),
 		Action::ShowPage(page) => {
 			state.life.page = page;
 			if page == Page::Review {
@@ -486,6 +544,25 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 
 		Action::Open(selection) => {
 			open(state, selection, true);
+			Task::none()
+		}
+
+		Action::OpenBeside(selection) => {
+			let Some(Selection::Area(_)) = selected(state) else {
+				return Task::none();
+			};
+			if !selection.exists(&state.config.projects)
+				|| state
+					.life
+					.beside
+					.as_ref()
+					.is_some_and(|beside| beside.selection == selection)
+			{
+				return Task::none();
+			}
+			let mut beside = Open::new(state, selection, Vec::new());
+			beside.title_id = BESIDE_TITLE_ID;
+			state.life.beside = Some(beside);
 			Task::none()
 		}
 
@@ -570,7 +647,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 
 		Action::ColorInput(input) => {
 			let color = crate::calendar::colors::resolve(&input);
-			let task = update(state, Action::Color(color));
+			let task = run(state, Action::Color(color));
 			if let Some(open) = &mut state.life.open {
 				open.color_input = input;
 			}
@@ -596,7 +673,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				return Task::none();
 			};
 			open.editing_title = true;
-			iced::widget::operation::focus(iced::widget::Id::new(TITLE_ID))
+			iced::widget::operation::focus(iced::widget::Id::new(open.title_id))
 		}
 
 		Action::FinishTitle => {
@@ -1481,6 +1558,92 @@ mod tests {
 		assert_eq!(open_selection(&state), Some(Selection::Area(PERSONAL_AREA)));
 		let _ = update(&mut state, Action::Back);
 		assert_eq!(open_selection(&state), None);
+	}
+
+	#[test]
+	fn goals_and_projects_picked_from_an_area_open_beside_it() {
+		let mut state = state();
+		let health = add(&mut state, "Health");
+		let goal = add_goal(&mut state, health, "Fit");
+		let objective = add_objective(&mut state, goal, "5k");
+		let _ = update(&mut state, Action::Open(Selection::Area(health)));
+		let _ = update(&mut state, Action::NewProject("Gym".into()));
+		let _ = update(&mut state, Action::AddProject);
+		let project = state
+			.config
+			.projects
+			.items
+			.iter()
+			.find(|p| p.name == "Gym")
+			.unwrap()
+			.id;
+		let beside = |state: &State| state.life.beside.as_ref().map(|open| open.selection);
+
+		// The area stays open, with the goal beside it.
+		let _ = update(&mut state, Action::OpenBeside(Selection::Goal(goal)));
+		assert_eq!(open_selection(&state), Some(Selection::Area(health)));
+		assert_eq!(beside(&state), Some(Selection::Goal(goal)));
+
+		// What is done beside is done to the goal, not to the area.
+		let _ = update(
+			&mut state,
+			Action::Beside(Box::new(Action::NewObjective("10k".into()))),
+		);
+		assert_eq!(state.life.beside.as_ref().unwrap().new_objective, "10k");
+		assert!(state.life.open.as_ref().unwrap().new_objective.is_empty());
+		let _ = update(&mut state, Action::Beside(Box::new(Action::EditTitle)));
+		assert!(state.life.beside.as_ref().unwrap().editing_title);
+		assert!(!state.life.open.as_ref().unwrap().editing_title);
+		assert_eq!(
+			state.life.beside.as_ref().unwrap().title_id,
+			BESIDE_TITLE_ID
+		);
+
+		// It can be stepped through and back out of on its own.
+		let _ = update(
+			&mut state,
+			Action::Beside(Box::new(Action::Open(Selection::Objective(objective)))),
+		);
+		assert_eq!(beside(&state), Some(Selection::Objective(objective)));
+		assert_eq!(open_selection(&state), Some(Selection::Area(health)));
+		let _ = update(&mut state, Action::Beside(Box::new(Action::Back)));
+		assert_eq!(beside(&state), Some(Selection::Goal(goal)));
+
+		// Its area opens in the main panel, which already has it.
+		let _ = update(
+			&mut state,
+			Action::Beside(Box::new(Action::Open(Selection::Area(health)))),
+		);
+		assert_eq!(beside(&state), Some(Selection::Goal(goal)));
+
+		// Another pick replaces it; closing it leaves the area.
+		let _ = update(&mut state, Action::OpenBeside(Selection::Project(project)));
+		assert_eq!(beside(&state), Some(Selection::Project(project)));
+		let _ = update(&mut state, Action::Beside(Box::new(Action::Close)));
+		assert_eq!(beside(&state), None);
+		assert_eq!(open_selection(&state), Some(Selection::Area(health)));
+
+		// Removing it from beside leaves the area open.
+		let _ = update(&mut state, Action::OpenBeside(Selection::Project(project)));
+		let _ = update(&mut state, Action::Beside(Box::new(Action::Remove)));
+		let _ = update(&mut state, Action::Beside(Box::new(Action::ConfirmRemove)));
+		assert!(state.config.projects.get(project).is_none());
+		assert_eq!(beside(&state), None);
+		assert_eq!(open_selection(&state), Some(Selection::Area(health)));
+
+		// It goes when the area's page does.
+		let _ = update(&mut state, Action::OpenBeside(Selection::Goal(goal)));
+		let _ = update(&mut state, Action::Open(Selection::Area(PERSONAL_AREA)));
+		assert_eq!(beside(&state), None);
+		let _ = update(&mut state, Action::Open(Selection::Area(health)));
+		let _ = update(&mut state, Action::OpenBeside(Selection::Goal(goal)));
+		let _ = update(&mut state, Action::Close);
+		assert_eq!(beside(&state), None);
+
+		// Only an area's page opens things beside it.
+		let _ = update(&mut state, Action::Open(Selection::Objective(objective)));
+		let _ = update(&mut state, Action::OpenBeside(Selection::Goal(goal)));
+		assert_eq!(beside(&state), None);
 	}
 
 	#[test]

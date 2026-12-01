@@ -2968,6 +2968,72 @@ fn life_area_opens_in_a_separate_panel_and_escape_closes_it() {
 }
 
 #[test]
+fn a_goal_picked_from_an_area_opens_in_a_panel_beside_it() {
+	use crate::life::{Action, Selection};
+	use iced::Settings;
+	use iced_test::Simulator;
+	let mut state = State::blank();
+	state.screen = Screen::Life;
+	state.main_window = Some(window::Id::unique());
+	let _ = update(
+		&mut state,
+		Message::Life(Action::Open(Selection::Area(config::PERSONAL_AREA))),
+	);
+	let _ = update(&mut state, Message::Life(Action::NewGoal("Get fit".into())));
+	let _ = update(&mut state, Message::Life(Action::AddGoal));
+	let goal = state
+		.config
+		.projects
+		.area(config::PERSONAL_AREA)
+		.unwrap()
+		.goals[0]
+		.id;
+
+	// Clicking the goal's card opens it beside the area.
+	let size = Size::new(ui::life::PANEL_WIDTH, 900.0);
+	let messages = {
+		let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
+		panel.click("Get fit").unwrap();
+		panel.into_messages().collect::<Vec<_>>()
+	};
+	assert!(messages.iter().any(|message| matches!(
+		message,
+		Message::Life(Action::OpenBeside(Selection::Goal(id))) if *id == goal
+	)));
+	for message in messages {
+		let _ = update(&mut state, message);
+	}
+	assert_eq!(state.editor_window_size.width, 2.0 * ui::life::PANEL_WIDTH);
+
+	// Both pages show, and what is done on the goal's is sent to it.
+	let size = Size::new(2.0 * ui::life::PANEL_WIDTH, 900.0);
+	{
+		let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
+		assert!(panel.find("Vision").is_ok());
+		assert!(panel.find("Add objective").is_ok());
+		panel.click("Add objective").unwrap();
+		assert!(panel.into_messages().any(|message| matches!(
+			message,
+			Message::Life(Action::Beside(action)) if matches!(*action, Action::AddObjective)
+		)));
+	}
+
+	// Escape closes the goal first, then the area.
+	for open in [true, false] {
+		let escape = key_message(
+			&state,
+			Key::Named(keyboard::key::Named::Escape),
+			keyboard::Modifiers::default(),
+		)
+		.unwrap();
+		let _ = update(&mut state, escape);
+		assert!(state.life.beside.is_none());
+		assert_eq!(state.life.open.is_some(), open);
+	}
+	assert!(state.editor_window.is_none());
+}
+
+#[test]
 fn closing_the_life_side_window_dismisses_the_area() {
 	let mut state = State::blank();
 	state.screen = Screen::Life;
