@@ -221,7 +221,12 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 }
 
 fn heading<'a>(label: &'a str, metrics: &Metrics) -> Element<'a, Message> {
-	super::controls::section_heading(label, None, metrics.label() + 1.0).into()
+	super::controls::section_heading(label, None, heading_size(metrics)).into()
+}
+
+/// Section headings sit a step above the bold subsection titles inside them.
+fn heading_size(metrics: &Metrics) -> f32 {
+	metrics.label() + 3.0
 }
 
 fn section<'a>(
@@ -239,7 +244,7 @@ fn section_with_info<'a>(
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
 	card(
-		super::controls::section_heading(label, None, metrics.label() + 1.0)
+		super::controls::section_heading(label, None, heading_size(metrics))
 			.push(super::controls::info_tip(info, metrics.label()))
 			.into(),
 		body,
