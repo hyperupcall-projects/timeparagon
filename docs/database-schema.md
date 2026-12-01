@@ -38,7 +38,7 @@ The schema version is stored in `PRAGMA user_version`.
 | `user_version` | Meaning |
 | --- | --- |
 | `0` | New file. `Database::open` creates the schema. |
-| `2` through `18` | Upgraded to 19 on open: see below. |
+| `2` through `19` | Upgraded to 20 on open: see below. |
 | `6` | Like 5, with the app's tables, indexes and triggers prefixed `timeparagon_` instead of `timeslay_`, and the built-in calendar sources' IDs prefixed `timeparagon:` instead of `timeslay:`. |
 | `7` | Adds the synced `notes` metadata table. |
 | `8` | Creates the incremental Google sync cache during upgrade and reinstalls synced data tables and triggers. |
@@ -52,8 +52,9 @@ The schema version is stored in `PRAGMA user_version`.
 | `16` | Caches and this device's own state leave `documents` for `caches` and `device_state`. |
 | `17` | Drops `counter`, `google_task_backend_state` and the desktop's `routes` cache, which nothing reads. |
 | `18` | Work sessions recorded under a Google Task's Google identity move to the task's TimeParagon ID. |
-| `19` | Current (`task_db::SCHEMA_VERSION`). Work sessions and distractions keep a task's and a block's parts in columns of their own (`task_work_sessions` and `task_work_distractions` become `work_sessions` and `work_distractions`). |
-| anything else | Refused: `Unsupported database schema N; expected 19`. |
+| `19` | Work sessions and distractions keep a task's and a block's parts in columns of their own (`task_work_sessions` and `task_work_distractions` become `work_sessions` and `work_distractions`). |
+| `20` | Current (`task_db::SCHEMA_VERSION`). Every habit is in a life area: `habits.area_id` is `NOT NULL`. |
+| anything else | Refused: `Unsupported database schema N; expected 20`. |
 
 Builds from before version 5 refuse a version 5 file, so every TimeParagon
 process on a device (panel, dock, shortcut daemon, browser host) has to be
@@ -65,6 +66,11 @@ Every statement in setup is idempotent (`CREATE … IF NOT EXISTS`,
 processes setting up at once, or a crash halfway through, cause no harm. Once a
 file is stamped with the current version, setup is skipped, because the apps
 open the database many times a minute.
+
+**19 → 20** (`relational::make_strict`, like 14 → 15) puts each habit
+without an area in Personal (`area_id` `'1'`), recorded for sync like an edit,
+then rebuilds `habits` with `area_id NOT NULL`. A habit received later from a
+device still on 19 without an area is put in Personal as it arrives.
 
 **18 → 19** (`relational::move_work_tables`) moves the rows of
 `task_work_sessions` and `task_work_distractions`, which kept a task or a
@@ -354,7 +360,7 @@ these three legacy keys to the tables, so callers cannot recreate JSON blobs.
 | Table | Primary key | Other columns / purpose |
 | --- | --- | --- |
 | `habit_sections` | `id` | `name`, `collapsed`, `position` |
-| `habits` | `id` | Name, kind, creation date, question, notes, color; frequency kind/times/days; display flags, icons, section ID; measure unit/target/days; area ID, distraction flag, position |
+| `habits` | `id` | Name, kind, creation date, question, notes, color; frequency kind/times/days; display flags, icons, section ID; measure unit/target/days; area ID (required; Personal is `1`), distraction flag, position |
 | `habit_weekdays` | `habit_id, weekday` | One selected weekday per row, Monday = 0 |
 | `habit_days` | `habit_id, date` | `mark`, `repetitions`, `resisted`, `value` in thousandths, `has_log`; NULL preserves the difference between absent and zero |
 | `habit_entries` | `habit_id, date, id` | Each happened/resisted entry: `kind`, `position`, `at`, `amount`, `note` |

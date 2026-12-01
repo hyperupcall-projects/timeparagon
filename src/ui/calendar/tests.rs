@@ -156,7 +156,7 @@ fn event_project_picker_searches_and_emits_assignment_actions() {
 		.iter_mut()
 		.find(|p| p.name == "Work")
 		.unwrap();
-	project.area = Some(area);
+	project.area = area;
 	let id = project.id;
 	let metrics = Metrics::of(Size::new(300.0, 800.0));
 	let selection = calendar::projects::Selection {

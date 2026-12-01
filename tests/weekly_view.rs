@@ -1323,7 +1323,7 @@ fn board_layout_renders_at_reference_size_and_in_dark_mode() -> Result<(), Error
 		name: name.into(),
 		color: Some(timeparagon::hex::parse(color).unwrap().into()),
 		directory: None,
-		area: None,
+		area: timeparagon::config::PERSONAL_AREA,
 	})
 	.collect();
 	state.calendar.accept_snapshot(

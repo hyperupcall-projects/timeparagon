@@ -47,7 +47,7 @@ pub(crate) const TABLES: &[Table] = &[
         "id"=>"TEXT", "name"=>"TEXT NOT NULL", "kind"=>"TEXT NOT NULL CHECK(kind IN ('yes','no'))", "created"=>"TEXT", "question"=>"TEXT NOT NULL", "notes"=>"TEXT NOT NULL", "color"=>"INTEGER NOT NULL",
         "frequency_kind"=>"TEXT NOT NULL CHECK(frequency_kind IN ('interval','times_per_day','weekdays'))", "frequency_times"=>"INTEGER", "frequency_days"=>"INTEGER",
         "archived"=>"BOOLEAN NOT NULL", "skip_days"=>"BOOLEAN NOT NULL", "question_marks"=>"BOOLEAN NOT NULL", "icons"=>"TEXT NOT NULL", "section_id"=>"TEXT",
-        "measure_present"=>"BOOLEAN NOT NULL", "measure_unit"=>"TEXT", "measure_target"=>"REAL", "measure_days"=>"INTEGER", "area_id"=>"TEXT", "distraction"=>"BOOLEAN NOT NULL", "position"=>"INTEGER NOT NULL"),
+        "measure_present"=>"BOOLEAN NOT NULL", "measure_unit"=>"TEXT", "measure_target"=>"REAL", "measure_days"=>"INTEGER", "area_id"=>"TEXT NOT NULL", "distraction"=>"BOOLEAN NOT NULL", "position"=>"INTEGER NOT NULL"),
 	table!("habit_weekdays", "habits", 2, ", FOREIGN KEY(habit_id) REFERENCES habits(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED", "habit_id"=>"TEXT", "weekday"=>"INTEGER CHECK(weekday BETWEEN 0 AND 6)"),
 	// A count of repetitions belongs to a `reps` mark, and only to one.
 	table!("habit_days", "habits", 2, ", FOREIGN KEY(habit_id) REFERENCES habits(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
@@ -667,6 +667,10 @@ pub(crate) fn move_work_tables(db: &Connection) -> io::Result<()> {
 /// unrecorded in between. Must run outside a transaction, since the foreign key
 /// pragma cannot change inside one. A row that does not fit fails the whole
 /// rebuild, leaving every table as it was, and the error is returned.
+///
+/// Schema 20 rebuilds the same way a table with a column that has since become
+/// `NOT NULL`: `habits.area_id`, now that every habit is in a life area. Those
+/// without one are put in Personal first, recorded for sync like any edit.
 pub(crate) fn make_strict(db: &Connection) -> io::Result<()> {
 	let loose = |db: &Connection| -> io::Result<Vec<&'static Table>> {
 		let mut loose = Vec::new();
@@ -679,7 +683,7 @@ pub(crate) fn make_strict(db: &Connection) -> io::Result<()> {
 				)
 				.optional()
 				.map_err(error)?;
-			if strict == Some(false) {
+			if strict == Some(false) || nullable(db, table)? {
 				loose.push(table);
 			}
 		}
@@ -693,7 +697,15 @@ pub(crate) fn make_strict(db: &Connection) -> io::Result<()> {
 		let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)
 			.map_err(error)?;
 		// Another process may have done it while this one waited.
-		for table in loose(&tx)? {
+		let loose = loose(&tx)?;
+		if loose.iter().any(|table| table.name == "habits") {
+			tx.execute(
+				"UPDATE habits SET area_id=?1 WHERE area_id IS NULL",
+				[crate::config::PERSONAL_AREA.to_string()],
+			)
+			.map_err(error)?;
+		}
+		for table in loose {
 			let names = table.names();
 			tx.execute_batch(&format!(
 				"{}; INSERT INTO timeparagon_strict_new({names}) SELECT {names} FROM {table};
@@ -716,6 +728,29 @@ pub(crate) fn make_strict(db: &Connection) -> io::Result<()> {
 	})();
 	db.execute_batch("PRAGMA foreign_keys=ON").map_err(error)?;
 	result
+}
+
+/// Whether an existing `table` lets a column be null that [`TABLES`] says
+/// cannot be.
+fn nullable(db: &Connection, table: &Table) -> io::Result<bool> {
+	for (i, (column, ty)) in table.columns.iter().enumerate() {
+		let not_null = i < table.keys || ty.contains("NOT NULL");
+		let existing: Option<bool> = db
+			.query_row(
+				&format!(
+					"SELECT \"notnull\" FROM pragma_table_info('{}') WHERE name=?1",
+					table.name
+				),
+				[column],
+				|r| r.get(0),
+			)
+			.optional()
+			.map_err(error)?;
+		if not_null && existing == Some(false) {
+			return Ok(true);
+		}
+	}
+	Ok(false)
 }
 
 pub(crate) fn initialized(db: &Connection, key: &str) -> io::Result<bool> {

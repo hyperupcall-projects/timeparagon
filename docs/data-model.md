@@ -607,7 +607,7 @@ Stored in `habits`, `habit_sections`, `habit_weekdays`, `habit_days`,
 | `section` | string? | Section ID |
 | `measure` | `{unit, target?, days}`? | Record a number each day. `days` is 1, 7 or 30 (the period the target covers). Never affects the score |
 | `values` | `{date: i64}` | That number, in **thousandths**. Kept even if `measure` is turned off |
-| `area` | `u64`? | Life area ID. Unset means Personal |
+| `area` | `u64` | Life area ID. Data saved without one is read as Personal (`1`) |
 | `distraction` | bool | Offered by "I got distracted" in time-block focus mode. Left out while false |
 
 `Frequency` (externally tagged, snake case):
@@ -646,8 +646,8 @@ erDiagram
     Goal ||--o{ Objective : "objective.goal"
     Objective }o--o{ Habit : "objective.habits"
     Objective }o--o{ Project : "objective.projects"
-    LifeArea |o--o{ Project : "project.area"
-    LifeArea |o--o{ Habit : "habit.area"
+    LifeArea ||--o{ Project : "project.area"
+    LifeArea ||--o{ Habit : "habit.area"
     Project }o--o{ Task : "metadata.projects"
     Project }o--o{ Event : "ttProjects"
 ```
@@ -680,8 +680,8 @@ erDiagram
 | | `name` | `/`-separated hierarchy: `School/Calculus` sits under `School` |
 | | `color` | `#RRGGBB`, optional |
 | | `directory` | Where the project's files are kept |
-| | `area` | Life area. Unset, or pointing at a deleted area, means Personal |
-| `LifeArea` | `id` | Area `1` is **Personal**. It always exists and cannot be removed, but it can be renamed |
+| | `area` | Life area, required. Data saved without one is read as Personal |
+| `LifeArea` | `id` | Area `1` is **Personal**. New projects and habits go in it, and a removed area's projects and habits move to it. It always exists and cannot be removed, but it can be renamed |
 | | `vision` | Markdown |
 | | `goals`, `objectives` | Owned by the area |
 | `Goal` | `id`, `name`, `description` | Something you aspire to, which can be reached in more than one way. It has no measure or deadline of its own: its progress is that of its objectives |

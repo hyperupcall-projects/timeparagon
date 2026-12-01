@@ -106,6 +106,7 @@ pub(crate) fn apply(db: &Connection, changes: &[Change]) -> io::Result<bool> {
 			)
 			.map_err(error)
 		};
+		fill_area(c.table, &mut row);
 		if c.table == 1
 			&& !row[14].is_null()
 			&& !exists(0, serde_json::json!([row[14]]).to_string())?
@@ -640,12 +641,20 @@ fn normalize_parents(rows: &mut Rows) {
 		true
 	});
 	for ((i, _), r) in rows.iter_mut() {
+		fill_area(*i, r);
 		if *i == 1
 			&& !r[14].is_null()
 			&& !snapshot.contains_key(&(0, serde_json::json!([r[14]]).to_string()))
 		{
 			r[14] = Value::Null;
 		}
+	}
+}
+/// Puts a habit received from a device older than required areas, which may
+/// have none, in Personal.
+fn fill_area(table: usize, row: &mut [Value]) {
+	if table == 1 && row[19].is_null() {
+		row[19] = Value::String(crate::config::PERSONAL_AREA.to_string());
 	}
 }
 fn replace(db: &Connection, current: &Rows, wanted: &Rows) -> io::Result<()> {

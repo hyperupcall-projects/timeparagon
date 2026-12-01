@@ -227,7 +227,7 @@ pub(super) fn encode(key: &str, v: &Value) -> io::Result<Rows> {
 						value(h.measure.as_ref().map(|m| &m.unit))?,
 						value(h.measure.as_ref().and_then(|m| m.target))?,
 						value(h.measure.as_ref().map(|m| m.days))?,
-						value(h.area.map(|a| a.to_string()))?,
+						json!(h.area.to_string()),
 						json!(h.distraction),
 						json!(p),
 					],
@@ -433,10 +433,12 @@ pub(super) fn decode(key: &str, rows: &Rows) -> io::Result<Value> {
 						days: model(r[18].clone())?,
 					});
 				}
+				// A row from a device older than required areas may have none.
 				h.area = model::<Option<String>>(r[19].clone())?
 					.map(|s| s.parse::<u64>())
 					.transpose()
-					.map_err(invalid)?;
+					.map_err(invalid)?
+					.unwrap_or(crate::config::PERSONAL_AREA);
 				h.distraction = model(r[20].clone())?;
 				for d in rows
 					.iter()

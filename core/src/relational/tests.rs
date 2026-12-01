@@ -48,7 +48,7 @@ fn library() -> Library {
 		target: Some(1.25),
 		days: 7,
 	});
-	a.area = Some(u64::MAX);
+	a.area = u64::MAX;
 	a.distraction = true;
 	a.archived = true;
 	a.skip_days = true;
@@ -533,6 +533,80 @@ fn late_upgrades_keep_new_edits_without_restoring_old_cloud_rows() {
     });
 }
 
+fn areas(raw: &Connection) -> Vec<Option<String>> {
+	raw.prepare("SELECT area_id FROM habits ORDER BY id")
+		.unwrap()
+		.query_map([], |r| r.get(0))
+		.unwrap()
+		.collect::<rusqlite::Result<_>>()
+		.unwrap()
+}
+#[test]
+fn schema_19_habits_without_an_area_are_put_in_personal() {
+	let (_dir, path) = database();
+	task_db::write_document(&path, "habits", &library()).unwrap();
+	let raw = db(&path);
+	// As schema 19 made it: `area_id` could be null.
+	raw.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+	let names = TABLES[1].names();
+	raw.execute_batch(&format!(
+		"{}; INSERT INTO old({names}) SELECT {names} FROM habits; DROP TABLE habits;
+		 ALTER TABLE old RENAME TO habits;",
+		TABLES[1]
+			.create_as("old", false)
+			.replace("area_id TEXT NOT NULL", "area_id TEXT")
+	))
+	.unwrap();
+	raw.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+	install(&raw).unwrap();
+	raw.execute("UPDATE habits SET area_id=NULL", []).unwrap();
+	raw.execute_batch("PRAGMA user_version=19").unwrap();
+	sync::acknowledge(&raw, &sync::pending(&raw).unwrap()).unwrap();
+	let rows = all(&raw, None).unwrap().len();
+	drop(raw);
+
+	task_db::Database::open(&path).unwrap();
+	let raw = db(&path);
+	assert!(areas(&raw).iter().all(|a| a.as_deref() == Some("1")));
+	assert!(raw.execute("UPDATE habits SET area_id=NULL", []).is_err());
+	assert_eq!(all(&raw, None).unwrap().len(), rows);
+	// Each habit's new area is sent to the other devices.
+	let pending = sync::pending(&raw).unwrap();
+	assert_eq!(pending.len(), areas(&raw).len());
+	assert!(pending.iter().all(|c| c.table == 1));
+	let library = task_db::read_document::<Library>(&path, "habits")
+		.unwrap()
+		.unwrap();
+	assert!(
+		library
+			.habits
+			.iter()
+			.all(|h| h.area == crate::config::PERSONAL_AREA)
+	);
+}
+#[test]
+fn a_habit_received_without_an_area_is_put_in_personal() {
+	let (_dir, path) = database();
+	task_db::write_document(&path, "habits", &library()).unwrap();
+	let raw = db(&path);
+	sync::acknowledge(&raw, &sync::pending(&raw).unwrap()).unwrap();
+	let ((_, key), mut row) = all(&raw, Some("habits"))
+		.unwrap()
+		.into_iter()
+		.find(|((table, _), _)| *table == 1)
+		.unwrap();
+	row[19] = Value::Null;
+	let change = sync::Change {
+		table: 1,
+		key,
+		revision: "older device".into(),
+		deleted: false,
+		row: Some(row),
+	};
+	sync::apply(&raw, &[change]).unwrap();
+	assert!(areas(&raw).contains(&Some("1".into())));
+	assert!(!areas(&raw).contains(&None));
+}
 #[test]
 fn malformed_native_rows_roll_back_the_entire_received_batch() {
 	let (_dir, path) = database();

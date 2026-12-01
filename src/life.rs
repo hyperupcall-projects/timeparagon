@@ -658,10 +658,18 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				return Task::none();
 			}
 			let projects = &mut state.config.projects;
+			let mut habits_moved = false;
 			match open_now.selection {
-				// What was in it falls back to Personal on its own, since an
-				// area that is gone resolves to Personal.
-				Selection::Area(id) => projects.remove_area(id),
+				// What was in it moves to Personal.
+				Selection::Area(id) => {
+					projects.remove_area(id);
+					for habit in &mut state.habits.library.habits {
+						if id != PERSONAL_AREA && habit.area == id {
+							habit.area = PERSONAL_AREA;
+							habits_moved = true;
+						}
+					}
+				}
 				Selection::Goal(id) => {
 					if !projects.remove_goal(id) {
 						state.life.open = Some(open_now);
@@ -690,7 +698,11 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 					break;
 				}
 			}
-			queue_save(state)
+			if habits_moved {
+				Task::batch([queue_save(state), crate::habits::persist(state)])
+			} else {
+				queue_save(state)
+			}
 		}
 
 		Action::Summary(summary) => {
@@ -775,7 +787,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 					if let Some(project) =
 						state.config.projects.items.iter_mut().find(|p| p.id == id)
 					{
-						project.area = (area != PERSONAL_AREA).then_some(area);
+						project.area = area;
 					}
 					open.new_project.clear();
 					open.new_project_error = None;
@@ -789,7 +801,9 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		}
 
 		Action::MoveProject(project, area) => {
-			let area = (area != PERSONAL_AREA).then_some(area);
+			if state.config.projects.area(area).is_none() {
+				return Task::none();
+			}
 			let Some(project) = state
 				.config
 				.projects
@@ -998,7 +1012,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			if projects.resolve_area(habit.area) == area {
 				return save;
 			}
-			habit.area = (area != PERSONAL_AREA).then_some(area);
+			habit.area = area;
 			Task::batch([save, crate::habits::persist(state)])
 		}
 
@@ -1705,7 +1719,7 @@ mod tests {
 			.find(|p| p.name == "Gym/Plan")
 			.unwrap()
 			.id;
-		assert_eq!(state.config.projects.get(id).unwrap().area, Some(health));
+		assert_eq!(state.config.projects.get(id).unwrap().area, health);
 
 		let _ = update(&mut state, Action::NewProject("work".into()));
 		let _ = update(&mut state, Action::AddProject);
@@ -1812,33 +1826,47 @@ mod tests {
 	}
 
 	#[test]
-	fn projects_without_an_area_are_personal_and_can_be_moved() {
+	fn projects_start_in_personal_and_can_be_moved() {
 		let mut state = state();
 		let health = add(&mut state, "Health");
 		let project = state.config.projects.items[0].id;
-		let projects = &state.config.projects;
 		assert!(
-			projects
+			state
+				.config
+				.projects
 				.items
 				.iter()
-				.all(|p| projects.resolve_area(p.area) == PERSONAL_AREA)
+				.all(|p| p.area == PERSONAL_AREA)
 		);
 
 		let _ = update(&mut state, Action::MoveProject(project, health));
-		assert_eq!(state.config.projects.items[0].area, Some(health));
+		assert_eq!(state.config.projects.items[0].area, health);
+		// Not into an area that does not exist.
+		let _ = update(&mut state, Action::MoveProject(project, u64::MAX));
+		assert_eq!(state.config.projects.items[0].area, health);
 
-		// Removing the area puts what was in it back in Personal.
+		let mut habit = crate::habits::Habit::new("h1", "Stretch");
+		habit.area = health;
+		state.habits.library.habits.push(habit);
+
+		// Removing the area moves what was in it to Personal.
 		let _ = update(&mut state, Action::Open(Selection::Area(health)));
 		let _ = update(&mut state, Action::Remove);
 		let _ = update(&mut state, Action::ConfirmRemove);
 		assert!(state.config.projects.area(health).is_none());
+		assert_eq!(state.config.projects.items[0].area, PERSONAL_AREA);
 		assert_eq!(
-			state
-				.config
-				.projects
-				.resolve_area(state.config.projects.items[0].area),
+			state.habits.library.habit("h1").unwrap().area,
 			PERSONAL_AREA
 		);
+	}
+
+	#[test]
+	fn a_project_in_an_area_that_is_gone_moves_to_personal() {
+		let mut state = state();
+		state.config.projects.items[0].area = u64::MAX;
+		let _ = update(&mut state, Action::ShowPage(Page::Areas));
+		assert_eq!(state.config.projects.items[0].area, PERSONAL_AREA);
 	}
 
 	#[test]
@@ -1855,7 +1883,7 @@ mod tests {
 		let b = add_objective(&mut state, goal, "B");
 
 		let _ = update(&mut state, Action::AddHabit(a, "h1".into()));
-		assert_eq!(state.habits.library.habit("h1").unwrap().area, Some(health));
+		assert_eq!(state.habits.library.habit("h1").unwrap().area, health);
 		let _ = update(&mut state, Action::AddHabit(b, "h1".into()));
 		let area = state.config.projects.area(health).unwrap();
 		assert!(area.objective(a).unwrap().habits.is_empty());
@@ -1961,7 +1989,7 @@ mod tests {
 		config.projects.area_mut(id).unwrap().summary = "Health and fitness".into();
 		config.projects.area_mut(id).unwrap().vision = "# Strong".into();
 		config.projects.review_mut(today()).reflection = "Fine".into();
-		config.projects.items[0].area = Some(id);
+		config.projects.items[0].area = id;
 
 		let text = toml::to_string_pretty(&config).unwrap();
 		let read: Config = toml::from_str(&text).unwrap();

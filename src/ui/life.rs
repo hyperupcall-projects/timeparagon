@@ -1381,13 +1381,9 @@ fn area_panel<'a>(
 		page = page.push(text(error).size(size).style(text::danger));
 	}
 
-	page = page.push(gap());
-	if area.id == crate::config::PERSONAL_AREA {
-		page = page.push(label(
-			"Projects and habits not in another area are kept here, so it cannot be removed.",
-			metrics,
-		));
-	} else {
+	// Personal is where a removed area's projects and habits go, so it stays.
+	if area.id != crate::config::PERSONAL_AREA {
+		page = page.push(gap());
 		page = page.push(remove_control(
 			open,
 			"life area",

@@ -193,10 +193,10 @@ pub struct Project {
 	/// Where the project's files are kept on disk.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub directory: Option<PathBuf>,
-	/// The [`LifeArea`] it belongs to, by id. Unset, or pointing at an area
-	/// that is gone, means [`PERSONAL_AREA`].
-	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub area: Option<u64>,
+	/// The [`LifeArea`] it belongs to, by id. Data from before every project
+	/// had one is read as [`PERSONAL_AREA`].
+	#[serde(default = "personal_area_id", deserialize_with = "area_or_personal")]
+	pub area: u64,
 }
 
 impl Project {
@@ -205,9 +205,20 @@ impl Project {
 	}
 }
 
-/// The life area that projects and habits without one belong to. It always
-/// exists and cannot be removed, though it can be renamed.
+/// The life area new projects and habits go in, and where those of a removed
+/// area move to. It always exists and cannot be removed, though it can be
+/// renamed.
 pub const PERSONAL_AREA: u64 = 1;
+
+pub fn personal_area_id() -> u64 {
+	PERSONAL_AREA
+}
+
+/// Reads a project's or habit's area, taking an absent or null one, as data
+/// from before every project and habit had an area, to be Personal.
+pub fn area_or_personal<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+	Ok(Option::<u64>::deserialize(d)?.unwrap_or(PERSONAL_AREA))
+}
 
 /// A part of life, such as health or work, with a vision of where it is
 /// going, the goals that get it there, and the projects and habits in it.
@@ -510,7 +521,7 @@ impl Default for ProjectsSettings {
 			name: name.to_owned(),
 			color: None,
 			directory: None,
-			area: None,
+			area: PERSONAL_AREA,
 		})
 		.collect();
 
@@ -600,7 +611,7 @@ impl ProjectsSettings {
 			name,
 			color: None,
 			directory: None,
-			area: None,
+			area: PERSONAL_AREA,
 		});
 		self.sort();
 		id
@@ -619,17 +630,28 @@ impl ProjectsSettings {
 	}
 
 	/// The area something filed under `area` is listed in: that area when it
-	/// still exists, otherwise [`PERSONAL_AREA`].
-	pub fn resolve_area(&self, area: Option<u64>) -> u64 {
-		area.filter(|id| self.area(*id).is_some())
-			.unwrap_or(PERSONAL_AREA)
+	/// exists, otherwise [`PERSONAL_AREA`]. An area can be missing only while
+	/// another device's removal of it is still arriving.
+	pub fn resolve_area(&self, area: u64) -> u64 {
+		if self.area(area).is_some() {
+			area
+		} else {
+			PERSONAL_AREA
+		}
 	}
 
-	/// Puts back the Personal area if the data somehow lost it, so that what
-	/// falls back to it is never left without a place to be listed.
+	/// Puts back the Personal area if the data somehow lost it, and moves any
+	/// project whose area is gone into Personal, so that every project is in
+	/// an area that exists.
 	pub fn ensure_personal_area(&mut self) {
 		if self.area(PERSONAL_AREA).is_none() {
 			self.areas.insert(0, personal_area());
+		}
+		let areas: std::collections::HashSet<u64> = self.areas.iter().map(|a| a.id).collect();
+		for project in &mut self.items {
+			if !areas.contains(&project.area) {
+				project.area = PERSONAL_AREA;
+			}
 		}
 		self.ensure_unique_life_ids();
 	}
@@ -723,11 +745,17 @@ impl ProjectsSettings {
 		id
 	}
 
-	/// Removes a life area. What was in it falls back to Personal, which
-	/// itself cannot be removed.
+	/// Removes a life area and moves its projects to Personal, which itself
+	/// cannot be removed. Its habits are kept elsewhere and are moved by the
+	/// caller.
 	pub fn remove_area(&mut self, id: u64) {
 		if id != PERSONAL_AREA {
 			self.areas.retain(|area| area.id != id);
+			for project in &mut self.items {
+				if project.area == id {
+					project.area = PERSONAL_AREA;
+				}
+			}
 		}
 	}
 
@@ -1704,6 +1732,43 @@ mod tests {
 	}
 
 	#[test]
+	fn projects_and_habits_saved_without_an_area_are_read_as_personal() {
+		for json in [
+			r#"{"id":7,"name":"Old"}"#,
+			r#"{"id":7,"name":"Old","area":null}"#,
+		] {
+			let project: Project = serde_json::from_str(json).unwrap();
+			assert_eq!(project.area, PERSONAL_AREA, "{json}");
+		}
+		let habit: crate::habits::Habit = serde_json::from_value(
+			serde_json::to_value(crate::habits::Habit::new("h", "Read"))
+				.map(|mut v| {
+					v.as_object_mut().unwrap().remove("area");
+					v
+				})
+				.unwrap(),
+		)
+		.unwrap();
+		assert_eq!(habit.area, PERSONAL_AREA);
+		// From now on the area is always written.
+		let written = serde_json::to_value(&habit).unwrap();
+		assert_eq!(written["area"], PERSONAL_AREA);
+	}
+
+	#[test]
+	fn removing_an_area_moves_its_projects_to_personal() {
+		let mut projects = ProjectsSettings::default();
+		let area = projects.add_area("Health".into());
+		projects.items[0].area = area;
+		projects.remove_area(area);
+		assert!(projects.items.iter().all(|p| p.area == PERSONAL_AREA));
+		// A project whose area another device removed moves too.
+		projects.items[0].area = u64::MAX;
+		projects.ensure_personal_area();
+		assert_eq!(projects.items[0].area, PERSONAL_AREA);
+	}
+
+	#[test]
 	fn projects_from_all_areas_sort_by_their_path() {
 		let mut projects = ProjectsSettings::default();
 		let health = projects.add_area("Health".into());
@@ -1711,7 +1776,7 @@ mod tests {
 		let gym = projects.add("Gym".into());
 		let animals = projects.add("Animals".into());
 		for (id, area) in [(gym, health), (animals, zoo)] {
-			projects.items.iter_mut().find(|p| p.id == id).unwrap().area = Some(area);
+			projects.items.iter_mut().find(|p| p.id == id).unwrap().area = area;
 		}
 		let paths: Vec<_> = projects
 			.sorted_paths()
