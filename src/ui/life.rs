@@ -1,5 +1,5 @@
-//! The Life tab. The main window shows one of five pages (Focus, Areas,
-//! Goals, Timeline, Review) and the side panel shows whatever was picked
+//! The Life tab. The main window shows one of three pages (Areas, Timeline,
+//! Review) and the side panel shows whatever was picked
 //! from them: a life area, goal, objective or project, each linking on to the
 //! others.
 
@@ -11,9 +11,7 @@ use timeparagon_core::notes::Pastel;
 use crate::app::{Message, State};
 use crate::calendar::colors;
 use crate::config::{LifeArea, Measure, Objective, Pace, ProjectsSettings, Status};
-use crate::life::{
-	Action, GoalFilter, Horizon, Open, Page, Selection, VisionMode, habit_score, project_tasks,
-};
+use crate::life::{Action, Horizon, Open, Page, Selection, VisionMode, habit_score, project_tasks};
 
 use super::calendar::{color_circle, swatch_button};
 use super::controls;
@@ -24,12 +22,6 @@ const NO_COLOR: Color = Color::from_rgb(0.62, 0.62, 0.64);
 
 /// Room for an area's, goal's or objective's page in the side window.
 pub const PANEL_WIDTH: f32 = 560.0;
-
-/// An objective not checked in on for this long needs attention.
-const STALE_CHECK_IN_DAYS: i64 = 14;
-
-/// How far ahead Focus looks for what is due.
-const DUE_SOON_DAYS: i64 = 30;
 
 fn msg(action: Action) -> Message {
 	Message::Life(action)
@@ -352,22 +344,6 @@ fn empty_state<'a>(title: &'a str, hint: &'a str, metrics: &Metrics) -> Element<
 	.into()
 }
 
-/// A number with a caption under it.
-fn stat<'a>(value: String, caption: &'a str, metrics: &Metrics) -> Element<'a, Message> {
-	container(
-		column![
-			text(value).size(metrics.label() + 9.0),
-			label(caption, metrics),
-		]
-		.spacing(2),
-	)
-	.padding([8, 12])
-	.width(Fill)
-	.style(controls::row_surface)
-	.into()
-}
-
-/// A habit's color, which depends on whether the theme is dark.
 fn habit_dot<'a>(index: u8) -> Element<'a, Message> {
 	dot(index, true, 10.0)
 }
@@ -539,9 +515,7 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 
 	let page = state.life.page;
 	let subtitle = match page {
-		Page::Focus => "What this week is about, and what needs you",
 		Page::Areas => "The parts of your life, and how each is going",
-		Page::Goals => "What you are aiming for, and the objectives that get you there",
 		Page::Timeline => "Objectives by when they are due",
 		Page::Review => "Look back on the week and set up the next",
 	};
@@ -554,9 +528,7 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	);
 
 	let body = match page {
-		Page::Focus => focus_page(state, metrics),
 		Page::Areas => areas_page(state, metrics),
-		Page::Goals => goals_page(state, metrics),
 		Page::Timeline => timeline_page(state, metrics),
 		Page::Review => review_page(state, metrics),
 	};
@@ -574,173 +546,6 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	.width(Fill)
 	.height(Fill)
 	.into()
-}
-
-/// Why an open objective needs attention, if it does.
-fn attention(objective: &Objective, pace: Pace, today: NaiveDate) -> Option<String> {
-	if !objective.status.is_open() {
-		return None;
-	}
-	match pace {
-		Pace::Overdue => {
-			return Some("Past its due date: finish it, move the date, or drop it".into());
-		}
-		Pace::Behind => return Some("Behind where the time gone by says it should be".into()),
-		_ => {}
-	}
-	if objective.measure == Measure::Number {
-		let stale = objective
-			.last_check_in()
-			.is_none_or(|day| (today - day).num_days() >= STALE_CHECK_IN_DAYS);
-		if stale {
-			return Some("No check-in for two weeks".into());
-		}
-	}
-	None
-}
-
-fn focus_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
-	let projects = &state.config.projects;
-	let today = crate::life::today();
-	let score = score_of(state);
-
-	let open: Vec<(&LifeArea, &Objective)> = projects
-		.all_objectives()
-		.filter(|(_, o)| o.status.is_open())
-		.collect();
-	let paces: Vec<Pace> = open.iter().map(|(_, o)| o.pace(today, &score)).collect();
-	let on_track = paces.iter().filter(|p| **p == Pace::OnTrack).count();
-	let alarming = paces.iter().filter(|p| p.is_alarming()).count();
-	let achieved = projects
-		.all_objectives()
-		.filter(|(_, o)| o.status == Status::Done)
-		.count();
-
-	let tiles = [
-		stat(open.len().to_string(), "Active objectives", metrics),
-		stat(on_track.to_string(), "On track", metrics),
-		stat(alarming.to_string(), "Behind or overdue", metrics),
-		stat(achieved.to_string(), "Achieved", metrics),
-	];
-	// Four across when there is room, otherwise two by two.
-	let per_row = if metrics.size.width >= 380.0 { 4 } else { 2 };
-	let mut stats = column![].spacing(metrics.spacing);
-	let mut line = row![].spacing(metrics.spacing);
-	for (index, tile) in tiles.into_iter().enumerate() {
-		line = line.push(tile);
-		if (index + 1) % per_row == 0 {
-			stats = stats.push(line);
-			line = row![].spacing(metrics.spacing);
-		}
-	}
-
-	let mut page = column![stats].spacing(metrics.spacing).width(Fill);
-
-	// This week's focus, like a weekly objective in a planner.
-	let focus: Vec<_> = open.iter().filter(|(_, o)| o.focus).collect();
-	page = page.push(gap());
-	page = page.push(heading("This week's focus", Some(focus.len()), metrics));
-	if focus.is_empty() {
-		page = page.push(empty_state(
-			"Nothing to focus on yet",
-			"Pick a few objectives for the week in the Review page, or open one and turn on “Focus this week”.",
-			metrics,
-		));
-	}
-	for (area, objective) in &focus {
-		page = page.push(objective_card(state, area, objective, None, metrics));
-	}
-
-	// The habits that carry out what is in focus, and how the week went.
-	let mut habits: Vec<&crate::habits::Habit> = focus
-		.iter()
-		.flat_map(|(_, o)| o.habits.iter())
-		.filter_map(|id| state.habits.library.habit(id))
-		.filter(|habit| !habit.archived)
-		.collect();
-	habits.dedup_by(|a, b| a.id == b.id);
-	if !habits.is_empty() {
-		page = page.push(gap());
-		page = page.push(heading(
-			"Habits behind your focus",
-			Some(habits.len()),
-			metrics,
-		));
-		let mut list = column![].spacing(6);
-		for habit in habits {
-			let strength = habit_score(state, &habit.id)
-				.map(percent)
-				.unwrap_or_default();
-			list = list.push(
-				container(
-					row![
-						habit_dot(habit.color),
-						text(&habit.name)
-							.size(metrics.label())
-							.wrapping(text::Wrapping::WordOrGlyph)
-							.width(Fill),
-						week_dots(state, habit),
-						label(strength, metrics).width(Length::Fixed(40.0)),
-					]
-					.spacing(8)
-					.align_y(Alignment::Center),
-				)
-				.padding([6, 10])
-				.width(Fill)
-				.style(controls::row_surface),
-			);
-		}
-		page = page.push(list);
-	}
-
-	// What has slipped or gone quiet.
-	let needs: Vec<_> = open
-		.iter()
-		.zip(&paces)
-		.filter(|((_, o), _)| !o.focus)
-		.filter_map(|((area, o), pace)| attention(o, *pace, today).map(|why| (*area, *o, why)))
-		.collect();
-	if !needs.is_empty() {
-		page = page.push(gap());
-		page = page.push(heading("Needs attention", Some(needs.len()), metrics));
-		for (area, objective, why) in needs {
-			page = page.push(objective_card(state, area, objective, Some(why), metrics));
-		}
-	}
-
-	// What is coming up.
-	let mut soon: Vec<_> = open
-		.iter()
-		.zip(&paces)
-		.filter(|((_, o), pace)| !o.focus && !pace.is_alarming())
-		.filter(|((_, o), _)| {
-			o.due
-				.is_some_and(|due| (0..=DUE_SOON_DAYS).contains(&(due - today).num_days()))
-		})
-		.map(|((area, o), _)| (*area, *o))
-		.collect();
-	soon.sort_by_key(|(_, o)| o.due);
-	if !soon.is_empty() {
-		page = page.push(gap());
-		page = page.push(heading(
-			"Due in the next 30 days",
-			Some(soon.len()),
-			metrics,
-		));
-		for (area, objective) in soon {
-			page = page.push(objective_card(state, area, objective, None, metrics));
-		}
-	}
-
-	if open.is_empty() {
-		page = page.push(empty_state(
-			"Start with a goal",
-			"Open Goals to write down something you want, then add the objectives that will get you there.",
-			metrics,
-		));
-	}
-
-	page.into()
 }
 
 fn areas_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
@@ -857,137 +662,6 @@ fn area_card<'a>(state: &'a State, area: &'a LifeArea, metrics: &Metrics) -> Ele
 			controls::secondary
 		})
 		.into()
-}
-
-fn goals_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
-	let projects = &state.config.projects;
-	let size = metrics.label();
-	let filter = state.life.goal_filter;
-	let score = score_of(state);
-
-	// Add a goal to any area.
-	let options = area_choices(projects);
-	let area = projects.resolve_area(state.life.new_goal_area);
-	let current = options.iter().find(|c| c.id == area).cloned();
-	let input = controls::text_input("New goal, e.g. Run a marathon", &state.life.new_goal)
-		.on_input(|name| msg(Action::QuickGoal(name)))
-		.on_submit(msg(Action::AddQuickGoal))
-		.size(size)
-		.width(Fill);
-	let picker = controls::pick_list(options, current, |to: Choice<u64>| {
-		msg(Action::QuickGoalArea(to.id))
-	})
-	.text_size(size - 1.0);
-	let add = button(text("Add goal").size(size).center())
-		.on_press(msg(Action::AddQuickGoal))
-		.style(controls::primary);
-
-	let mut page = column![
-		row![input, picker, add]
-			.spacing(6)
-			.align_y(Alignment::Center),
-		segmented(
-			&GoalFilter::ALL,
-			filter,
-			GoalFilter::label,
-			|f| msg(Action::GoalFilter(f)),
-			size,
-		),
-	]
-	.spacing(metrics.spacing)
-	.width(Fill);
-
-	let mut any = false;
-	for area in &projects.areas {
-		let goals: Vec<_> = area
-			.goals
-			.iter()
-			.filter(|goal| filter.shows(goal.status))
-			.collect();
-		if goals.is_empty() {
-			continue;
-		}
-		any = true;
-		page = page.push(gap());
-		page = page.push(
-			button(
-				row![
-					color_circle(area_color(area)),
-					controls::section_heading(area.name.clone(), Some(goals.len()), size + 2.0),
-				]
-				.spacing(8)
-				.align_y(Alignment::Center),
-			)
-			.on_press(open_msg(Selection::Area(area.id)))
-			.padding([2, 0])
-			.style(controls::ghost),
-		);
-
-		for goal in goals {
-			let progress = area.goal_progress(goal, &score);
-			let objectives: Vec<_> = area
-				.objectives_of(goal.id)
-				.filter(|o| filter == GoalFilter::All || o.status != Status::Dropped)
-				.collect();
-			let mut header = column![
-				row![
-					text(&goal.name)
-						.size(size + 2.0)
-						.wrapping(text::Wrapping::WordOrGlyph)
-						.width(Fill),
-					chip(goal.status.label(), status_tone(goal.status), size),
-				]
-				.spacing(8)
-				.align_y(Alignment::Center)
-			]
-			.spacing(4)
-			.width(Fill);
-			if !goal.why.trim().is_empty() {
-				header = header.push(label(format!("Why: {}", goal.why), metrics));
-			}
-			if progress.is_some() {
-				header = header.push(progress_line(progress, area_color(area), metrics));
-			}
-			let mut card = column![
-				button(header)
-					.on_press(open_msg(Selection::Goal(goal.id)))
-					.padding([8, 10])
-					.width(Fill)
-					.style(controls::ghost)
-			]
-			.spacing(6)
-			.width(Fill);
-			for objective in &objectives {
-				card = card.push(objective_row(state, area, objective, metrics));
-			}
-			if objectives.is_empty() {
-				card = card.push(
-					container(label(
-						"No objectives yet. Open the goal to say how you will reach it.",
-						metrics,
-					))
-					.padding([0, 10]),
-				);
-			}
-			page = page.push(
-				container(card)
-					.padding(6)
-					.width(Fill)
-					.style(controls::row_surface),
-			);
-		}
-	}
-	if !any {
-		page = page.push(empty_state(
-			match filter {
-				GoalFilter::Done => "Nothing achieved yet",
-				_ => "No goals yet",
-			},
-			"A goal is something you want, which could be reached in more than one way. Add one above.",
-			metrics,
-		));
-	}
-	page.into()
 }
 
 fn timeline_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
@@ -1127,10 +801,7 @@ fn review_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> 
 	// 2. Next week's focus.
 	page = page.push(gap());
 	page = page.push(heading("2. Choose what to focus on", None, metrics));
-	page = page.push(label(
-		"Three to five objectives is plenty. They are shown first on the Focus page.",
-		metrics,
-	));
+	page = page.push(label("Three to five objectives is plenty.", metrics));
 	let mut picks = column![].spacing(4);
 	for (area, objective) in &open {
 		let id = objective.id;

@@ -842,8 +842,11 @@ fn life_shows_its_pages_and_opens_an_area_in_a_side_panel() -> Result<(), Error>
 
 	let mut ui = render(&state, Size::new(200.0, 500.0));
 	assert!(ui.find("Life").is_ok());
-	for page in ["Focus", "Areas", "Goals", "Timeline", "Review"] {
+	for page in ["Areas", "Timeline", "Review"] {
 		assert!(ui.find(page).is_ok(), "{page:?} is missing from the pages");
+	}
+	for page in ["Focus", "Goals"] {
+		assert!(ui.find(page).is_err(), "{page:?} is no longer a page");
 	}
 	assert!(ui.find("Actions").is_err());
 	assert!(ui.find("Schedule").is_ok());

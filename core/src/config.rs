@@ -344,7 +344,7 @@ pub struct Objective {
 	pub projects: Vec<u64>,
 	#[serde(default, skip_serializing_if = "Status::is_default")]
 	pub status: Status,
-	/// Pinned to the Focus page: what this week is about.
+	/// Chosen in the weekly review as something this week is about.
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub focus: bool,
 	/// When work on it began, which pace is measured from.

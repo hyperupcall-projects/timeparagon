@@ -2897,7 +2897,7 @@ fn life_area_opens_in_a_separate_panel_and_escape_closes_it() {
 	let size = Size::new(560.0, 900.0);
 	{
 		let mut list = Simulator::with_size(Settings::default(), size, ui::view(&state));
-		assert!(list.find("This week's focus").is_ok());
+		assert!(list.find("Add area").is_ok());
 		assert!(list.find("Vision").is_err());
 		list.click("Areas").unwrap();
 		assert!(list.into_messages().any(|message| matches!(
@@ -3093,14 +3093,12 @@ fn every_life_page_and_panel_renders_with_goals_objectives_and_reviews() {
 		assert!(view.find("2. Choose what to focus on").is_ok());
 		assert!(view.find("3. Reflect").is_ok());
 	}
-	life(&mut state, Action::ShowPage(Page::Focus));
+	life(&mut state, Action::ShowPage(Page::Timeline));
 	{
 		let mut view = Simulator::with_size(Settings::default(), size, ui::view(&state));
 		assert!(view.find("Run 30 km a week").is_ok());
-		assert!(
-			view.find("Needs attention").is_ok(),
-			"the overdue objective"
-		);
+		assert!(view.find("Focus").is_err(), "no Focus page");
+		assert!(view.find("Goals").is_err(), "no Goals page");
 	}
 
 	let project = state.config.projects.items[0].id;

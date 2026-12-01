@@ -1,12 +1,9 @@
 //! The Life tab: where life areas, their goals and objectives, and the
 //! projects and habits that carry them out come together.
 //!
-//! The tab has five pages:
+//! The tab has three pages:
 //!
-//! - **Focus**: the objectives pinned for this week, what needs attention, and
-//!   what is due soon.
 //! - **Areas**: each life area with its summary and progress.
-//! - **Goals**: every goal with its objectives, area by area.
 //! - **Timeline**: objectives by when they are due.
 //! - **Review**: the weekly review: check in on objectives, choose next
 //!   week's focus, and reflect.
@@ -32,58 +29,19 @@ use crate::config::{Measure, PERSONAL_AREA, ProjectsSettings, Status};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Page {
 	#[default]
-	Focus,
 	Areas,
-	Goals,
 	Timeline,
 	Review,
 }
 
 impl Page {
-	pub const ALL: [Self; 5] = [
-		Self::Focus,
-		Self::Areas,
-		Self::Goals,
-		Self::Timeline,
-		Self::Review,
-	];
+	pub const ALL: [Self; 3] = [Self::Areas, Self::Timeline, Self::Review];
 
 	pub fn label(self) -> &'static str {
 		match self {
-			Self::Focus => "Focus",
 			Self::Areas => "Areas",
-			Self::Goals => "Goals",
 			Self::Timeline => "Timeline",
 			Self::Review => "Review",
-		}
-	}
-}
-
-/// Which goals the Goals page lists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum GoalFilter {
-	#[default]
-	Active,
-	Done,
-	All,
-}
-
-impl GoalFilter {
-	pub const ALL: [Self; 3] = [Self::Active, Self::Done, Self::All];
-
-	pub fn label(self) -> &'static str {
-		match self {
-			Self::Active => "In progress",
-			Self::Done => "Achieved",
-			Self::All => "All",
-		}
-	}
-
-	pub fn shows(self, status: Status) -> bool {
-		match self {
-			Self::Active => matches!(status, Status::Active | Status::Paused),
-			Self::Done => status == Status::Done,
-			Self::All => true,
 		}
 	}
 }
@@ -159,10 +117,6 @@ pub struct Workspace {
 	/// The life-area name typed into the Areas page.
 	pub new_name: String,
 	pub add_error: Option<String>,
-	pub goal_filter: GoalFilter,
-	/// The goal typed into the Goals page, and the area it goes in.
-	pub new_goal: String,
-	pub new_goal_area: Option<u64>,
 	/// What is open in the side panel.
 	pub open: Option<Open>,
 	pub review: ReviewDraft,
@@ -332,12 +286,6 @@ pub enum Action {
 	AddProject,
 	MoveProject(u64, u64),
 	MoveHabit(String, u64),
-
-	// The Goals page.
-	GoalFilter(GoalFilter),
-	QuickGoal(String),
-	QuickGoalArea(u64),
-	AddQuickGoal,
 
 	// A goal.
 	GoalName(u64, String),
@@ -698,35 +646,6 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			};
 			habit.area = area;
 			crate::habits::persist(state)
-		}
-
-		Action::GoalFilter(filter) => {
-			state.life.goal_filter = filter;
-			Task::none()
-		}
-
-		Action::QuickGoal(name) => {
-			state.life.new_goal = name;
-			Task::none()
-		}
-
-		Action::QuickGoalArea(area) => {
-			state.life.new_goal_area = Some(area);
-			Task::none()
-		}
-
-		Action::AddQuickGoal => {
-			let name = state.life.new_goal.trim().to_owned();
-			if name.is_empty() {
-				return Task::none();
-			}
-			let area = state.config.projects.resolve_area(state.life.new_goal_area);
-			let Some(goal) = state.config.projects.add_goal(area, name) else {
-				return Task::none();
-			};
-			state.life.new_goal.clear();
-			open(state, Selection::Goal(goal), false);
-			queue_save(state)
 		}
 
 		Action::GoalName(goal, name) => edit_goal(state, goal, |goal| goal.name = name),
@@ -1345,24 +1264,6 @@ mod tests {
 			Some(Selection::Area(PERSONAL_AREA)),
 			"goes back to where it was opened from"
 		);
-	}
-
-	#[test]
-	fn a_goal_can_be_added_from_the_goals_page_into_any_area() {
-		let mut state = state();
-		let health = add(&mut state, "Health");
-		let _ = update(&mut state, Action::QuickGoal("Sleep well".into()));
-		let _ = update(&mut state, Action::QuickGoalArea(health));
-		let _ = update(&mut state, Action::AddQuickGoal);
-		let (area, goal) = state
-			.config
-			.projects
-			.areas
-			.iter()
-			.find_map(|a| a.goals.first().map(|g| (a.id, g.id)))
-			.unwrap();
-		assert_eq!(area, health);
-		assert_eq!(open_selection(&state), Some(Selection::Goal(goal)));
 	}
 
 	#[test]
