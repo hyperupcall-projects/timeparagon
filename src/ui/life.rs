@@ -429,13 +429,14 @@ fn remove_control<'a>(
 	}
 }
 
-/// A text box and an add button beside it.
+/// A text box and an add button beside it, in `style`.
 fn add_row<'a>(
 	placeholder: &str,
 	value: &str,
 	caption: &'static str,
 	on_input: impl Fn(String) -> Message + 'a,
 	on_submit: Message,
+	style: fn(&Theme, button::Status) -> button::Style,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
 	let size = metrics.label();
@@ -446,7 +447,7 @@ fn add_row<'a>(
 		.width(Fill);
 	let add = button(text(caption).size(size).center())
 		.on_press(on_submit)
-		.style(controls::secondary);
+		.style(style);
 	row![input, add]
 		.spacing(6)
 		.align_y(Alignment::Center)
@@ -954,6 +955,7 @@ fn review_check_in<'a>(
 				"Check in",
 				move |value| msg(Action::ReviewCheckInValue(id, value)),
 				msg(Action::ReviewCheckIn(id)),
+				controls::secondary,
 				metrics,
 			)
 		}
@@ -1304,6 +1306,7 @@ fn area_panel<'a>(
 		"Add goal",
 		|name| msg(Action::NewGoal(name)),
 		msg(Action::AddGoal),
+		controls::primary,
 		metrics,
 	));
 
@@ -1354,6 +1357,7 @@ fn area_panel<'a>(
 		"Add project",
 		|name| msg(Action::NewProject(name)),
 		msg(Action::AddProject),
+		controls::primary,
 		metrics,
 	));
 	if let Some(error) = &open.new_project_error {
@@ -1446,6 +1450,7 @@ fn goal_panel<'a>(
 		"Add objective",
 		|name| msg(Action::NewObjective(name)),
 		msg(Action::AddObjective),
+		controls::secondary,
 		metrics,
 	));
 
@@ -1774,6 +1779,7 @@ fn milestone_editor<'a>(
 		"Add",
 		|name| msg(Action::NewMilestone(name)),
 		msg(Action::AddMilestone),
+		controls::secondary,
 		metrics,
 	))
 	.into()
