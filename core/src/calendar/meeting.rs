@@ -161,9 +161,43 @@ impl std::fmt::Display for Conference {
 	}
 }
 
-/// Where to join an event: its structured conference link, or else a Zoom or
-/// Google Meet link in its text. Only web links are returned, so nothing else
-/// can be launched from an event someone else wrote.
+/// A video call service whose links are recognized in an event's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+	Zoom,
+	Meet,
+	Riverside,
+}
+
+impl Provider {
+	/// The service that serves `host`, if it is one of the known ones. Their
+	/// subdomains count, such as a company's own `acme.zoom.us`.
+	pub fn of_host(host: &str) -> Option<Self> {
+		let host = host.to_ascii_lowercase();
+		let under = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
+		if host == "meet.google.com" {
+			Some(Self::Meet)
+		} else if ["zoom.us", "zoomgov.com"].into_iter().any(under) {
+			Some(Self::Zoom)
+		} else if ["riverside.fm", "riverside.com"].into_iter().any(under) {
+			Some(Self::Riverside)
+		} else {
+			None
+		}
+	}
+
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Zoom => "Zoom",
+			Self::Meet => "Google Meet",
+			Self::Riverside => "Riverside",
+		}
+	}
+}
+
+/// Where to join an event: its structured conference link, or else a Zoom,
+/// Google Meet or Riverside link in its text. Only web links are returned, so
+/// nothing else can be launched from an event someone else wrote.
 pub fn join_link(details: &super::Details) -> Option<String> {
 	let web = |link: &str| link.starts_with("https://") || link.starts_with("http://");
 	let structured = details.meeting.trim();
@@ -177,7 +211,7 @@ pub fn join_link(details: &super::Details) -> Option<String> {
 		.find(|word| {
 			let host = host_of(word);
 			web(word)
-				&& (is_zoom_host(host) || host.eq_ignore_ascii_case("meet.google.com"))
+				&& Provider::of_host(host).is_some()
 				&& word.len() > word.find(host).unwrap_or(0) + host.len() + 1
 		})
 		.map(str::to_owned)
@@ -192,10 +226,7 @@ fn host_of(link: &str) -> &str {
 }
 
 fn is_zoom_host(host: &str) -> bool {
-	let host = host.to_ascii_lowercase();
-	["zoom.us", "zoomgov.com"]
-		.iter()
-		.any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
+	Provider::of_host(host) == Some(Provider::Zoom)
 }
 
 /// Whether `text` holds a link to a Zoom meeting, rather than to Zoom's site.
@@ -627,6 +658,26 @@ mod tests {
 		assert_eq!(
 			join_link(&details("", "Call https://meet.google.com/abc-defg-hij.")).as_deref(),
 			Some("https://meet.google.com/abc-defg-hij")
+		);
+		assert_eq!(
+			join_link(&details(
+				"",
+				"Record at https://riverside.fm/studio/acme-show?t=abc123"
+			))
+			.as_deref(),
+			Some("https://riverside.fm/studio/acme-show?t=abc123")
+		);
+		assert_eq!(
+			join_link(&details("", "Studio: https://www.riverside.com/studio/x")).as_deref(),
+			Some("https://www.riverside.com/studio/x")
+		);
+		assert_eq!(
+			join_link(&details("", "Made with https://riverside.fm/")),
+			None
+		);
+		assert_eq!(
+			join_link(&details("", "https://notriverside.fm/studio/x")),
+			None
 		);
 		assert_eq!(join_link(&details("tel:+15551234", "")), None);
 		assert_eq!(join_link(&details("", "See https://example.com/j/1")), None);

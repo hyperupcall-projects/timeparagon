@@ -7,12 +7,14 @@ use linkify::{LinkFinder, LinkKind};
 use url::Url;
 
 use super::layout::Metrics;
-use crate::{app::Message, calendar::Event};
+use crate::app::Message;
+use crate::calendar::{Event, meeting};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Provider {
 	Zoom,
 	Meet,
+	Riverside,
 	Other,
 }
 
@@ -21,6 +23,7 @@ impl Provider {
 		match self {
 			Self::Zoom => "Open in Zoom",
 			Self::Meet => "Open in Google Meet",
+			Self::Riverside => "Open in Riverside",
 			Self::Other => "Join meeting",
 		}
 	}
@@ -33,21 +36,17 @@ pub(super) struct Meeting {
 }
 
 fn provider(url: &Url) -> Provider {
-	match url.host_str().unwrap_or_default() {
-		"meet.google.com" => Provider::Meet,
-		host if ["zoom.us", "zoomgov.com"]
-			.iter()
-			.any(|domain| host == *domain || host.ends_with(&format!(".{domain}"))) =>
-		{
-			Provider::Zoom
-		}
-		_ => Provider::Other,
+	match meeting::Provider::of_host(url.host_str().unwrap_or_default()) {
+		Some(meeting::Provider::Zoom) => Provider::Zoom,
+		Some(meeting::Provider::Meet) => Provider::Meet,
+		Some(meeting::Provider::Riverside) => Provider::Riverside,
+		None => Provider::Other,
 	}
 }
 
 /// Keep full invite URLs, including passwords and authentication parameters.
 /// Structured conference links may be another provider (or a dial-in number);
-/// only Zoom and Meet links are promoted from free text.
+/// only Zoom, Meet and Riverside links are promoted from free text.
 pub(super) fn links(event: &Event) -> Vec<Meeting> {
 	let mut meetings = Vec::new();
 	let mut seen = std::collections::HashSet::new();
@@ -101,7 +100,8 @@ pub(super) fn join_button<'a>(meeting: Meeting, metrics: &Metrics) -> Element<'a
 	.into()
 }
 
-/// Small vector camera marks: Zoom blue and Google Meet's four colors.
+/// Small vector camera marks: Zoom blue, Google Meet's four colors and
+/// Riverside purple.
 struct Camera(Provider);
 
 impl canvas::Program<Message> for Camera {
@@ -146,10 +146,10 @@ impl canvas::Program<Message> for Camera {
 			);
 			frame.fill(&lens, Color::from_rgb8(0x34, 0xA8, 0x53));
 		} else {
-			let color = if self.0 == Provider::Zoom {
-				Color::from_rgb8(0x2D, 0x8C, 0xFF)
-			} else {
-				theme.extended_palette().primary.base.text
+			let color = match self.0 {
+				Provider::Zoom => Color::from_rgb8(0x2D, 0x8C, 0xFF),
+				Provider::Riverside => Color::from_rgb8(0x7B, 0x5C, 0xFA),
+				_ => theme.extended_palette().primary.base.text,
 			};
 			frame.fill(
 				&Path::rounded_rectangle(
@@ -184,9 +184,9 @@ mod tests {
 		event.details = Default::default();
 		event.details.meeting = "https://meet.google.com/abc-defg-hij".into();
 		event.details.location = "https://us02web.zoom.us/j/123456?pwd=secret&authuser=1".into();
-		event.details.description = "Join (https://us02web.zoom.us/j/123456?pwd=secret&authuser=1). Or https://agency.zoomgov.com/j/987".into();
+		event.details.description = "Join (https://us02web.zoom.us/j/123456?pwd=secret&authuser=1). Or https://agency.zoomgov.com/j/987. Recording: riverside.fm/studio/acme?t=abc".into();
 		let links = links(&event);
-		assert_eq!(links.len(), 3);
+		assert_eq!(links.len(), 4);
 		assert_eq!(links[0].provider, Provider::Meet);
 		assert_eq!(links[1].provider, Provider::Zoom);
 		assert_eq!(
@@ -194,13 +194,15 @@ mod tests {
 			"https://us02web.zoom.us/j/123456?pwd=secret&authuser=1"
 		);
 		assert_eq!(links[2].provider, Provider::Zoom);
+		assert_eq!(links[3].provider, Provider::Riverside);
+		assert_eq!(links[3].url, "https://riverside.fm/studio/acme?t=abc");
 	}
 
 	#[test]
 	fn ignores_unrelated_links_and_lookalike_hosts() {
 		let mut event = event();
 		event.details = Default::default();
-		event.title = "https://zoom.us.evil.example/j/123 https://notzoom.us/j/123 https://meet.google.com.evil.example/abc https://example.com https://zoom.us".into();
+		event.title = "https://zoom.us.evil.example/j/123 https://notzoom.us/j/123 https://meet.google.com.evil.example/abc https://example.com https://zoom.us https://riverside.fm https://riverside.fm.evil.example/studio/x".into();
 		assert!(links(&event).is_empty());
 	}
 
@@ -226,7 +228,12 @@ mod tests {
 	#[test]
 	fn icon_buttons_emit_the_full_invite_url() {
 		let metrics = Metrics::of(Size::new(360.0, 800.0));
-		for provider in [Provider::Zoom, Provider::Meet, Provider::Other] {
+		for provider in [
+			Provider::Zoom,
+			Provider::Meet,
+			Provider::Riverside,
+			Provider::Other,
+		] {
 			let url = "https://us02web.zoom.us/j/123?pwd=abc&authuser=1";
 			let mut ui = iced_test::Simulator::with_size(
 				iced_test::core::Settings::default(),
