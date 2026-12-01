@@ -1235,7 +1235,7 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			card
 		});
 	}
-	body = body.push(
+	body = body.push(planned_slot(state, &block_id, metrics)).push(
 		container(super::controls::section_heading(
 			"Available tasks",
 			None,
@@ -1308,7 +1308,6 @@ pub fn panel<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		.push(
 			container(available_habits(state, block, metrics)).padding(iced::Padding::ZERO.top(12)),
 		)
-		.push(planned_slot(state, &block_id, metrics))
 		.push(column![delete, close].spacing(metrics.spacing));
 	// A release anywhere on the panel assigns the dragged task, including on the
 	// add-task box. A release on a task row is captured first and reorders instead.
@@ -1484,9 +1483,9 @@ fn item_note<'a>(
 	.into()
 }
 
-/// The add-task box below the task lists. Clicking it opens a field that
-/// creates a Google Task in this block. Dropping a task on the box assigns
-/// it without opening the field.
+/// The add-task box directly under the planned tasks. Clicking it opens a
+/// field that creates a Google Task in this block. Dropping a task on the box
+/// assigns it without opening the field.
 fn planned_slot<'a>(state: &'a State, block_id: &str, metrics: &Metrics) -> Element<'a, Message> {
 	let adding = state.task_operations.busy.adding_todo();
 	let open = state.timeblocking.todo_open || adding || state.timeblocking.todo_error.is_some();
