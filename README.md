@@ -2,7 +2,7 @@
 
 Easily manage and track your life with a single app. It is designed to minimize friction and improve life satisfaction.
 
-I really love this app. If you're interested in using it, it requires a [bit of setup](./docs/index.md) and it's only meant to be used with [KDE Plasma Linux](https://kde.org/plasma-desktop) and Android. Also, it's a 150,000 SLOC vibe-coded monstrosity.
+I really love this app. If you're interested in using it, it requires a [bit of setup](./docs/index.md) and it's only meant to be used with [KDE Plasma Linux](https://kde.org/plasma-desktop) and Android. Also, it's a 200,000 SLOC vibe-coded monstrosity.
 
 ## Tour
 
@@ -58,12 +58,11 @@ Of course, there's also week, 2-week, and month views:
 			- Automatic pomodoro timer.
 			- Record distractions into chosen "negative" habits.
 	- **Sleep:**
-		- Special interface for setting sleep times.
-		- Manually track sleep
-		- Automatically track sleep (TODO).
-		- Sleep quality tracking (TODO).
-		- Automatic shutdown (TODO).
-		- Automatically change phone mode like Sleep/DnD etc. (TODO).
+		- Manage planned sleep times like events.
+		- Track time slept per night.
+		- Set DnD-bypassing wake-up alarms with custom sounds.
+		- Track sleep quality (TODO).
+		- Automatically set mode to DnD (TODO).
 - **Capture and manage tasks**:
 	- Manage the same task metadata as Google Tasks, plus projects, tags, priorities, projects, notes, and estimated duration.
 	- Create tasks:
