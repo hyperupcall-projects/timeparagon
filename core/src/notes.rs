@@ -529,6 +529,11 @@ impl Library {
 		notes
 	}
 
+	/// Whether any note is connected to something.
+	pub fn any_linked(&self, link: &Link) -> bool {
+		self.notes.iter().any(|note| note.is_linked(link))
+	}
+
 	/// The notes matching a search of their titles and text, newest first.
 	pub fn search(&self, query: &str) -> Vec<&Note> {
 		let query = query.trim().to_lowercase();

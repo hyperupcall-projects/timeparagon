@@ -662,6 +662,45 @@ textarea {
     text-overflow: ellipsis;
 }
 
+/* An event's words, then its note and location icons at the bottom. Each
+   child is the full width, so whatever the words leave no room for wraps into
+   a second column out of sight instead of crowding them. */
+.event-text {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    overflow: hidden;
+}
+
+.event-text > * {
+    width: 100%;
+}
+
+/* Icons that do not fit across wrap into a second row, also out of sight. */
+.event-marks {
+    flex: none;
+    box-sizing: content-box;
+    height: 12px;
+    margin-top: auto;
+    padding-top: 1px;
+    margin-bottom: 4px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 3px;
+    overflow: hidden;
+    color: var(--ev-time);
+}
+
+.event-mark {
+    flex: none;
+    width: 12px;
+    height: 12px;
+}
+
 .grid-event.block,
 .grid-event.habit {
     padding: 0;

@@ -325,6 +325,17 @@ pub fn former_target_of(event: &Event, settings: &CalendarSettings) -> Option<Li
 	})
 }
 
+/// Whether notes are connected to an event, for the icon on its block.
+pub fn has_notes(library: &Library, event: &Event, settings: &CalendarSettings) -> bool {
+	[
+		target_of(event, settings),
+		former_target_of(event, settings),
+	]
+	.into_iter()
+	.flatten()
+	.any(|link| library.any_linked(&link))
+}
+
 /// What the open note could connect to, from the day on show.
 pub fn candidates(
 	note: &notes::Note,

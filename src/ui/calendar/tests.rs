@@ -1416,6 +1416,8 @@ fn canvas_with_one_block() -> DayCanvas {
 			habit: None,
 			completion: None,
 			sleep_timer: None,
+			note: false,
+			location: false,
 			joined: layout::Joined::default(),
 		}],
 		travel: Vec::new(),
@@ -1608,6 +1610,8 @@ fn the_trips_of_a_day_become_boxes_on_the_events_they_lead_to() {
 		habit: None,
 		completion: None,
 		sleep_timer: None,
+		note: false,
+		location: false,
 		joined: layout::Joined::default(),
 	};
 	let blocks = [at("standup", 540, 570), at("review", 840, 900)];
@@ -1797,6 +1801,8 @@ fn the_cache_key_holds_until_a_traced_detail_changes() {
 		habit: None,
 		completion: None,
 		sleep_timer: None,
+		note: false,
+		location: false,
 		joined: layout::Joined::default(),
 	};
 
@@ -1827,6 +1833,14 @@ fn the_cache_key_holds_until_a_traced_detail_changes() {
 		block("Lunch", "09:00 – 09:30", 1.0),
 		block("Standup", "09:00 – 10:00", 1.0),
 		block("Standup", "09:00 – 09:30", 0.5),
+		Block {
+			note: true,
+			..block("Standup", "09:00 – 09:30", 1.0)
+		},
+		Block {
+			location: true,
+			..block("Standup", "09:00 – 09:30", 1.0)
+		},
 	] {
 		assert_ne!(
 			key,
@@ -3600,4 +3614,96 @@ fn a_scrolling_grid_gives_its_bar_exactly_the_reserved_space() {
 		node.children()[0].size().width,
 		200.0 - GRID_SCROLLBAR_SPACE
 	);
+}
+
+#[test]
+fn notes_and_a_location_are_marked_in_the_bottom_left_corner() {
+	let tall = Rectangle::new(Point::new(100.0, 200.0), Size::new(120.0, 90.0));
+	let text_bottom = tall.y + 35.0;
+
+	// The note comes first, in the corner, and the pin to its right.
+	let slots = mark_slots(tall, text_bottom, false, marks(true, true));
+	assert_eq!(
+		slots.iter().map(|(mark, _)| *mark).collect::<Vec<_>>(),
+		[Mark::Note, Mark::Location]
+	);
+	let (note, pin) = (slots[0].1, slots[1].1);
+	assert_eq!(note.x, tall.x + BLOCK_PADDING);
+	assert!(pin.x > note.x + note.width);
+	assert_eq!(note.y, pin.y);
+	assert!((tall.y + tall.height) - (note.y + note.height) < 6.0);
+
+	// With no note the pin takes the corner itself.
+	let slots = mark_slots(tall, text_bottom, false, marks(false, true));
+	assert_eq!(slots.len(), 1);
+	assert_eq!(slots[0], (Mark::Location, note));
+
+	assert!(mark_slots(tall, text_bottom, false, marks(false, false)).is_empty());
+}
+
+#[test]
+fn block_marks_are_left_out_where_they_do_not_fit() {
+	let block = Rectangle::new(Point::new(0.0, 0.0), Size::new(120.0, 40.0));
+
+	// Below a title and time that fill the block there is no room at all.
+	assert!(mark_slots(block, 35.0, false, marks(true, true)).is_empty());
+
+	// A block wide enough for one icon keeps the note and drops the pin.
+	let narrow = Rectangle {
+		width: BLOCK_PADDING + BLOCK_PADDING_RIGHT + 16.0,
+		..block
+	};
+	let slots = mark_slots(narrow, 10.0, false, marks(true, true));
+	assert_eq!(slots.len(), 1);
+	assert_eq!(slots[0].0, Mark::Note);
+	assert!(slots[0].1.x + slots[0].1.width <= narrow.x + narrow.width);
+
+	// And one narrower still shows neither.
+	let sliver = Rectangle {
+		width: BLOCK_PADDING + 4.0,
+		..block
+	};
+	assert!(mark_slots(sliver, 10.0, false, marks(true, true)).is_empty());
+}
+
+#[test]
+fn a_block_is_marked_when_notes_are_connected_to_its_event() {
+	let mut state = State::blank();
+	let snapshot = calendar::sample_snapshot();
+	let (event, other) = (snapshot.events[0].clone(), snapshot.events[1].clone());
+	state.calendar = calendar::Store::with_snapshot(snapshot);
+	assert!(!has_notes(&state, &event));
+
+	let link = crate::notes::target_of(&state, &event).unwrap();
+	state.notes.library.create("Agenda", vec![link]);
+	assert!(has_notes(&state, &event));
+	assert!(!has_notes(&state, &other));
+}
+
+#[test]
+fn a_block_is_marked_when_its_event_or_task_has_a_location() {
+	use timeparagon_core::places::has_location;
+	let mut state = State::blank();
+	let mut event = calendar::sample_snapshot().events.remove(1);
+	assert!(!has_location(&state.config.travel.places, &event));
+	event.details.location = "  ".into();
+	assert!(!has_location(&state.config.travel.places, &event));
+	event.details.location = "Cafe on Main St".into();
+	assert!(has_location(&state.config.travel.places, &event));
+
+	// A task keeps its place in its metadata, not Google's location text.
+	let mut task = calendar::sample_snapshot().events.remove(1);
+	let place = state
+		.config
+		.travel
+		.add_place("Library", "1 Main St", "m-library", 1.0, 2.0);
+	let mut metadata = crate::timeblocking::Metadata::default();
+	task.details.task_data = Some(crate::task_db::TaskData {
+		id: 7,
+		metadata: metadata.clone(),
+	});
+	assert!(!has_location(&state.config.travel.places, &task));
+	metadata.location = Some(place);
+	task.details.task_data.as_mut().unwrap().metadata = metadata;
+	assert!(has_location(&state.config.travel.places, &task));
 }

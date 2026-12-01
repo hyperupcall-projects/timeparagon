@@ -78,6 +78,7 @@ pub fn Planner(
 	on_block: EventHandler<Event>,
 ) -> Element {
 	let crate::habits::EventNames(names) = use_context();
+	let notes_store = try_use_context::<crate::notes::NotesStore>();
 	let mut count = use_signal(|| 3u8);
 	let mut expanded = use_signal(|| false);
 	// Fewer columns can remove the one holding a range being chosen.
@@ -184,6 +185,10 @@ pub fn Planner(
 		days_count
 	};
 
+	// The notes connected to events, for the icons on their blocks.
+	let notes_read = notes_store.as_ref().map(|store| store.library.read());
+	let no_notes = timeparagon_core::notes::Library::default();
+	let notes_library = notes_read.as_deref().unwrap_or(&no_notes);
 	rsx! {
 		section { class: if full_month { "mobile-planner month-mode" } else { "mobile-planner" }, aria_label: "Planning calendar",
 			div { class: "planner-toolbar",
@@ -293,7 +298,7 @@ pub fn Planner(
 					crate::calendar_gestures::Gestures { context, zoom, on_saved: move |_| revision.set(revision() + 1) }
 				}
 				if let Some(snapshot) = snapshot.as_ref() {
-					{schedule_grid(snapshot, &dates, &settings, time_format, zoom(), shown_count, on_open, on_block, (!search.is_modified()).then(|| config.read().clone()).as_ref(), &search)}
+					{schedule_grid(snapshot, &dates, &settings, crate::Marks { notes: notes_library, places: &config.read().travel.places }, time_format, zoom(), shown_count, on_open, on_block, (!search.is_modified()).then(|| config.read().clone()).as_ref(), &search)}
 				}
 			}
 		}
@@ -305,6 +310,7 @@ fn schedule_grid(
 	snapshot: &Snapshot,
 	dates: &[NaiveDate],
 	settings: &CalendarSettings,
+	marks: crate::Marks,
 	time_format: TimeFormat,
 	zoom: f32,
 	count: u8,
@@ -383,6 +389,7 @@ fn schedule_grid(
 									let is_block = timed.time_block;
 									let is_habit = timed.event.is_habit() && !search.hides_details(&timed.event);
 									let edit_habit = timed.event.clone();
+									let marked = marks.of(&timed.event, settings, search);
 									rsx! {
 										button { key: "{timed.event.id}", class: if is_block { "grid-event block" } else if is_habit { "grid-event habit" } else { "grid-event" }, "data-sending": timed.event.details.sending, disabled: timed.event.details.sending,
 											style: "{crate::event_style(timed, *joined, search)}",
@@ -398,14 +405,14 @@ fn schedule_grid(
 											onclick: move |_| { if is_block || is_habit { on_block.call(opened.clone()); } else { on_open.call(opened.clone()); } },
 											if is_habit {
 												div { class: "block-label", onclick: move |event| { event.stop_propagation(); on_open.call(edit_habit.clone()); },
-													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search)}
+													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
 												}
 											} else if is_block {
 												div { class: "block-label",
-													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search)}
+													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
 												}
 											} else {
-												{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search)}
+												{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
 											}
 											if is_block { span { class: "block-plan", "Plan" } }
 											if is_habit { span { class: "block-plan", "Record" } }
@@ -606,6 +613,10 @@ mod tests {
 			&snapshot,
 			&dates,
 			&settings,
+			crate::Marks {
+				notes: &Default::default(),
+				places: &[],
+			},
 			TimeFormat::TwelveHour,
 			1.0,
 			dates.len() as u8,

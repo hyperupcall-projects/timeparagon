@@ -144,6 +144,9 @@ pub(super) fn day_canvas<'a>(
 				sleep_timer: (!hidden)
 					.then(|| calendar::sleep::timer(event, now))
 					.flatten(),
+				note: !hidden && has_notes(state, event),
+				location: !hidden
+					&& timeparagon_core::places::has_location(&state.config.travel.places, event),
 				joined: layout::Joined::default(),
 				// Planned capacity is independent of standalone task visibility.
 				tasks: if time_block {
@@ -256,6 +259,8 @@ pub(super) fn day_canvas<'a>(
 			habit: None,
 			completion: event_completion(state, &event),
 			sleep_timer: None,
+			note: false,
+			location: false,
 			joined: layout::Joined::default(),
 		})
 	});
@@ -290,6 +295,12 @@ pub(super) fn day_canvas<'a>(
 	.width(Fill)
 	.height(Length::Fixed(height))
 	.into()
+}
+
+/// Whether notes are connected to an event, for the icon on its block. A
+/// habit's events share the habit's notes.
+pub(super) fn has_notes(state: &State, event: &Event) -> bool {
+	crate::notes::target_of(state, event).is_some_and(|link| state.notes.library.any_linked(&link))
 }
 
 /// Minutes in a day, the height of the grid in minutes.

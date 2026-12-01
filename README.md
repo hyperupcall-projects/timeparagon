@@ -58,12 +58,12 @@ Of course, there's also week, 2-week, and month views:
 			- Automatic pomodoro timer.
 			- Record distractions into chosen "negative" habits.
 	- **Sleep:**
-		- Set sleep targets and plan bedtime/wakeup times per-day.
-		- Track expected sleep with actual sleep (TODO).
-			- Automatically test if it is currently sleeping (TODO).
-			- Sleep quality tracking (TODO).
-			- Automatic shutdown (TODO).
-			- Automatically change phone mode like Sleep/DnD etc. (TODO).
+		- Special interface for setting sleep times.
+		- Manually track sleep
+		- Automatically track sleep (TODO).
+		- Sleep quality tracking (TODO).
+		- Automatic shutdown (TODO).
+		- Automatically change phone mode like Sleep/DnD etc. (TODO).
 - **Capture and manage tasks**:
 	- Manage the same task metadata as Google Tasks, plus projects, tags, priorities, projects, notes, and estimated duration.
 	- Create tasks:

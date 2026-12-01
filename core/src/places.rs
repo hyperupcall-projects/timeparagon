@@ -505,6 +505,13 @@ pub fn place_of(
 		.map(|place| place.id)
 }
 
+/// Whether an event or task happens somewhere, for the pin on its block: the
+/// location text Google keeps, or the saved place a task was given.
+pub fn has_location(places: &[Place], event: &Event) -> bool {
+	!event.details.location.trim().is_empty()
+		|| (event.is_task() && place_of(places, &BTreeMap::new(), event).is_some())
+}
+
 /// Whether a location is this place's address, give or take. Only tried once no
 /// place matches outright, as places in one building share an address.
 fn address_matches(place: &Place, text: &str) -> bool {

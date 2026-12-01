@@ -28,6 +28,10 @@ pub(super) struct Block {
 	pub(super) completion: Option<Completion>,
 	/// The Start sleep or Finish sleep button a night offers.
 	pub(super) sleep_timer: Option<calendar::sleep::Timer>,
+	/// Whether notes are connected to it, marked with a page icon.
+	pub(super) note: bool,
+	/// Whether it has a location, marked with a pin icon.
+	pub(super) location: bool,
 	/// The corners that meet a neighbour directly above or below.
 	pub(super) joined: layout::Joined,
 }
@@ -36,6 +40,11 @@ impl Block {
 	/// Its corners: square where it meets a neighbour, rounded elsewhere.
 	fn radius(&self) -> iced::border::Radius {
 		joined_radius(self.joined)
+	}
+
+	/// What its bottom-left icons show: (notes, location).
+	pub(super) fn marked(&self) -> (bool, bool) {
+		(self.note, self.location)
 	}
 
 	/// The Record action replaces the completion checkbox on linked habits.
@@ -905,7 +914,7 @@ impl DayCanvas {
 				label_bounds = label;
 				draw_completion_checkbox(frame, checkbox, completion.completed(), ink, false);
 			}
-			if label_bounds.height >= 14.0 {
+			let text_bottom = if label_bounds.height >= 14.0 {
 				draw_block_label(
 					frame,
 					label_bounds,
@@ -914,8 +923,18 @@ impl DayCanvas {
 					ink,
 					title_size,
 					block.pending,
-				);
-			}
+				)
+			} else {
+				label_bounds.y
+			};
+			draw_marks(
+				frame,
+				label_bounds,
+				text_bottom,
+				self.compact,
+				block.marked(),
+				ink,
+			);
 			if block.time_block {
 				let (_, focus, plan) = block_actions(block_bounds);
 				draw_action(frame, focus, "Focus", ink);
@@ -1287,7 +1306,16 @@ impl DayCanvas {
 
 		// The label shows the time the event will land on, not the one it had.
 		let when = self.range_label(drag.preview_start, drag.preview_end);
-		draw_block_label(frame, bounds, &block.title, &when, ink, title_size, false);
+		let text_bottom =
+			draw_block_label(frame, bounds, &block.title, &when, ink, title_size, false);
+		draw_marks(
+			frame,
+			bounds,
+			text_bottom,
+			self.compact,
+			block.marked(),
+			ink,
+		);
 	}
 
 	/// Which block is under the pointer, and which part of it was grabbed.

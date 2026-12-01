@@ -1,5 +1,6 @@
 //! Google Calendar day view, drawn to resemble the web UI.
 
+mod block_marks;
 mod block_text;
 mod day;
 mod day_canvas;
@@ -22,6 +23,7 @@ mod two_week;
 mod week;
 mod zoom_wheel;
 
+use block_marks::*;
 pub(crate) use block_text::text_width_of;
 use block_text::*;
 pub use day::*;

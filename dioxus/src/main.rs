@@ -609,6 +609,7 @@ fn timeline(
 	model: &DayModel,
 	travel: &[day::TravelBox],
 	settings: &CalendarSettings,
+	marks: Marks,
 	time_format: TimeFormat,
 	open_block: Signal<Option<String>>,
 	editing: Signal<Option<Event>>,
@@ -648,6 +649,7 @@ fn timeline(
 			timed_event_view(
 				timed,
 				joined,
+				marks.of(&timed.event, settings, search),
 				time_format,
 				open_block,
 				editing,
@@ -771,6 +773,7 @@ fn event_label(
 	height: f32,
 	time_format: TimeFormat,
 	search: &Search,
+	(note, location): (bool, bool),
 ) -> Element {
 	let when = event_when(&timed.event, time_format);
 	let fit = text_fit(height, when.lines().count());
@@ -785,14 +788,87 @@ fn event_label(
 		.map(str::to_owned)
 		.collect::<Vec<_>>();
 	rsx! {
-		div {
-			class: "event-title",
-			style: "margin-top:{fit.top}px;-webkit-line-clamp:{fit.title_lines};",
-			"{title}"
+		div { class: "event-text",
+			div {
+				class: "event-title",
+				style: "margin-top:{fit.top}px;-webkit-line-clamp:{fit.title_lines};",
+				"{title}"
+			}
+			for time in times {
+				div { class: "event-time", "{time}" }
+			}
+			if note || location {
+				div { class: "event-marks",
+					if note {
+						{mark_icon("note", NOTE_ICON)}
+					}
+					if location {
+						{mark_icon("location", LOCATION_ICON)}
+					}
+				}
+			}
 		}
-		for time in times {
-			div { class: "event-time", "{time}" }
+	}
+}
+
+/// A page with its corner folded over and two lines of writing.
+const NOTE_ICON: &[&str] = &[
+	"M14.5 2.5H6.5Q4.5 2.5 4.5 4.5V19.5Q4.5 21.5 6.5 21.5H17.5Q19.5 21.5 19.5 19.5V7.5Z",
+	"M14.5 2.5V7.5H19.5",
+	"M8.5 12.5H15.5",
+	"M8.5 16.5H13",
+];
+/// A map pin: a round head narrowing to a point, with a hole.
+const LOCATION_ICON: &[&str] = &[
+	"M12 21.5C8 17.5 4.5 13.5 4.5 9.5A7.5 7.5 0 0 1 19.5 9.5C19.5 13.5 16 17.5 12 21.5Z",
+	"M14.5 9.5A2.5 2.5 0 1 1 9.5 9.5A2.5 2.5 0 1 1 14.5 9.5Z",
+];
+
+/// One of the icons along the bottom of an event.
+fn mark_icon(kind: &'static str, paths: &'static [&'static str]) -> Element {
+	rsx! {
+		svg {
+			class: "event-mark",
+			"data-mark": kind,
+			view_box: "0 0 24 24",
+			fill: "none",
+			stroke: "currentColor",
+			stroke_width: "2",
+			stroke_linecap: "round",
+			stroke_linejoin: "round",
+			"aria-hidden": "true",
+			"focusable": "false",
+			for d in paths {
+				path { d: *d }
+			}
 		}
+	}
+}
+
+/// Where the grid finds what an event's bottom-left icons show: the notes
+/// connected to it and the places tasks are given.
+#[derive(Clone, Copy)]
+pub(crate) struct Marks<'a> {
+	pub notes: &'a timeparagon_core::notes::Library,
+	pub places: &'a [timeparagon_core::places::Place],
+}
+
+impl Marks<'_> {
+	/// Whether an event shows the note icon and the location pin. Hidden
+	/// details hide both.
+	pub(crate) fn of(
+		&self,
+		event: &Event,
+		settings: &CalendarSettings,
+		search: &Search,
+	) -> (bool, bool) {
+		if search.hides_details(event) {
+			return (false, false);
+		}
+		(
+			notes::has_notes(self.notes, event, settings),
+			timeparagon_core::places::has_location(self.places, event),
+		)
 	}
 }
 
@@ -808,6 +884,7 @@ struct SleepTimer {
 fn timed_event_view(
 	timed: &TimedEvent,
 	joined: calendar::layout::Joined,
+	marked: (bool, bool),
 	time_format: TimeFormat,
 	open_block: Signal<Option<String>>,
 	editing: Signal<Option<Event>>,
@@ -834,7 +911,7 @@ fn timed_event_view(
 			&timed.calendar_name
 		}
 	);
-	let label = event_label(timed, height, time_format, search);
+	let label = event_label(timed, height, time_format, search, marked);
 
 	if timed.time_block {
 		let mut open = open_block;
@@ -1549,6 +1626,10 @@ mod sheet_tests {
 				&model,
 				&[],
 				&settings,
+				Marks {
+					notes: &Default::default(),
+					places: &[],
+				},
 				TimeFormat::TwentyFourHour,
 				block,
 				editing,
@@ -1615,6 +1696,71 @@ mod sheet_tests {
 	}
 
 	#[test]
+	fn grid_events_mark_their_notes_and_locations() {
+		fn app() -> Element {
+			let at = |hour: u32| Local.with_ymd_and_hms(2026, 11, 4, hour, 0, 0).unwrap();
+			let event = |id: &str, hour, location: &str| Event {
+				id: id.into(),
+				calendar_id: "work".into(),
+				title: id.into(),
+				start: at(hour),
+				end: at(hour + 2),
+				all_day: false,
+				color: calendar::colors::DEFAULT_EVENT,
+				completed: false,
+				details: calendar::Details {
+					location: location.into(),
+					..Default::default()
+				},
+			};
+			let events = vec![
+				event("both", 1, "Cafe"),
+				event("pin", 4, "Office"),
+				event("plain", 7, ""),
+			];
+			let settings = CalendarSettings::default();
+			let mut library = Library::default();
+			library.create(
+				"Agenda",
+				vec![notes::target_of(&events[0], &settings).unwrap()],
+			);
+			let snapshot = calendar::Snapshot {
+				revision: 0,
+				calendars: vec![],
+				events,
+				day: today(),
+				fetched_at: at(0),
+				notice: None,
+			};
+			let model = day::build_model(&snapshot, &settings);
+			let open = use_signal(|| None::<String>);
+			let editing = use_signal(|| None::<Event>);
+			timeline(
+				&model,
+				&[],
+				&settings,
+				Marks {
+					notes: &library,
+					places: &[],
+				},
+				TimeFormat::TwentyFourHour,
+				open,
+				editing,
+				SleepTimer {
+					busy: false,
+					press: Callback::new(|_| {}),
+				},
+				1.0,
+				&Search::default(),
+			)
+		}
+		let html = render(app);
+		assert_eq!(html.matches("data-mark=\"note\"").count(), 1, "{html}");
+		assert_eq!(html.matches("data-mark=\"location\"").count(), 2, "{html}");
+		assert_eq!(html.matches("class=\"event-marks\"").count(), 2, "{html}");
+	}
+
+	#[test]
 	fn the_calendar_offers_record_for_habits_and_plan_for_time_blocks() {
 		fn app() -> Element {
 			let start = Local.with_ymd_and_hms(2026, 11, 4, 9, 0, 0).unwrap();
@@ -1660,7 +1806,7 @@ mod sheet_tests {
 			};
 			rsx! {
 				for timed in &model.timed {
-					{timed_event_view(timed, Default::default(), TimeFormat::TwelveHour, open, editing, timer, 1.0, &Search::default())}
+					{timed_event_view(timed, Default::default(), (false, false), TimeFormat::TwelveHour, open, editing, timer, 1.0, &Search::default())}
 				}
 			}
 		}

@@ -20,6 +20,8 @@ pub(super) fn fill_glyphs(frame: &mut Frame, text: impl Into<Text>) {
 /// short with an ellipsis when there are more of them than the block has
 /// room for, so a label never reaches past the edge of the event it belongs
 /// to and lands on top of the ones below it.
+///
+/// Returns how far down the block the text reaches, for what is drawn below.
 pub(super) fn draw_block_label(
 	frame: &mut Frame,
 	bounds: Rectangle,
@@ -28,7 +30,7 @@ pub(super) fn draw_block_label(
 	ink: Color,
 	title_size: f32,
 	pending: bool,
-) {
+) -> f32 {
 	let font = crate::ui::controls::pending_font(Font::DEFAULT, pending);
 	let when_size = title_size - 1.0;
 	let title_line = line_height(title_size);
@@ -63,7 +65,13 @@ pub(super) fn draw_block_label(
 
 	// The time sits under the title, so it has to clear however many lines
 	// the title took rather than a fixed one-line offset.
-	let when_top = title_top + lines.len() as f32 * title_line + BLOCK_GAP;
+	let title_bottom = title_top + lines.len() as f32 * title_line;
+	let mut bottom = if lines.is_empty() {
+		bounds.y
+	} else {
+		title_bottom
+	};
+	let when_top = title_bottom + BLOCK_GAP;
 	for (index, line) in when.lines().enumerate() {
 		let top = when_top + index as f32 * when_line;
 		if top + when_line > bounds.y + bounds.height {
@@ -72,6 +80,7 @@ pub(super) fn draw_block_label(
 		let Some(when) = time_label(line, when_size, text_width) else {
 			continue;
 		};
+		bottom = top + when_line;
 		fill_glyphs(
 			frame,
 			Text {
@@ -88,6 +97,8 @@ pub(super) fn draw_block_label(
 			},
 		);
 	}
+
+	bottom
 }
 
 /// The time to write under a title, if there is one that fits.
@@ -328,6 +339,11 @@ pub(super) fn cache_key(
 			.wrapping_add(block.color.a.to_bits() as u64);
 		// An unconfirmed write changes the shade, so it has to retrace too.
 		hash = hash.wrapping_mul(31).wrapping_add(u64::from(block.pending));
+		hash = hash
+			.wrapping_mul(31)
+			.wrapping_add(u64::from(block.note))
+			.wrapping_mul(31)
+			.wrapping_add(u64::from(block.location));
 		hash = hash
 			.wrapping_mul(31)
 			.wrapping_add(u64::from(block.time_block));

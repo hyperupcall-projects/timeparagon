@@ -187,6 +187,7 @@ pub(super) fn DayBody() -> Element {
 		..
 	} = use_context::<DayData>();
 	let settings = config.read().calendar.clone();
+	let notes_store = use_context::<notes::NotesStore>();
 	let snapshot = snapshot_memo();
 	let (model, travel) = display();
 	let time_format = config.read().appearance.time_format;
@@ -231,7 +232,7 @@ pub(super) fn DayBody() -> Element {
 							div { class: "sidebar-scroll", {lists} }
 						}
 					}
-					{timeline(model, &travel, &settings, time_format, selected_block, editing, sleep_timer, calendar_zoom(), &search_state.read())}
+					{timeline(model, &travel, &settings, crate::Marks { notes: &notes_store.library.read(), places: &config.read().travel.places }, time_format, selected_block, editing, sleep_timer, calendar_zoom(), &search_state.read())}
 					if let Some(snapshot) = &snapshot {
 						calendar_gestures::Gestures {
 							context: EditContext::new(&config.read(), snapshot),
