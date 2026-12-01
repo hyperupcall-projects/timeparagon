@@ -334,3 +334,60 @@ fn layout_numbers_can_be_cleared_retyped_and_submitted_with_bounds() {
 	);
 	assert_eq!(state.config.views.margin(), 0.0);
 }
+
+#[test]
+fn a_task_opened_from_the_focus_page_goes_beside_it_and_each_closes_alone() {
+	use timeparagon::app::Pane;
+	for screen in [Screen::Calendar, Screen::Today] {
+		let mut state = state(true, screen);
+		let _ = actions(app::update(
+			&mut state,
+			Message::TimeBlocking(timeblocking::Action::View("standup".into())),
+		));
+		let _ = actions(app::update(&mut state, opening("task:example")));
+		let mut expected = vec![Pane::TimeBlock, Pane::Detail];
+		if state.day_plan_active() {
+			expected.insert(0, Pane::PlanCalendar);
+		}
+		assert_eq!(state.overlay_panes(), expected, "{screen:?}");
+		assert!(state.focus_pane_open());
+		{
+			let mut ui = iced_test::Simulator::with_size(
+				iced_test::core::Settings::default(),
+				Size::new(state.overlay_width(), 800.0),
+				timeparagon::ui::editor_window(&state),
+			);
+			assert!(
+				ui.find("Pomodoro").is_ok(),
+				"focus page shown on {screen:?}"
+			);
+			assert!(ui.find("Complete task").is_ok(), "task shown on {screen:?}");
+			// The panel keeps its own screen rather than being covered.
+			let mut main = iced_test::Simulator::with_size(
+				iced_test::core::Settings::default(),
+				state.main_size,
+				timeparagon::ui::view(&state),
+			);
+			assert!(main.find("Pomodoro").is_err(), "{screen:?}");
+		}
+
+		let _ = actions(app::update(
+			&mut state,
+			Message::TimeBlocking(timeblocking::Action::CloseView),
+		));
+		assert_eq!(state.calendar.open_event.as_deref(), Some("task:example"));
+		assert!(!state.overlay_panes().contains(&Pane::TimeBlock));
+
+		let _ = actions(app::update(
+			&mut state,
+			Message::TimeBlocking(timeblocking::Action::View("standup".into())),
+		));
+		let _ = actions(app::update(&mut state, opening("task:example")));
+		let _ = actions(app::update(
+			&mut state,
+			Message::Event(EventMessage::EventClosed),
+		));
+		assert_eq!(state.timeblocking.focus.as_deref(), Some("standup"));
+		assert!(state.overlay_panes().contains(&Pane::TimeBlock));
+	}
+}

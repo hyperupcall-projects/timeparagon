@@ -1680,7 +1680,7 @@ pub fn backlog<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> 
 
 pub use super::timeblocking_focus::distraction_overlay;
 pub use super::timeblocking_focus::session_editor;
-pub use super::timeblocking_focus::view as focus_overlay;
+pub use super::timeblocking_focus::view as focus_page;
 
 /// Every estimate entry point opens the same app-wide dialog.
 pub(super) fn estimate_button<'a>(

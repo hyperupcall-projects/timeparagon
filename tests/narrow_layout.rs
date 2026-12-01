@@ -2888,11 +2888,21 @@ fn a_task_opened_from_the_focus_view_sits_beside_it_and_closes_first() {
 	assert_eq!(state.calendar.open_event.as_deref(), Some("task:second"));
 	assert!(state.details_pane_open);
 	state.editor_window = Some(editor);
-	for (window, focus_shown) in [(main, true), (editor, false)] {
-		let mut ui = at(Size::new(480.0, 900.0), app::view(&state, window));
+	// The focus page and the task are panes side by side in the floating
+	// editor; the panel keeps showing its own screen.
+	for (window, size, focus_shown) in [
+		(main, Size::new(480.0, 900.0), false),
+		(editor, Size::new(state.overlay_width(), 900.0), true),
+	] {
+		let mut ui = at(size, app::view(&state, window));
 		assert_eq!(
 			ui.find("I got distracted").is_ok(),
 			focus_shown,
+			"{window:?}"
+		);
+		assert_eq!(
+			ui.find("Complete task").is_ok(),
+			window == editor,
 			"{window:?}"
 		);
 	}

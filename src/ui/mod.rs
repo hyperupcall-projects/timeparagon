@@ -165,13 +165,19 @@ pub fn editor_window(state: &State) -> Element<'_, Message> {
 			let metrics = Metrics::of(Size::new(width, size.height));
 			panes = panes.push(container(calendar::view(state, &metrics)).width(width));
 		}
-		if state.timeblocking.block.is_some() {
+		let block_pane = state.timeblocking.block.is_some() || state.focus_pane_open();
+		if block_pane {
 			let width = state.config.views.time_block_width().min(size.width);
 			let metrics = Metrics::of(Size::new(width, size.height));
-			panes = panes.push(container(timeblocking::panel(state, &metrics)).width(width));
+			let pane = if state.timeblocking.block.is_some() {
+				timeblocking::panel(state, &metrics)
+			} else {
+				timeblocking::focus_page(state, &metrics)
+			};
+			panes = panes.push(container(pane).width(width));
 		}
 		if state.calendar_details_open() {
-			let block = if state.timeblocking.block.is_some() {
+			let block = if block_pane {
 				state.config.views.time_block_width()
 			} else {
 				0.0
@@ -237,11 +243,13 @@ fn repeat_preview<'a>(state: &'a State, metrics: &Metrics) -> Option<Element<'a,
 
 /// Keep the dialog list shared so each host renders the same supporting dialogs.
 fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, metrics: &Metrics) {
+	// Where the focus page has a pane of its own it is drawn there instead.
 	// A task opened from the focus view must not end up underneath it.
 	if state.timeblocking.focus.is_some()
+		&& !state.focus_pane_open()
 		&& !(state.editor_window.is_some() && state.calendar_details_open())
 	{
-		layers.push(timeblocking::focus_overlay(state, metrics));
+		layers.push(timeblocking::focus_page(state, metrics));
 	}
 	if state.timeblocking.pending_recurring.is_some() {
 		layers.push(timeblocking::recurring_confirmation(state, metrics));
@@ -445,9 +453,6 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		// Add task creation stays in the sidebar, including its supporting dialogs.
 		if state.editor_window.is_none() || state.inbox.draft.is_some() {
 			push_dialogs(&mut layers, state, &metrics);
-		} else if state.timeblocking.focus.is_some() && state.details_pane_open {
-			// The floating editor is showing a task beside the focus view.
-			layers.push(timeblocking::focus_overlay(state, &metrics));
 		}
 		// The floating task card is drawn last so it is never hidden, and it is
 		// only added while a task is actually in the air.
