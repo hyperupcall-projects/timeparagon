@@ -731,19 +731,16 @@ impl ProjectsSettings {
 		}
 	}
 
-	/// Moves an area one place up or down the list.
-	pub fn shift_area(&mut self, id: u64, up: bool) {
-		let Some(index) = self.areas.iter().position(|area| area.id == id) else {
+	/// Moves an area to where `over` is in the list: after it when moving
+	/// down, before it when moving up.
+	pub fn move_area(&mut self, id: u64, over: u64) {
+		let position = |areas: &[LifeArea], id| areas.iter().position(|area| area.id == id);
+		let (Some(from), Some(to)) = (position(&self.areas, id), position(&self.areas, over))
+		else {
 			return;
 		};
-		let other = if up {
-			index.checked_sub(1)
-		} else {
-			Some(index + 1).filter(|i| *i < self.areas.len())
-		};
-		if let Some(other) = other {
-			self.areas.swap(index, other);
-		}
+		let area = self.areas.remove(from);
+		self.areas.insert(to, area);
 	}
 
 	/// The area holding the goal with this id, with the goal.

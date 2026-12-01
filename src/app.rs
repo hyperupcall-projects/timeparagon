@@ -1815,6 +1815,21 @@ pub fn subscription(state: &State) -> Subscription<Message> {
 		}));
 	}
 
+	// Letting go of a life area card anywhere, even outside the list, ends the
+	// drag.
+	if state.life.dragging.is_some() {
+		subscriptions.push(iced::event::listen_with(|event, status, _window| {
+			(status == iced::event::Status::Ignored
+				&& matches!(
+					event,
+					iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+						iced::mouse::Button::Left
+					))
+				))
+			.then_some(Message::Life(crate::life::Action::DragEnded))
+		}));
+	}
+
 	// While a task is in the air, every move of the pointer is fed back so the
 	// floating card can follow it. It is only listened for during a drag, so
 	// an idle window still costs nothing.

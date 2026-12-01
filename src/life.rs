@@ -120,6 +120,25 @@ pub struct Workspace {
 	/// What is open in the side panel.
 	pub open: Option<Open>,
 	pub review: ReviewDraft,
+	/// The area card being dragged to a new place in the list.
+	pub dragging: Option<AreaDrag>,
+	/// The area card last pressed. It outlives `dragging`, because the global
+	/// release that ends a drag can arrive before the card's own release does.
+	pressed: Option<u64>,
+	/// The area card under the pointer.
+	pub hovered: Option<u64>,
+}
+
+/// An area card being pressed, which is a click until the pointer reaches
+/// another card, and a move in the list from then on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AreaDrag {
+	pub id: u64,
+	/// The card it would be dropped on, taking that card's place.
+	pub over: Option<u64>,
+	/// Whether the pointer has reached another card, so letting go is no
+	/// longer a click.
+	pub moved: bool,
 }
 
 impl std::fmt::Debug for Workspace {
@@ -283,7 +302,17 @@ pub enum Action {
 	/// Go back to what was open before.
 	Back,
 	Close,
-	ShiftArea(u64, bool),
+	/// An area card was pressed, which may start dragging it.
+	AreaPressed(u64),
+	/// The pointer reached an area card.
+	AreaEntered(u64),
+	AreaExited(u64),
+	/// The pointer was let go over an area card.
+	AreaReleased(u64),
+	/// The pointer left the list of areas, so a drag would drop nowhere.
+	AreasExited,
+	/// The pointer was let go anywhere, ending any drag.
+	DragEnded,
 
 	// What is open: an area or a project.
 	Rename(String),
@@ -393,6 +422,15 @@ fn prepare_review(state: &mut State) {
 	};
 }
 
+/// Lets go of a dragged area card where it was last over, if anywhere.
+fn drop_area(state: &mut State, drag: AreaDrag) -> Task<Message> {
+	let Some(over) = drag.over else {
+		return Task::none();
+	};
+	state.config.projects.move_area(drag.id, over);
+	queue_save(state)
+}
+
 pub fn update(state: &mut State, action: Action) -> Task<Message> {
 	state.config.projects.ensure_personal_area();
 	if state.config.projects.migrate_objective_goals() {
@@ -458,10 +496,63 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			Task::none()
 		}
 
-		Action::ShiftArea(id, up) => {
-			state.config.projects.shift_area(id, up);
-			queue_save(state)
+		Action::AreaPressed(id) => {
+			state.life.pressed = Some(id);
+			state.life.dragging = Some(AreaDrag {
+				id,
+				over: None,
+				moved: false,
+			});
+			Task::none()
 		}
+
+		Action::AreaEntered(id) => {
+			state.life.hovered = Some(id);
+			if let Some(drag) = &mut state.life.dragging {
+				if drag.id == id {
+					drag.over = None;
+				} else {
+					drag.over = Some(id);
+					drag.moved = true;
+				}
+			}
+			Task::none()
+		}
+
+		Action::AreaExited(id) => {
+			if state.life.hovered == Some(id) {
+				state.life.hovered = None;
+			}
+			Task::none()
+		}
+
+		Action::AreasExited => {
+			if let Some(drag) = &mut state.life.dragging {
+				drag.over = None;
+			}
+			Task::none()
+		}
+
+		Action::AreaReleased(id) => {
+			let drag = state.life.dragging.take();
+			let pressed = state.life.pressed.take();
+			match drag {
+				Some(drag) if drag.moved => drop_area(state, drag),
+				Some(_) | None if pressed == Some(id) => {
+					open(state, Selection::Area(id), true);
+					Task::none()
+				}
+				_ => Task::none(),
+			}
+		}
+
+		Action::DragEnded => match state.life.dragging.take() {
+			Some(drag) if drag.moved => {
+				state.life.pressed = None;
+				drop_area(state, drag)
+			}
+			_ => Task::none(),
+		},
 
 		Action::Rename(name) => rename(state, name),
 
@@ -1239,8 +1330,63 @@ mod tests {
 		assert_eq!(area.name, "Fitness");
 		assert_eq!(area.color(), Some(red));
 
-		let _ = update(&mut state, Action::ShiftArea(id, true));
+		let _ = update(&mut state, Action::AreaPressed(id));
+		let _ = update(&mut state, Action::AreaEntered(PERSONAL_AREA));
+		let _ = update(&mut state, Action::AreaReleased(PERSONAL_AREA));
 		assert_eq!(state.config.projects.areas[0].id, id);
+	}
+
+	#[test]
+	fn area_cards_are_clicked_open_or_dragged_into_place() {
+		let mut state = state();
+		let health = add(&mut state, "Health");
+		let work = add(&mut state, "Work");
+		let ids = |state: &State| -> Vec<u64> {
+			state
+				.config
+				.projects
+				.areas
+				.iter()
+				.map(|area| area.id)
+				.collect()
+		};
+		assert_eq!(ids(&state), [PERSONAL_AREA, health, work]);
+		let _ = update(&mut state, Action::Close);
+
+		// A press and release on the same card opens it.
+		let _ = update(&mut state, Action::AreaPressed(health));
+		let _ = update(&mut state, Action::DragEnded);
+		let _ = update(&mut state, Action::AreaReleased(health));
+		assert_eq!(open_selection(&state), Some(Selection::Area(health)));
+
+		// Dragged down, it lands after the card it is over.
+		let _ = update(&mut state, Action::AreaPressed(PERSONAL_AREA));
+		let _ = update(&mut state, Action::AreaEntered(health));
+		let _ = update(&mut state, Action::AreaEntered(work));
+		let _ = update(&mut state, Action::DragEnded);
+		let _ = update(&mut state, Action::AreaReleased(work));
+		assert_eq!(ids(&state), [health, work, PERSONAL_AREA]);
+		assert_eq!(open_selection(&state), Some(Selection::Area(health)));
+
+		// Dragged up, before it.
+		let _ = update(&mut state, Action::AreaPressed(PERSONAL_AREA));
+		let _ = update(&mut state, Action::AreaEntered(work));
+		let _ = update(&mut state, Action::AreaReleased(work));
+		assert_eq!(ids(&state), [health, PERSONAL_AREA, work]);
+
+		// Brought back to where it started, or out of the list, it stays put
+		// and does not open.
+		let _ = update(&mut state, Action::AreaPressed(work));
+		let _ = update(&mut state, Action::AreaEntered(health));
+		let _ = update(&mut state, Action::AreaEntered(work));
+		let _ = update(&mut state, Action::AreaReleased(work));
+		let _ = update(&mut state, Action::AreaPressed(work));
+		let _ = update(&mut state, Action::AreaEntered(health));
+		let _ = update(&mut state, Action::AreasExited);
+		let _ = update(&mut state, Action::DragEnded);
+		assert_eq!(ids(&state), [health, PERSONAL_AREA, work]);
+		assert_eq!(open_selection(&state), Some(Selection::Area(health)));
+		assert!(state.life.dragging.is_none());
 	}
 
 	#[test]

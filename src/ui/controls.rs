@@ -663,6 +663,23 @@ pub fn section_heading<'a>(
 	heading
 }
 
+/// A page's title, as [`page_heading`] draws it but without the line under it.
+pub fn page_title<'a>(
+	title: impl Into<String>,
+	count: Option<usize>,
+	metrics: &Metrics,
+) -> iced::widget::Row<'a, Message> {
+	section_heading(
+		title,
+		count,
+		if metrics.breakpoint.is_compact() {
+			16.0
+		} else {
+			21.0
+		},
+	)
+}
+
 pub fn page_heading<'a>(
 	title: impl Into<String>,
 	subtitle: impl Into<String>,
@@ -670,15 +687,7 @@ pub fn page_heading<'a>(
 	metrics: &Metrics,
 ) -> iced::widget::Column<'a, Message> {
 	column![
-		section_heading(
-			title,
-			count,
-			if metrics.breakpoint.is_compact() {
-				16.0
-			} else {
-				21.0
-			}
-		),
+		page_title(title, count, metrics),
 		text(subtitle.into())
 			.size(metrics.label())
 			.style(text::secondary)

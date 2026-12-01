@@ -5,8 +5,8 @@
 
 use chrono::{Datelike, NaiveDate};
 use iced::font::Weight;
-use iced::widget::{Space, button, column, container, progress_bar, row, text};
-use iced::{Alignment, Border, Color, Element, Fill, Font, Length, Theme};
+use iced::widget::{Space, button, column, container, mouse_area, progress_bar, row, text};
+use iced::{Alignment, Border, Color, Element, Fill, Font, Length, Theme, mouse};
 use timeparagon_core::notes::Pastel;
 
 use crate::app::{Message, State};
@@ -488,11 +488,6 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	}
 
 	let page = state.life.page;
-	let subtitle = match page {
-		Page::Areas => "The parts of your life, and how each is going",
-		Page::Timeline => "Objectives by when they are due",
-		Page::Review => "Look back on the week and set up the next",
-	};
 	let tabs = segmented(
 		&Page::ALL,
 		page,
@@ -507,9 +502,9 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		Page::Review => review_page(state, metrics),
 	};
 
-	container(
+	let view = container(
 		column![
-			controls::page_heading("Life", subtitle, None, metrics),
+			controls::page_title("Life", None, metrics),
 			tabs,
 			controls::scrollable(body).width(Fill).height(Fill),
 		]
@@ -518,8 +513,15 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	)
 	.padding(metrics.padding)
 	.width(Fill)
-	.height(Fill)
-	.into()
+	.height(Fill);
+	// A card in the air keeps the closed hand wherever the pointer goes.
+	if state.life.dragging.is_some_and(|drag| drag.moved) {
+		mouse_area(view)
+			.interaction(mouse::Interaction::Grabbing)
+			.into()
+	} else {
+		view.into()
+	}
 }
 
 fn areas_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
@@ -534,32 +536,60 @@ fn areas_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let add = button(text("Add area").size(size).center())
 		.on_press(msg(Action::Add))
 		.style(controls::primary);
-	let mut page = column![].spacing(metrics.spacing).width(Fill);
-
+	// The gap a dragged card would be dropped into, counted from the gap
+	// above the first card: below the card it is over when moving down,
+	// above it when moving up.
+	let drop_gap = state.life.dragging.and_then(|drag| {
+		let index = |id| projects.areas.iter().position(|area| area.id == id);
+		let (from, to) = (index(drag.id)?, index(drag.over?)?);
+		Some(if from < to { to + 1 } else { to })
+	});
 	let count = projects.areas.len();
-	for (index, area) in projects.areas.iter().enumerate() {
-		let card = area_card(state, area, metrics);
-		let shift = |glyph: &'static str, up: bool, enabled: bool| {
-			button(text(glyph).size(size))
-				.padding([0, 6])
-				.on_press_maybe(enabled.then(|| msg(Action::ShiftArea(area.id, up))))
-				.style(controls::ghost)
+	// The gaps between the cards hold the line showing where a drop lands, so
+	// it appears without moving anything.
+	let slot = |index: usize| {
+		let height = if index == 0 || index == count {
+			4.0
+		} else {
+			metrics.spacing
 		};
-		page = page.push(
-			row![
-				card,
-				column![
-					shift("↑", true, index > 0),
-					shift("↓", false, index + 1 < count)
-				]
-				.spacing(2),
-			]
-			.spacing(4)
-			.align_y(Alignment::Center),
-		);
+		let mut slot = container(Space::new())
+			.width(Fill)
+			.height(Length::Fixed(height))
+			.center_y(Length::Fixed(height));
+		if drop_gap == Some(index) {
+			slot = container(
+				container(Space::new())
+					.width(Fill)
+					.height(Length::Fixed(3.0))
+					.style(|theme: &Theme| container::Style {
+						background: Some(theme.extended_palette().primary.base.color.into()),
+						border: Border {
+							radius: 2.0.into(),
+							..Border::default()
+						},
+						..container::Style::default()
+					}),
+			)
+			.width(Fill)
+			.height(Length::Fixed(height))
+			.center_y(Length::Fixed(height));
+		}
+		slot
+	};
+	let mut list = column![].width(Fill);
+	for (index, area) in projects.areas.iter().enumerate() {
+		list = list.push(slot(index));
+		list = list.push(area_card(state, area, metrics));
 	}
+	list = list.push(slot(count));
 
-	page = page.push(row![input, add].spacing(6).align_y(Alignment::Center));
+	let mut page = column![
+		mouse_area(list).on_exit(msg(Action::AreasExited)),
+		row![input, add].spacing(6).align_y(Alignment::Center),
+	]
+	.spacing(metrics.spacing)
+	.width(Fill);
 	if let Some(error) = &state.life.add_error {
 		page = page.push(text(error).size(size).style(text::danger));
 	}
@@ -575,6 +605,11 @@ fn area_card<'a>(state: &'a State, area: &'a LifeArea, metrics: &Metrics) -> Ele
 		.open
 		.as_ref()
 		.is_some_and(|open| open.selection == Selection::Area(area.id));
+	let drag = state.life.dragging;
+	let lifted = drag.is_some_and(|drag| drag.id == area.id);
+	// Pressed and not yet moved, it is still a click.
+	let pressing = lifted && drag.is_some_and(|drag| !drag.moved);
+	let hovered = drag.is_none() && state.life.hovered == Some(area.id);
 	let project_count = projects
 		.items
 		.iter()
@@ -626,14 +661,43 @@ fn area_card<'a>(state: &'a State, area: &'a LifeArea, metrics: &Metrics) -> Ele
 		.size(size - 2.0),
 	);
 
-	button(content)
-		.on_press(open_msg(Selection::Area(area.id)))
+	// The card is pressed, dragged and clicked through the area around it, so
+	// it is a button only for its looks.
+	let card = button(content)
 		.padding([10, 12])
 		.width(Fill)
-		.style(if selected {
-			controls::subtle_primary
+		.style(move |theme: &Theme, _| {
+			let status = if pressing {
+				button::Status::Pressed
+			} else if hovered {
+				button::Status::Hovered
+			} else {
+				button::Status::Active
+			};
+			let mut style = if selected {
+				controls::subtle_primary(theme, status)
+			} else {
+				controls::secondary(theme, status)
+			};
+			if lifted && !pressing {
+				style.border.color = theme.extended_palette().primary.base.color;
+				style.border.width = 1.5;
+				style.background = style
+					.background
+					.map(|background| background.scale_alpha(0.6));
+				style.text_color = style.text_color.scale_alpha(0.6);
+			}
+			style
+		});
+	mouse_area(card)
+		.on_press(msg(Action::AreaPressed(area.id)))
+		.on_release(msg(Action::AreaReleased(area.id)))
+		.on_enter(msg(Action::AreaEntered(area.id)))
+		.on_exit(msg(Action::AreaExited(area.id)))
+		.interaction(if drag.is_some_and(|drag| drag.moved) {
+			mouse::Interaction::Grabbing
 		} else {
-			controls::secondary
+			mouse::Interaction::Pointer
 		})
 		.into()
 }
