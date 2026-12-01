@@ -258,10 +258,10 @@ fn use_alarm_device_info() -> Signal<crate::reminders::DeviceInfo> {
 		loop {
 			crate::reminders::request_device_info();
 			tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-			if let Some(found) = crate::reminders::device_info() {
-				if found != *info.peek() {
-					info.set(found);
-				}
+			if let Some(found) = crate::reminders::device_info()
+				&& found != *info.peek()
+			{
+				info.set(found);
 			}
 		}
 	});

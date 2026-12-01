@@ -310,15 +310,17 @@ mod tests {
 
 	#[test]
 	fn calendar_defaults_count_toward_the_google_reminder_limit() {
-		let mut options = EventOptions::default();
-		options.default_reminders = (0..5)
-			.map(|minutes| Reminder {
-				method: Method::Notification,
-				minutes,
-				unit: Unit::Minutes,
-				input: None,
-			})
-			.collect();
+		let mut options = EventOptions {
+			default_reminders: (0..5)
+				.map(|minutes| Reminder {
+					method: Method::Notification,
+					minutes,
+					unit: Unit::Minutes,
+					input: None,
+				})
+				.collect(),
+			..Default::default()
+		};
 		assert!(!options.can_add_notification());
 		options.update(Action::Add);
 		assert!(options.additional_reminders().is_empty());
