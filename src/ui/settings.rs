@@ -867,11 +867,15 @@ fn sleep<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	for day in settings.first_day_of_week.weekdays() {
 		let times = settings.sleep_schedule[day.num_days_from_monday() as usize];
 		let time_field = |label: &'static str, bedtime: bool, value: chrono::NaiveTime| {
+			let key = format!("sleep-schedule:{day}:{label}");
+			let open = crate::ui::controls::clock_state(state, &key);
 			column![
 				crate::ui::controls::field_label(label, metrics.label()),
-				crate::ui::controls::time(
+				crate::ui::controls::clock(
 					time_format,
 					&value.format("%H:%M").to_string(),
+					key,
+					open,
 					true,
 					metrics.label(),
 					move |value| Message::Settings(SettingsMessage::SleepTimeChanged(

@@ -357,11 +357,13 @@ fn open(state: &mut State, id: u64) {
 		time_text: alarm.at.format("%H:%M").to_string(),
 		time_error: None,
 	});
+	state.clock_open = None;
 	state.clear_calendar_overlays();
 }
 
 /// Puts the popup away, writing any edit that was still waiting.
 fn close_editor(state: &mut State) -> Task<Message> {
+	state.clock_open = None;
 	state.alarms.editor = None;
 
 	if state.alarms.dirty {

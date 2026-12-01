@@ -97,6 +97,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				.map(|end| end.with_timezone(&Local).format("%H:%M").to_string())
 				.unwrap_or_default();
 			state.work_tracking.session_error = None;
+			state.clock_open = None;
 			state.work_tracking.session_edit = Some(index);
 			iced::widget::operation::focus(iced::widget::Id::new("work-session-start"))
 		}
@@ -167,17 +168,20 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			};
 			session.started_at = start.with_timezone(&chrono::Utc);
 			session.stopped_at = end.map(|end| end.with_timezone(&chrono::Utc));
+			state.clock_open = None;
 			state.work_tracking.session_edit = None;
 			state.work_tracking.session_error = None;
 			state.work_tracking.work_now = Some(crate::clock::utc_now());
 			crate::app::queue_save(state)
 		}
 		Action::CloseSession => {
+			state.clock_open = None;
 			state.work_tracking.session_edit = None;
 			state.work_tracking.session_error = None;
 			Task::none()
 		}
 		Action::DeleteSession => {
+			state.clock_open = None;
 			let Some(index) = state.work_tracking.session_edit.take() else {
 				return Task::none();
 			};

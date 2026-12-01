@@ -1110,9 +1110,13 @@ fn actual_sleep<'a>(
 		_ => "Not recorded yet. Use Go to bed at bedtime, or enter the times.".to_owned(),
 	};
 	let field = |label: &'static str, value: &'a str, change: fn(String) -> SettingsMessage| {
-		let mut controls = row![crate::ui::controls::time(
+		let key = format!("{}:{label}", draft.id);
+		let open = crate::ui::controls::clock_state(state, &key);
+		let mut controls = row![crate::ui::controls::clock(
 			format,
 			value,
+			key,
+			open,
 			!draft.saving,
 			metrics.label(),
 			move |v0| Message::Settings(change(v0)),

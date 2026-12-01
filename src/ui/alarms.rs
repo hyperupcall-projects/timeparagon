@@ -123,11 +123,15 @@ pub fn editor_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Me
 	]
 	.spacing(2.0);
 
+	let key = format!("alarm:{}:time", alarm.id);
+	let open = super::controls::clock_state(state, &key);
 	let mut when = column![field(
 		"Time",
-		container(super::controls::time(
+		container(super::controls::clock(
 			state.config.appearance.time_format,
 			&editor.time_text,
+			key,
+			open,
 			true,
 			metrics.label(),
 			|time| edit(Edit::Time(time))

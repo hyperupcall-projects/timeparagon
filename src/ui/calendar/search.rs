@@ -57,11 +57,14 @@ fn toggle_row<'a>(
 fn time_field<'a>(state: &State, metrics: &Metrics) -> Element<'a, Message> {
 	let time = state.calendar.search.time;
 	let value = time.map(|time| time.format("%H:%M").to_string());
+	let key = "calendar-search:time";
 	let mut field = column![
 		field_title("Time of day", metrics),
-		crate::ui::controls::time(
+		crate::ui::controls::clock(
 			state.config.appearance.time_format,
 			value.as_deref().unwrap_or_default(),
+			key.into(),
+			crate::ui::controls::clock_state(state, key),
 			true,
 			metrics.label(),
 			|value| message(Action::Time(value)),

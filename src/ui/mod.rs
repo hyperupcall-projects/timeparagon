@@ -294,6 +294,7 @@ fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, me
 			metrics,
 			state.config.appearance.time_format,
 			state.config.calendar.first_day_of_week,
+			controls::clock_state(state, "date-picker:time"),
 		));
 	}
 	if state.inbox.voice.debug_open {
@@ -340,6 +341,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 					&metrics,
 					state.config.appearance.time_format,
 					state.config.calendar.first_day_of_week,
+					controls::clock_state(state, "date-picker:time"),
 				));
 			}
 			if state.inbox.voice.debug_open {

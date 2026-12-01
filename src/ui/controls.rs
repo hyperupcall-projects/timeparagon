@@ -129,11 +129,15 @@ pub enum Action {
 pub fn update(state: &mut State, action: Action) -> iced::Task<Message> {
 	match action {
 		Action::Open(p) => {
+			state.clock_open = None;
 			state.picker = Some(p);
 			// Blur the underlying editor so its caret cannot consume calendar keys.
 			return iced::widget::operation::focus(iced::widget::Id::new("calendar-picker-focus"));
 		}
-		Action::Close => state.picker = None,
+		Action::Close => {
+			state.clock_open = None;
+			state.picker = None;
+		}
 		Action::Move(days) => {
 			if let Some(p) = &mut state.picker
 				&& let Some(day) = p.focus.checked_add_signed(chrono::Duration::days(days))
@@ -171,6 +175,7 @@ pub fn update(state: &mut State, action: Action) -> iced::Task<Message> {
 		}
 		Action::ClockMinutes(minutes) => state.clock_minutes = minutes,
 		Action::ToggleTime => {
+			state.clock_open = None;
 			if let Some(p) = &mut state.picker {
 				p.time = if p.time.is_some() {
 					None
@@ -185,12 +190,14 @@ pub fn update(state: &mut State, action: Action) -> iced::Task<Message> {
 			}
 		}
 		Action::Select(day) => {
+			state.clock_open = None;
 			if let Some(p) = state.picker.take() {
 				let value = p.selected_value(day);
 				return iced::Task::done((p.change)(value));
 			}
 		}
 		Action::Clear => {
+			state.clock_open = None;
 			if let Some(p) = state.picker.take() {
 				return iced::Task::done((p.change)(String::new()));
 			}
@@ -365,96 +372,6 @@ pub fn date_chip<'a>(
 	.on_press_maybe(enabled.then(|| open_picker(value, optional, false, change)))
 }
 
-/// Separate hour and minute columns, retaining minute precision.
-pub fn time<'a>(
-	time_format: TimeFormat,
-	value: &str,
-	enabled: bool,
-	size: f32,
-	change: impl Fn(String) -> Message + Clone + 'a,
-) -> Element<'a, Message> {
-	let parsed = NaiveTime::parse_from_str(value, "%H:%M").ok();
-	let hour_label = move |h: u32| {
-		if time_format.is_24_hour() {
-			format!("{h:02}")
-		} else {
-			((h + 11) % 12 + 1).to_string()
-		}
-	};
-	let hour = parsed.map(|t| hour_label(t.hour()));
-	let minute = parsed.map(|t| format!("{:02}", t.minute()));
-	let h = parsed.map(|t| t.hour()).unwrap_or(9);
-	let m = parsed.map(|t| t.minute()).unwrap_or(0);
-	let c = change.clone();
-	let period_change = change.clone();
-	let hours = pick_list(
-		if time_format.is_24_hour() {
-			(0..24).map(hour_label).collect::<Vec<_>>()
-		} else {
-			(1..=12).map(|h| h.to_string()).collect::<Vec<_>>()
-		},
-		hour,
-		move |v| {
-			if enabled {
-				let selected = v.parse::<u32>().unwrap_or(h);
-				let hour = if time_format.is_24_hour() {
-					selected
-				} else {
-					selected % 12 + (h / 12) * 12
-				};
-				c(format!("{hour:02}:{m:02}"))
-			} else {
-				Message::Ignored
-			}
-		},
-	)
-	.placeholder("HH")
-	.text_size(size)
-	.padding([7, 8])
-	.width(Fill);
-	let minutes = pick_list(
-		(0..60).map(|n| format!("{n:02}")).collect::<Vec<_>>(),
-		minute,
-		move |v| {
-			if enabled {
-				change(format!("{h:02}:{v}"))
-			} else {
-				Message::Ignored
-			}
-		},
-	)
-	.placeholder("MM")
-	.text_size(size)
-	.padding([7, 8])
-	.width(Fill);
-	let compact = time_format.is_compact();
-	let periods = if compact { ["a", "p"] } else { ["AM", "PM"] };
-	let mut fields = row![hours, text(":").size(size), minutes]
-		.spacing(3)
-		.align_y(iced::Center);
-	if !time_format.is_24_hour() {
-		fields = fields.push(
-			pick_list(
-				periods.to_vec(),
-				parsed.map(|t| periods[usize::from(t.hour() >= 12)]),
-				move |period| {
-					if enabled {
-						let hour = h % 12 + if period == periods[1] { 12 } else { 0 };
-						period_change(format!("{hour:02}:{m:02}"))
-					} else {
-						Message::Ignored
-					}
-				},
-			)
-			.placeholder(if compact { "a/p" } else { "AM/PM" })
-			.text_size(size)
-			.padding([7, 8])
-			.width(Fill),
-		);
-	}
-	fields.into()
-}
-
 /// The period names a 12-hour clock shows, morning first.
 fn periods(time_format: TimeFormat) -> [&'static str; 2] {
 	if time_format.is_compact() {
@@ -528,6 +445,7 @@ pub fn overlay<'a>(
 	metrics: &Metrics,
 	time_format: TimeFormat,
 	first_day: FirstDayOfWeek,
+	clock_open: Option<bool>,
 ) -> Element<'a, Message> {
 	let size = metrics.label();
 	let selected = p
@@ -656,9 +574,11 @@ pub fn overlay<'a>(
 			.on_press(msg(Action::ToggleTime)),
 		);
 		if let Some(t) = p.time {
-			body = body.push(time(
+			body = body.push(clock(
 				time_format,
 				&t.format("%H:%M").to_string(),
+				"date-picker:time".into(),
+				clock_open,
 				true,
 				size,
 				|v| msg(Action::Time(v)),

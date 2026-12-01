@@ -760,6 +760,19 @@ pub fn session_editor<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Me
 	let Some(session) = state.config.task_work.sessions.get(index) else {
 		return Space::new().width(0.0).height(0.0).into();
 	};
+	let clock = |end: &str, value: &str, change: fn(String) -> crate::focus::Action| {
+		let key = format!("work-session:{index}:{end}");
+		let open = super::controls::clock_state(state, &key);
+		super::controls::clock(
+			state.config.appearance.time_format,
+			value,
+			key,
+			open,
+			true,
+			metrics.label(),
+			move |value| msg(change(value)),
+		)
+	};
 	let width = metrics.size.width * 0.9;
 	let date = state
 		.work_tracking
@@ -781,25 +794,21 @@ pub fn session_editor<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Me
 		row![
 			column![
 				text("Start").size(12).style(text::secondary),
-				super::controls::time(
-					state.config.appearance.time_format,
+				clock(
+					"start",
 					&state.work_tracking.session_start,
-					true,
-					metrics.label(),
-					|value| msg(crate::focus::Action::SessionStart(value))
+					crate::focus::Action::SessionStart,
 				),
 			]
 			.spacing(3)
 			.width(Fill),
 			column![
 				text("End").size(12).style(text::secondary),
-				container(super::controls::time(
-					state.config.appearance.time_format,
+				clock(
+					"end",
 					&state.work_tracking.session_end,
-					true,
-					metrics.label(),
-					|value| msg(crate::focus::Action::SessionEnd(value))
-				)),
+					crate::focus::Action::SessionEnd,
+				),
 			]
 			.spacing(3)
 			.width(Fill),
