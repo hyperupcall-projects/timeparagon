@@ -334,30 +334,50 @@ object Reminders {
      * Writes `reminder-device.json`: whether notifications are allowed, and the
      * device's own notification sounds for the sound picker.
      */
-    fun writeDeviceInfo(context: Context) {
+    @Synchronized fun writeDeviceInfo(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val sounds = JSONArray()
         runCatching {
             val ringtones = RingtoneManager(context)
             ringtones.setType(RingtoneManager.TYPE_NOTIFICATION)
-            val cursor = ringtones.cursor
-            val seen = HashSet<String>()
-            while (cursor.moveToNext()) {
-                val uri = ringtones.getRingtoneUri(cursor.position)?.toString() ?: continue
-                if (!seen.add(uri)) continue
-                sounds.put(
-                    JSONObject()
-                        .put("name", cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX))
-                        .put("uri", uri),
-                )
+            ringtones.cursor.use { cursor ->
+                val seen = HashSet<String>()
+                while (cursor.moveToNext()) {
+                    val uri = ringtones.getRingtoneUri(cursor.position)?.toString() ?: continue
+                    if (!seen.add(uri)) continue
+                    sounds.put(
+                        JSONObject()
+                            .put("name", cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX))
+                            .put("uri", uri),
+                    )
+                }
             }
         }.onFailure { Log.w(TAG, "Could not list the notification sounds", it) }
         val json = JSONObject()
             .put("notifications_enabled", manager.areNotificationsEnabled())
+            .put("exact_alarms_enabled", dev.kofler.timeparagon.sleepalarms.SleepAlarms.exactAllowed(context))
+            .put("alarm_channel_enabled", Build.VERSION.SDK_INT < 26 ||
+                manager.getNotificationChannel(dev.kofler.timeparagon.sleepalarms.SleepAlarms.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
+            .put("alarm_sounds", alarmSounds(context))
             .put("sounds", sounds)
         val target = File(context.filesDir, "reminder-device.json")
         val temporary = File(context.filesDir, "reminder-device.json.tmp")
         temporary.writeText(json.toString())
         temporary.renameTo(target)
+    }
+
+    private fun alarmSounds(context: Context): JSONArray {
+        val sounds = JSONArray()
+        runCatching {
+            val ringtones = RingtoneManager(context)
+            ringtones.setType(RingtoneManager.TYPE_ALARM)
+            ringtones.cursor.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val uri = ringtones.getRingtoneUri(cursor.position)?.toString() ?: continue
+                    sounds.put(JSONObject().put("name", cursor.getString(RingtoneManager.TITLE_COLUMN_INDEX)).put("uri", uri))
+                }
+            }
+        }.onFailure { Log.w(TAG, "Could not list alarm sounds", it) }
+        return sounds
     }
 }

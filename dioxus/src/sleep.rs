@@ -47,6 +47,7 @@ pub fn press(
 	let timer = sleep::timer(&event, now).ok_or("This night's sleep timer is not available now")?;
 	sleep::apply_timer(&mut event, timer, now)?;
 	let saved = sleep::save(settings, event, false)?;
+	crate::reminders::republish(&crate::day::load_config());
 	match timer {
 		sleep::Timer::Start => show_running(&saved, format),
 		sleep::Timer::Finish => show_finished(&saved, format),

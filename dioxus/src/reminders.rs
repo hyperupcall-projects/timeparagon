@@ -40,7 +40,7 @@ struct CategoryPlan {
 }
 
 #[derive(Debug, Serialize)]
-struct SoundPlan {
+pub(crate) struct SoundPlan {
 	/// Changes whenever the sound does; part of the channel id.
 	key: String,
 	/// `default`, `silent`, `tone` or `device`.
@@ -61,7 +61,7 @@ struct Item {
 	at: i64,
 }
 
-fn sound_plan(sound: &Sound) -> SoundPlan {
+pub(crate) fn sound_plan(sound: &Sound) -> SoundPlan {
 	let (kind, resource, uri) = match sound {
 		Sound::Default => ("default", String::new(), String::new()),
 		Sound::Silent => ("silent", String::new(), String::new()),
@@ -187,6 +187,7 @@ fn files_dir() -> Option<std::path::PathBuf> {
 /// it reads the database, so call it off the UI thread.
 #[cfg(target_os = "android")]
 pub fn publish(config: &Config) {
+	crate::sleep_alarms::publish(config);
 	use std::sync::atomic::{AtomicBool, Ordering};
 	use timeparagon_core::fsutil::{Kind, write_atomic};
 
@@ -242,7 +243,7 @@ const PERMISSION_ACTIVITY: &str = "dev.kofler.timeparagon.reminders.PermissionAc
 /// activities. Only framework classes are looked up, because this runs on
 /// threads whose class loader cannot see the app's.
 #[cfg(target_os = "android")]
-fn send(action: Option<&str>, extras: &[(&str, &str)], activity_class: Option<&str>) {
+pub(crate) fn send(action: Option<&str>, extras: &[(&str, &str)], activity_class: Option<&str>) {
 	use jni::{JValue, jni_sig, jni_str, objects::JObject};
 
 	let context = ndk_context::android_context();
@@ -341,7 +342,7 @@ fn test(category: Category) {
 
 /// Asks for the device's notification sounds and permission state, which
 /// arrive in `reminder-device.json`.
-fn request_device_info() {
+pub(crate) fn request_device_info() {
 	#[cfg(target_os = "android")]
 	broadcast(ACTION_DEVICE_INFO, None);
 }
@@ -355,18 +356,21 @@ pub fn request_permission() {
 /// What the device told us about itself.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
-struct DeviceInfo {
-	notifications_enabled: Option<bool>,
+pub(crate) struct DeviceInfo {
+	pub notifications_enabled: Option<bool>,
+	pub exact_alarms_enabled: Option<bool>,
+	pub alarm_channel_enabled: Option<bool>,
+	pub alarm_sounds: Vec<DeviceSound>,
 	sounds: Vec<DeviceSound>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-struct DeviceSound {
-	name: String,
-	uri: String,
+pub(crate) struct DeviceSound {
+	pub name: String,
+	pub uri: String,
 }
 
-fn device_info() -> Option<DeviceInfo> {
+pub(crate) fn device_info() -> Option<DeviceInfo> {
 	#[cfg(target_os = "android")]
 	{
 		let path = files_dir()?.join("reminder-device.json");

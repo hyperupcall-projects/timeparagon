@@ -171,6 +171,12 @@ On Android 12 only, also allow **Alarms & reminders** for TimeParagon in the sam
 
 Reminder settings are under **Settings → Reminders**.
 
+**Sleep alarm access** on this page offers notification and exact-alarm access
+for ringing wake-up alarms. Press **Allow sleep alarms** and accept the Android
+prompts. You can revisit this under **Settings → Sleep Alarms**, between Sleep
+and Travel. See [Sleep Alarms](sleep-alarms.md) for sounds, per-alarm volumes,
+background delivery and the custom alarm-screen investigation.
+
 ## When you are done
 
 Your day loads from Google, and habits, goals and settings arrive from your other devices through database sync; the first sync can take a minute. Every setting here can be changed later in **Settings**. On Android, long-press the home screen and add the **TimeParagon** widget to see the day at a glance.

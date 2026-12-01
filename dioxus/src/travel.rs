@@ -935,3 +935,26 @@ mod tests {
 		assert!(!html.contains("→ "));
 	}
 }
+
+/// Travel's shared API token can also be changed directly on the phone.
+#[component]
+pub fn TravelSettings(mut config: Signal<Config>) -> Element {
+	let mut token = use_signal(|| config.peek().travel.api_key.clone());
+	let mut error = use_signal(|| None::<String>);
+	rsx! {
+		h3 { class: "settings-heading", "Travel" }
+		form { class: "client-form settings-form", onsubmit: move |event| {
+			event.prevent_default();
+			match saved_config::save_mapbox_token(&token()) {
+				Ok(()) => { config.set(day::load_config()); error.set(None); }
+				Err(message) => error.set(Some(message.to_string())),
+			}
+		},
+			label { r#for: "travel-api-token", "Mapbox access token" }
+			input { id: "travel-api-token", class: "client-input", r#type: "password", autocomplete: "off", value: "{token}", oninput: move |event| token.set(event.value()) }
+			p { class: "hint", "Used for places and travel times. Saved places and connections are in More → Travel." }
+			if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
+			button { class: "btn", r#type: "submit", disabled: token() == config.read().travel.api_key, "Save travel settings" }
+		}
+	}
+}

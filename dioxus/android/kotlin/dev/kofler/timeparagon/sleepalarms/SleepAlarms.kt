@@ -1,0 +1,141 @@
+package dev.kofler.timeparagon.sleepalarms
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import org.json.JSONObject
+import java.io.File
+import java.util.Calendar
+
+/** Native recurrence is independent of the app, jobs and network access. */
+object SleepAlarms {
+    const val SYNC = "dev.kofler.timeparagon.sleepalarms.SYNC"
+    const val FIRE = "dev.kofler.timeparagon.sleepalarms.FIRE"
+    const val TEST = "dev.kofler.timeparagon.sleepalarms.TEST"
+    const val STOP = "dev.kofler.timeparagon.sleepalarms.STOP"
+    const val CHANNEL = "sleep_alarms_v1"
+    private const val PREFS = "sleep-alarms"
+    private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+    fun load(context: Context): JSONObject? = runCatching {
+        JSONObject(File(context.filesDir, "sleep-alarms.json").readText())
+    }.getOrNull()
+
+    fun exactAllowed(context: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
+        context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL, "Sleep Alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Ringing wake-up alarms; volume is set for each alarm in TimeParagon"
+                    setSound(null, null) // The service plays each sound at its own volume.
+                },
+            )
+        }
+    }
+
+    private fun pending(context: Context, id: String, date: String = "", at: Long = 0): PendingIntent =
+        PendingIntent.getBroadcast(context, 0,
+            Intent(context, SleepAlarmReceiver::class.java).setAction(FIRE)
+                .setData(Uri.fromParts("timeparagon-sleep-alarm", id, null))
+                .putExtra("id", id).putExtra("date", date).putExtra("at", at), FLAGS)
+
+    internal fun next(plan: JSONObject, alarm: JSONObject, now: Long, fired: Set<String>): Pair<String, Long>? {
+        val weekly = plan.getJSONArray("weekly")
+        val changes = plan.getJSONArray("changes")
+        val overrides = plan.getJSONArray("overrides")
+        return SleepAlarmSchedule.next(
+            alarm.getString("id"), alarm.optInt("offset_minutes"),
+            (0 until weekly.length()).map { weekly.getInt(it) },
+            (0 until changes.length()).map { changes.getJSONObject(it).let { c ->
+                WakeChange(c.getString("from"), c.getInt("weekday"), c.getInt("previous"), c.getInt("minute"))
+            } },
+            (0 until overrides.length()).map { overrides.getJSONObject(it).let { o ->
+                WakeOverride(o.getString("date"), o.getLong("at"), o.optBoolean("finished"))
+            } }, now, fired,
+        )
+    }
+
+    /** Only one upcoming occurrence per rule is armed, then advanced on fire. */
+    @Synchronized fun sync(context: Context) {
+        ensureChannel(context)
+        val manager = context.getSystemService(AlarmManager::class.java)
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        for (id in prefs.getStringSet("scheduled", emptySet()).orEmpty()) {
+            val old = pending(context, id)
+            manager.cancel(old); old.cancel()
+        }
+        prefs.edit().remove("scheduled").apply()
+        val plan = load(context) ?: return
+        if (!exactAllowed(context)) return // Never silently substitute an inexact wake-up alarm.
+        val now = System.currentTimeMillis()
+        val cutoff = Calendar.getInstance().apply { add(Calendar.DATE, -3) }.let { SleepAlarmSchedule.date(it) }
+        val fired = prefs.getStringSet("fired", emptySet()).orEmpty()
+            .filterTo(HashSet()) { it.substringAfter(':') >= cutoff }
+        val scheduled = HashSet<String>()
+        val rules = plan.getJSONArray("alarms")
+        for (i in 0 until rules.length()) {
+            val alarm = rules.getJSONObject(i)
+            if (!alarm.getBoolean("enabled")) continue
+            val (date, at) = next(plan, alarm, now - 5 * 60_000L, fired) ?: continue
+            val id = alarm.getString("id")
+            val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: continue
+            val show = PendingIntent.getActivity(context, 0, launch, FLAGS)
+            try {
+                manager.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pending(context, id, date, at))
+                scheduled += id
+            } catch (error: SecurityException) { Log.w("SleepAlarms", "Exact alarm access was revoked", error) }
+        }
+        prefs.edit().putStringSet("scheduled", scheduled).putStringSet("fired", fired).apply()
+    }
+
+    @Synchronized fun fire(context: Context, intent: Intent, test: Boolean = false) {
+        val plan = load(context) ?: return
+        val id = intent.getStringExtra("id") ?: return
+        val rules = plan.getJSONArray("alarms")
+        val alarm = (0 until rules.length()).map { rules.getJSONObject(it) }.firstOrNull { it.getString("id") == id } ?: return
+        if (!test && !alarm.getBoolean("enabled")) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val key = "$id:${intent.getStringExtra("date")}"
+        if (!test) {
+            val at = intent.getLongExtra("at", 0)
+            val fired = prefs.getStringSet("fired", emptySet()).orEmpty()
+            // Recompute against the latest plan: a queued alarm edited or
+            // cancelled just before delivery must not ring at its old time.
+            val expected = next(plan, alarm, at - 1, fired)
+            if (expected == null || expected.first != intent.getStringExtra("date") || expected.second != at ||
+                System.currentTimeMillis() - at > 5 * 60_000L) { sync(context); return }
+            prefs.edit().putStringSet("fired", fired + key).commit()
+            sync(context)
+        }
+        if (!context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) return
+        val service = Intent(context, SleepAlarmService::class.java)
+            .putExtra("alarm", alarm.toString()).putExtra("test", test)
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service) else context.startService(service)
+    }
+}
+
+class SleepAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        Thread {
+            try {
+                when (intent.action) {
+                    SleepAlarms.FIRE -> SleepAlarms.fire(context, intent)
+                    SleepAlarms.TEST -> SleepAlarms.fire(context, intent, true)
+                    SleepAlarms.STOP -> context.stopService(Intent(context, SleepAlarmService::class.java))
+                    else -> SleepAlarms.sync(context)
+                }
+            } catch (error: Exception) { Log.e("SleepAlarms", "Could not handle alarm", error) }
+            finally { pending.finish() }
+        }.start()
+    }
+}

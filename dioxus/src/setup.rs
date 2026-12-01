@@ -606,6 +606,8 @@ pub fn SetupFlow(on_finish: EventHandler<()>) -> Element {
 					"Allow notifications"
 				}
 			}
+			h3 { "Sleep alarm access" }
+			crate::sleep_alarms::Permissions {}
 		},
 		Step::Done => rsx! {
 			p { "TimeParagon is now ready! You have completed setup." }

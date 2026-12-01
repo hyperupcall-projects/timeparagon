@@ -4993,3 +4993,19 @@ textarea {
     text-align: start;
     overflow-wrap: anywhere;
 }
+
+.sleep-alarm-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    margin-block: 14px;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+}
+.sleep-alarm-heading { display: flex; align-items: center; gap: 12px; }
+.sleep-alarm-heading .source-row { flex: 1; min-width: 0; }
+.sleep-alarm-timing { display: flex; gap: 10px; }
+.sleep-alarm-timing select { flex: 1; min-width: 0; }
+.sleep-alarm-timing input { width: 90px; }
+.sleep-alarm-card input[type="range"] { width: 100%; min-height: 40px; }

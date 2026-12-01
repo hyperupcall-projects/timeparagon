@@ -1,0 +1,124 @@
+package dev.kofler.timeparagon.sleepalarms
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
+import dev.kofler.timeparagon.R
+import org.json.JSONObject
+
+/** Per-player gain leaves the device's global alarm volume unchanged. */
+class SleepAlarmService : Service() {
+    private val players = mutableMapOf<String, MediaPlayer>()
+    private val deadlines = mutableMapOf<String, Long>()
+    private val handler = Handler(Looper.getMainLooper())
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var focus: AudioFocusRequest? = null
+    private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || intent.action == STOP) { stopSelf(); return START_NOT_STICKY }
+        SleepAlarms.ensureChannel(this)
+        val stop = PendingIntent.getService(this, 0,
+            Intent(this, SleepAlarmService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, SleepAlarms.CHANNEL)
+            else @Suppress("DEPRECATION") Notification.Builder(this).setPriority(Notification.PRIORITY_MAX)
+        builder.setSmallIcon(R.drawable.timeparagon_reminder)
+            .setContentTitle(if (intent.getBooleanExtra("test", false)) "Test sleep alarm" else "Wake up")
+            .setContentText("Sleep alarm is ringing. Tap Stop to silence all ringing sleep alarms.")
+            .setCategory(Notification.CATEGORY_ALARM).setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+        launch?.let { builder.setContentIntent(PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)) }
+        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        startForeground(7402, builder.build())
+        if (wakeLock == null) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "timeparagon:sleep-alarm")
+                .apply { acquire(10 * 60_000L) }
+            val audio = getSystemService(AudioManager::class.java)
+            if (Build.VERSION.SDK_INT >= 26) {
+                focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attributes).setOnAudioFocusChangeListener { }.build()
+                audio.requestAudioFocus(focus!!)
+            }
+        }
+        val alarm = runCatching { JSONObject(intent.getStringExtra("alarm").orEmpty()) }.getOrNull()
+        if (alarm != null) {
+            val id = alarm.getString("id") + if (intent.getBooleanExtra("test", false)) ":test" else ""
+            play(alarm, id)
+            val duration = if (intent.getBooleanExtra("test", false)) 10_000L else 10 * 60_000L
+            val deadline = android.os.SystemClock.uptimeMillis() + duration
+            deadlines[id] = deadline
+            wakeLock?.let { if (it.isHeld) it.release(); it.acquire(10 * 60_000L) }
+            handler.postDelayed({
+                if (deadlines[id] == deadline) {
+                    deadlines.remove(id)
+                    players.remove(id)?.release()
+                    if (deadlines.isEmpty()) stopSelf()
+                }
+            }, duration)
+        } else { stopSelf() }
+        return START_NOT_STICKY
+    }
+
+    private fun play(alarm: JSONObject, id: String) {
+        players.remove(id)?.release()
+        val sound = alarm.getJSONObject("sound")
+        if (sound.getString("kind") == "silent") return
+        val fallback = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        val uri = when (sound.getString("kind")) {
+            "tone" -> Uri.parse("android.resource://$packageName/raw/${sound.getString("resource")}")
+            "device" -> Uri.parse(sound.getString("uri"))
+            else -> fallback
+        }
+        fun prepare(uri: Uri): MediaPlayer? {
+            val player = MediaPlayer()
+            return try {
+                player.setAudioAttributes(attributes)
+                player.setDataSource(this, uri)
+                val gain = alarm.optInt("volume", 80).coerceIn(0, 100) / 100f
+                player.setVolume(gain, gain)
+                player.isLooping = true
+                player.setOnErrorListener { failed, _, _ ->
+                    if (players[id] === failed) players.remove(id)
+                    failed.release()
+                    true
+                }
+                player.prepare(); player.start(); player
+            } catch (error: Exception) {
+                Log.w("SleepAlarms", "Could not play alarm sound", error)
+                player.release(); null
+            }
+        }
+        (prepare(uri) ?: if (uri != fallback) prepare(fallback) else null)?.let { players[id] = it }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        deadlines.clear()
+        players.values.forEach { it.release() }; players.clear()
+        wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null
+        if (Build.VERSION.SDK_INT >= 26) focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+
+    companion object { const val STOP = "dev.kofler.timeparagon.sleepalarms.STOP" }
+}

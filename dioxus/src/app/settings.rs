@@ -254,6 +254,12 @@ pub(super) fn SettingsPage() -> Element {
 				section { class: "settings-section", aria_label: "Sleep",
 					sleep::SleepSettings { config }
 				}
+				section { class: "settings-section", aria_label: "Sleep Alarms",
+					crate::sleep_alarms::SleepAlarms { config }
+				}
+				section { class: "settings-section", aria_label: "Travel",
+					crate::travel::TravelSettings { config }
+				}
 				section { class: "settings-section", aria_label: "AI",
 					ai_input::ModelSettings { config }
 				}
@@ -598,6 +604,8 @@ mod tests {
 			"Notes",
 			"Google Calendar",
 			"Sleep",
+			"Sleep Alarms",
+			"Travel",
 			"AI",
 			"Application",
 		] {

@@ -209,6 +209,7 @@ pub(super) fn PollLocalChanges() -> Element {
 			}
 			if moved(|c| c.calendar) {
 				local_edits.set(local_edits() + 1);
+				reminders::republish(&config.peek());
 			}
 			if let Some(nearby) = nearby {
 				match nearby {

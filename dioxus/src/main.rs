@@ -30,6 +30,7 @@ mod scratch;
 mod search;
 mod setup;
 mod sleep;
+mod sleep_alarms;
 mod style;
 mod time_span;
 mod travel;
