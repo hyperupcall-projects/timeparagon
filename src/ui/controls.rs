@@ -1094,6 +1094,30 @@ pub fn input_style(
 	}
 }
 
+/// A title typed in place, which looks like the heading it becomes: no edge
+/// or fill until it is pointed at, as a title that is clicked to edit takes on
+/// [`ghost`]'s, and the field's own edge while typing.
+pub fn title_input_style(
+	theme: &Theme,
+	status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+	use iced::widget::text_input::Status;
+	let palette = theme.extended_palette();
+	let mut style = input_style(theme, status);
+	match status {
+		Status::Active | Status::Disabled => {
+			style.background = Color::TRANSPARENT.into();
+			style.border.color = Color::TRANSPARENT;
+		}
+		Status::Hovered => {
+			style.background = palette.background.weaker.color.into();
+			style.border.color = palette.background.neutral.color;
+		}
+		Status::Focused { .. } => {}
+	}
+	style
+}
+
 pub fn editor_style(
 	theme: &Theme,
 	status: iced::widget::text_editor::Status,

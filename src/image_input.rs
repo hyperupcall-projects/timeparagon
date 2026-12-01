@@ -12,10 +12,7 @@ use std::process::{Command, Stdio};
 
 #[derive(Default)]
 pub struct Session {
-	/// The picture sources, while they are offered.
-	pub menu: bool,
-	/// The box for typing or pasting text to read events from, while it is open.
-	pub text_open: bool,
+	/// The text to read events from, typed or pasted in.
 	pub text: text_editor::Content,
 	/// A picture or text is being read: `reading` says which.
 	pub busy: bool,
@@ -48,10 +45,7 @@ pub enum Source {
 }
 #[derive(Debug, Clone)]
 pub enum Action {
-	Menu,
 	Import(Source),
-	/// Open or close the text box.
-	TextMenu,
 	TextEdit(text_editor::Action),
 	/// Read the events out of the text box.
 	ImportText,
@@ -85,7 +79,7 @@ pub(crate) fn stash(state: &mut State) {
 		*slot = draft;
 	}
 }
-fn select(state: &mut State, i: usize) {
+pub(crate) fn select(state: &mut State, i: usize) {
 	stash(state);
 	if i >= state.inbox.image.events.len() {
 		return;
@@ -151,7 +145,6 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 							// The text has become the proposals to review.
 							if origin == Origin::Text {
 								state.inbox.image.text = text_editor::Content::new();
-								state.inbox.image.text_open = false;
 							}
 							stash(state);
 							let first = state.inbox.image.events.len();
@@ -166,22 +159,11 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			}
 		}
 		_ if locked(state) => {}
-		Action::Menu => {
-			state.inbox.image.menu = !state.inbox.image.menu;
-			state.inbox.image.text_open = false;
-		}
 		Action::Import(source) => {
 			let id = begin(state, Origin::Picture);
 			let settings = state.config.voice.clone();
 			return blocking::run(move || import(source, &settings).map_err(|e| e.to_string()))
 				.map(move |r| msg(Action::Loaded(id, r)));
-		}
-		Action::TextMenu => {
-			state.inbox.image.text_open = !state.inbox.image.text_open;
-			state.inbox.image.menu = false;
-			if state.inbox.image.text_open {
-				return iced::widget::operation::focus(iced::widget::Id::new(TEXT_FIELD));
-			}
 		}
 		Action::TextEdit(action) => state.inbox.image.text.perform(action),
 		Action::ImportText => {
@@ -226,7 +208,6 @@ fn begin(state: &mut State, origin: Origin) -> u64 {
 	static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 	let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 	let session = &mut state.inbox.image;
-	session.menu = false;
 	session.error = None;
 	session.busy = true;
 	session.reading = origin;
@@ -234,67 +215,98 @@ fn begin(state: &mut State, origin: Origin) -> u64 {
 	id
 }
 const TEXT_FIELD: &str = "text-import-field";
-/// Sits beside the microphone, and opens the box for text to read events from.
-pub fn text_button(state: &State) -> Element<'_, Message> {
-	let control = iced::widget::button(iced::widget::canvas(Lines).width(24).height(24))
-		.padding(8)
-		.style(if state.inbox.image.text_open {
-			crate::ui::controls::primary
-		} else {
-			crate::ui::controls::secondary
-		})
-		.on_press_maybe((!locked(state)).then_some(msg(Action::TextMenu)));
-	iced::widget::tooltip(
-		iced::widget::container(control).id("text-import"),
-		"Import events from text",
-		iced::widget::tooltip::Position::Bottom,
-	)
-	.into()
+/// Puts the cursor in the box for text to read events from.
+pub(crate) fn focus_text() -> Task<Message> {
+	iced::widget::operation::focus(iced::widget::Id::new(TEXT_FIELD))
 }
-pub fn input_button(state: &State) -> Element<'_, Message> {
-	let control = iced::widget::button(iced::widget::canvas(Picture).width(24).height(24))
-		.padding(8)
-		.style(crate::ui::controls::secondary)
-		.on_press_maybe((!locked(state)).then_some(msg(Action::Menu)));
-	iced::widget::tooltip(
-		iced::widget::container(control).id("image-import"),
-		"Import events from a picture",
-		iced::widget::tooltip::Position::Bottom,
-	)
-	.into()
+
+/// A page of text, drawn `size` pixels square.
+pub fn text_icon<'a>(size: f32) -> Element<'a, Message> {
+	iced::widget::canvas(Lines).width(size).height(size).into()
 }
-pub fn sources(state: &State) -> Element<'_, Message> {
-	let mut body = column![].spacing(4);
-	if state.inbox.image.menu {
-		body = body
-			.push(
-				row![
-					button("Take picture").on_press(msg(Action::Import(Source::Camera))),
-					button("Paste image").on_press(msg(Action::Import(Source::Clipboard))),
-				]
-				.spacing(4),
-			)
-			.push(button("Choose image file…").on_press(msg(Action::Import(Source::File))));
-	}
-	if state.inbox.image.text_open {
-		let session = &state.inbox.image;
-		let mut editor = crate::ui::controls::text_editor(&session.text)
-			.id(iced::widget::Id::new(TEXT_FIELD))
-			.placeholder("Paste an email, message or schedule…")
-			.height(120);
-		if !locked(state) {
-			editor = editor.on_action(|a| msg(Action::TextEdit(a)));
+
+/// A picture, drawn `size` pixels square.
+pub fn picture_icon<'a>(size: f32) -> Element<'a, Message> {
+	iced::widget::canvas(Picture)
+		.width(size)
+		.height(size)
+		.into()
+}
+
+/// A button with an icon before its label.
+fn source_button<'a>(
+	icon: Element<'a, Message>,
+	label: &'a str,
+	on_press: Option<Message>,
+) -> iced::widget::Button<'a, Message> {
+	button(
+		row![icon, text(label).size(14)]
+			.spacing(8)
+			.align_y(iced::Center),
+	)
+	.padding([8, 14])
+	.style(crate::ui::controls::secondary)
+	.on_press_maybe(on_press)
+}
+
+/// The controls for reading events in the way `capture` names: the box for
+/// text, or the buttons that take or fetch a picture. What they find is
+/// listed by [`review`].
+pub fn panel(state: &State, capture: inbox::Capture) -> Element<'_, Message> {
+	let ready = !locked(state);
+	let mut body = column![].spacing(6);
+	match capture {
+		inbox::Capture::Text => {
+			let session = &state.inbox.image;
+			let mut editor = crate::ui::controls::text_editor(&session.text)
+				.id(iced::widget::Id::new(TEXT_FIELD))
+				.placeholder("Paste an email, message or schedule…")
+				.height(120);
+			if ready {
+				editor = editor.on_action(|a| msg(Action::TextEdit(a)));
+			}
+			let filled = !session.text.text().trim().is_empty();
+			body = body.push(editor).push(
+				button("Find events")
+					.style(crate::ui::controls::primary)
+					.on_press_maybe((ready && filled).then_some(msg(Action::ImportText))),
+			);
 		}
-		let ready = !locked(state) && !session.text.text().trim().is_empty();
-		body = body.push(editor).push(
-			row![
-				button("Find events").on_press_maybe(ready.then_some(msg(Action::ImportText))),
-				button("Close")
-					.style(crate::ui::controls::secondary)
-					.on_press_maybe((!locked(state)).then_some(msg(Action::TextMenu))),
-			]
-			.spacing(4),
-		);
+		inbox::Capture::Picture => {
+			body = body.push(
+				iced::widget::container(source_button(
+					picture_icon(24.0),
+					"Take picture",
+					ready.then_some(msg(Action::Import(Source::Camera))),
+				))
+				.id("image-import"),
+			);
+		}
+		inbox::Capture::Upload => {
+			body = body
+				.push(
+					row![
+						source_button(
+							picture_icon(24.0),
+							"Choose file…",
+							ready.then_some(msg(Action::Import(Source::File))),
+						),
+						source_button(
+							picture_icon(24.0),
+							"Paste screenshot",
+							ready.then_some(msg(Action::Import(Source::Clipboard))),
+						),
+					]
+					.spacing(6)
+					.wrap(),
+				)
+				.push(
+					text("A screenshot or picture: PNG, JPEG or WebP, up to 20 MB.")
+						.size(12)
+						.style(text::secondary),
+				);
+		}
+		inbox::Capture::Manual | inbox::Capture::Voice => {}
 	}
 	if state.inbox.image.busy {
 		body = body.push(
@@ -303,6 +315,12 @@ pub fn sources(state: &State) -> Element<'_, Message> {
 				Origin::Text => "Reading text…",
 			})
 			.size(12),
+		);
+	} else if state.inbox.image.events.is_empty() {
+		body = body.push(
+			text("Each event found is listed below to review and add one at a time.")
+				.size(12)
+				.style(text::secondary),
 		);
 	}
 	if let Some(e) = &state.inbox.image.error {
@@ -371,6 +389,8 @@ impl iced::widget::canvas::Program<Message> for Lines {
 		use iced::Point;
 		use iced::widget::canvas::{Frame, Path, Stroke};
 		let mut f = Frame::new(renderer, bounds.size());
+		// Drawn on a 24-pixel grid, then scaled to the space given.
+		f.scale(bounds.width / 24.0);
 		let stroke = Stroke::default()
 			.with_color(theme.palette().text)
 			.with_width(1.6);
@@ -408,6 +428,7 @@ impl iced::widget::canvas::Program<Message> for Picture {
 	) -> Vec<iced::widget::canvas::Geometry> {
 		use iced::widget::canvas::{Frame, Path, Stroke};
 		let mut f = Frame::new(renderer, bounds.size());
+		f.scale(bounds.width / 24.0);
 		let stroke = Stroke::default()
 			.with_color(theme.palette().text)
 			.with_width(1.6);
@@ -648,48 +669,47 @@ mod tests {
 		assert!(s.inbox.image.events.is_empty());
 	}
 	#[test]
-	fn image_button_matches_the_mic_and_opens_sources() {
-		use iced::{
-			Size,
-			widget::{Id, text_input},
-		};
+	fn each_capture_offers_its_own_sources() {
+		use iced::Size;
 		use iced_test::{Simulator, core::Settings};
 		let mut s = State::blank();
 		let _ = inbox::update(&mut s, inbox::Action::NewTask);
-		for width in [180., 420.] {
-			let mut ui = Simulator::with_size(
+		fn view(s: &State, capture: inbox::Capture) -> Simulator<'_, Message> {
+			Simulator::with_size(
 				Settings::default(),
-				Size::new(width, 240.),
-				crate::voice::input(&s, text_input("Title", "").into()),
-			);
-			let mic = ui.find(Id::from("voice-record")).unwrap().bounds();
-			let words = ui.find(Id::from("text-import")).unwrap().bounds();
-			let picture = ui.find(Id::from("image-import")).unwrap().bounds();
-			assert!(words.x >= mic.x + mic.width);
-			assert!(picture.x >= words.x + words.width);
-			assert_eq!(mic.size(), words.size());
-			assert_eq!(mic.size(), picture.size());
-			assert!(picture.x + picture.width <= width);
-			ui.click(Id::from("image-import")).unwrap();
-			assert!(
-				ui.into_messages()
-					.any(|m| matches!(m, Message::Inbox(inbox::Action::Image(Action::Menu))))
-			);
+				Size::new(420., 300.),
+				panel(s, capture),
+			)
 		}
-		let _ = update(&mut s, Action::Menu);
-		let mut ui = Simulator::with_size(Settings::default(), Size::new(420., 240.), sources(&s));
-		assert!(ui.find("Take picture").is_ok());
-		assert!(ui.find("Paste image").is_ok());
-		assert!(ui.find("Choose image file…").is_ok());
+		let mut ui = view(&s, inbox::Capture::Picture);
+		ui.click("Take picture").unwrap();
+		assert!(ui.into_messages().any(|m| matches!(
+			m,
+			Message::Inbox(inbox::Action::Image(Action::Import(Source::Camera)))
+		)));
+		let mut ui = view(&s, inbox::Capture::Upload);
+		assert!(ui.find("Take picture").is_err());
+		ui.click("Paste screenshot").unwrap();
+		ui.click("Choose file…").unwrap();
+		let messages: Vec<_> = ui.into_messages().collect();
+		assert!(messages.iter().any(|m| matches!(
+			m,
+			Message::Inbox(inbox::Action::Image(Action::Import(Source::Clipboard)))
+		)));
+		assert!(messages.iter().any(|m| matches!(
+			m,
+			Message::Inbox(inbox::Action::Image(Action::Import(Source::File)))
+		)));
+		let mut ui = view(&s, inbox::Capture::Text);
+		assert!(ui.find("Find events").is_ok());
+		assert!(ui.find("Take picture").is_err());
 	}
 	#[test]
 	fn text_is_read_into_proposals_and_the_box_closes() {
 		use std::sync::Arc;
 		let mut s = State::blank();
 		let _ = inbox::update(&mut s, inbox::Action::NewTask);
-		let _ = update(&mut s, Action::Menu);
-		let _ = update(&mut s, Action::TextMenu);
-		assert!(s.inbox.image.text_open && !s.inbox.image.menu);
+		let _ = inbox::update(&mut s, inbox::Action::Capture(inbox::Capture::Text));
 		// Nothing to read yet.
 		let _ = update(&mut s, Action::ImportText);
 		assert!(!s.inbox.image.busy);
@@ -704,8 +724,11 @@ mod tests {
 		assert!(s.inbox.image.busy);
 		assert_eq!(s.inbox.image.reading, Origin::Text);
 		// The form is locked while the text is read.
-		let _ = update(&mut s, Action::TextMenu);
-		assert!(s.inbox.image.text_open);
+		let _ = inbox::update(&mut s, inbox::Action::Capture(inbox::Capture::Manual));
+		assert_eq!(
+			s.inbox.draft.as_ref().unwrap().capture,
+			inbox::Capture::Text
+		);
 		let id = s.inbox.image.generation;
 		let _ = update(&mut s, Action::Loaded(id, Ok(Some(vec![]))));
 		assert!(s.inbox.image.error.as_deref().unwrap().contains("text"));
@@ -719,7 +742,6 @@ mod tests {
 			Action::Loaded(id, Ok(Some(vec![found("Dentist"), talk]))),
 		);
 		assert!(!s.inbox.image.busy && s.inbox.image.error.is_none());
-		assert!(!s.inbox.image.text_open);
 		assert!(s.inbox.image.text.text().trim().is_empty());
 		assert_eq!(s.inbox.image.events.len(), 2);
 		assert_eq!(s.calendar.edit_draft.as_ref().unwrap().title, "Dentist");
@@ -735,12 +757,18 @@ mod tests {
 		use iced_test::{Simulator, core::Settings};
 		let mut s = State::blank();
 		let _ = inbox::update(&mut s, inbox::Action::NewTask);
-		let _ = update(&mut s, Action::TextMenu);
-		let mut ui = Simulator::with_size(Settings::default(), Size::new(420., 300.), sources(&s));
+		fn text(s: &State) -> Simulator<'_, Message> {
+			Simulator::with_size(
+				Settings::default(),
+				Size::new(420., 300.),
+				panel(s, inbox::Capture::Text),
+			)
+		}
+		let mut ui = text(&s);
 		ui.click("Find events").unwrap();
 		assert!(ui.into_messages().next().is_none());
 		s.inbox.image.text = text_editor::Content::with_text("Lunch with Sam tomorrow at noon");
-		let mut ui = Simulator::with_size(Settings::default(), Size::new(420., 300.), sources(&s));
+		let mut ui = text(&s);
 		ui.click("Find events").unwrap();
 		assert!(
 			ui.into_messages()

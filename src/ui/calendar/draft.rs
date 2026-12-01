@@ -4,37 +4,27 @@
 use super::*;
 use iced::widget::column;
 
-/// What a new item of `kind` is called at the top of its form.
-pub(crate) fn draft_heading(kind: calendar::DraftKind) -> &'static str {
-	match kind {
-		calendar::DraftKind::Task => "New task",
-		calendar::DraftKind::TimeBlock => "New time block",
-		calendar::DraftKind::Habit => "New habit",
-		calendar::DraftKind::Sleep => "New sleep",
-		calendar::DraftKind::Event => "New event",
-	}
-}
+/// The bold of a title, which a new item's is typed in.
+pub(crate) const CREATION_TITLE_FONT: iced::Font = iced::Font {
+	weight: iced::font::Weight::Bold,
+	..iced::Font::DEFAULT
+};
 
-/// A title laid out as the creation form lays out every type's, so switching
-/// types keeps it in place.
-pub(crate) fn creation_title<'a>(
-	state: &'a State,
-	input: iced::widget::TextInput<'a, Message>,
+/// The title of an item being created, typed straight into what looks like
+/// its heading. Every type's sits in the same place, so switching types keeps
+/// it there.
+pub(crate) fn creation_title_input<'a>(
+	placeholder: &str,
+	value: &str,
 	metrics: &Metrics,
-) -> Element<'a, Message> {
-	column![
-		crate::ui::controls::field_label("Title", metrics.label()),
-		row![
-			input.id(iced::widget::Id::new(crate::inbox::TITLE_FIELD)),
-			crate::image_input::text_button(state),
-			crate::image_input::input_button(state)
-		]
-		.spacing(6)
-		.align_y(Alignment::Center),
-		crate::image_input::sources(state)
-	]
-	.spacing(6)
-	.into()
+) -> iced::widget::TextInput<'a, Message> {
+	crate::ui::controls::text_input(placeholder, value)
+		.id(iced::widget::Id::new(crate::inbox::TITLE_FIELD))
+		.size(metrics.label() + 6.0)
+		.padding([4, 6])
+		.font(CREATION_TITLE_FONT)
+		.style(crate::ui::controls::title_input_style)
+		.width(Fill)
 }
 
 /// Only the title and type chooser float over the selected calendar range.

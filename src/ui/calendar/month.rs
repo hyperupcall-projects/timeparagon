@@ -688,6 +688,35 @@ pub(crate) fn titled<'a>(
 		.into()
 }
 
+/// An item being created, titled as [`titled`] titles one that exists: its
+/// kind chip pinned to the right opens `color_menu`. The chip takes the color
+/// chosen so far, `color_input`, before the kind's own.
+pub(crate) fn creation_titled<'a>(
+	state: &State,
+	event: &Event,
+	title: impl Into<Element<'a, Message>>,
+	color_input: &str,
+	color_menu: Element<'a, Message>,
+	metrics: &Metrics,
+) -> Element<'a, Message> {
+	let (kind, kind_color) = event_kind(state, event);
+	let color = calendar::colors::resolve(color_input).unwrap_or(kind_color);
+	let chip = color_chip(
+		kind,
+		color,
+		state.color_menu.as_deref() == Some(event.id.as_str()),
+		Message::EventEdit(EventEditMessage::ColorMenuToggled(event.id.clone())),
+		Message::EventEdit(EventEditMessage::ColorMenuClosed),
+		color_menu,
+		metrics,
+	);
+	row![container(title).width(Fill), chip]
+		.spacing(8)
+		.align_y(Alignment::Center)
+		.width(Fill)
+		.into()
+}
+
 /// A timed event in a month cell: its start time and title, edged in its
 /// color.
 fn timed_chip<'a>(state: &State, event: &Event, metrics: &Metrics) -> Element<'a, Message> {

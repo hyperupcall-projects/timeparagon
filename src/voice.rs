@@ -608,34 +608,56 @@ pub fn debug_overlay<'a>(
 #[cfg(test)]
 use timeparagon_core::ai_input::voice::validate_patch;
 
-pub fn input<'a>(
-	state: &'a State,
-	title: iced::Element<'a, Message>,
-) -> iced::Element<'a, Message> {
+/// A microphone drawn `size` pixels square.
+pub fn microphone_icon<'a>(size: f32) -> iced::Element<'a, Message> {
+	iced::widget::canvas(Microphone)
+		.width(size)
+		.height(size)
+		.into()
+}
+
+/// The "Record voice" panel of the creation form: one button that starts and
+/// finishes a recording, which a model then reads into the task below.
+pub fn panel(state: &State) -> iced::Element<'_, Message> {
 	use iced::widget::{button, column, row, text};
 	let voice = &state.inbox.voice;
 	let recording = voice.recording();
 	let level = voice.level;
-	let mut mic = button(iced::widget::canvas(Microphone).width(24).height(24))
-		.padding(8)
-		.style(move |theme: &iced::Theme, status| {
-			let mut style = crate::ui::controls::secondary(theme, status);
-			if recording && level > 0.0 {
-				let base = match style.background {
-					Some(iced::Background::Color(color)) => color,
-					_ => theme.extended_palette().background.weakest.color,
-				};
-				style.background = Some(
-					iced::Color::from_rgb(
-						base.r + (1.0 - base.r) * level * 0.5,
-						base.g + (1.0 - base.g) * level * 0.5,
-						base.b + (1.0 - base.b) * level * 0.5,
-					)
-					.into(),
-				);
-			}
-			style
-		});
+	let label = if recording {
+		"Finish recording"
+	} else if voice.active() {
+		"Recording…"
+	} else {
+		"Start recording"
+	};
+	let mut mic = button(
+		row![microphone_icon(24.0), text(label).size(14)]
+			.spacing(8)
+			.align_y(iced::Center),
+	)
+	.padding([8, 14])
+	.style(move |theme: &iced::Theme, status| {
+		let mut style = if recording {
+			crate::ui::controls::primary(theme, status)
+		} else {
+			crate::ui::controls::secondary(theme, status)
+		};
+		if recording && level > 0.0 {
+			let base = match style.background {
+				Some(iced::Background::Color(color)) => color,
+				_ => theme.extended_palette().background.weakest.color,
+			};
+			style.background = Some(
+				iced::Color::from_rgb(
+					base.r + (1.0 - base.r) * level * 0.5,
+					base.g + (1.0 - base.g) * level * 0.5,
+					base.b + (1.0 - base.b) * level * 0.5,
+				)
+				.into(),
+			);
+		}
+		style
+	});
 	if (!voice.active() || recording)
 		&& !state.inbox.image.busy
 		&& state
@@ -646,18 +668,7 @@ pub fn input<'a>(
 	{
 		mic = mic.on_press(msg(Action::Toggle));
 	}
-	let mut content = column![
-		row![
-			title,
-			iced::widget::container(mic).id("voice-record"),
-			crate::image_input::text_button(state),
-			crate::image_input::input_button(state)
-		]
-		.spacing(6)
-		.align_y(iced::Center)
-	]
-	.spacing(4);
-	content = content.push(crate::image_input::sources(state));
+	let mut content = column![iced::widget::container(mic).id("voice-record")].spacing(4);
 	let processing = match voice.phase.as_str() {
 		"Transcribing" => Some("Transcribing..."),
 		"Extracting task details" => Some("Extracting..."),
@@ -672,6 +683,12 @@ pub fn input<'a>(
 	} else {
 		if !voice.phase.is_empty() {
 			content = content.push(text(&voice.phase).size(12));
+		} else if !recording {
+			content = content.push(
+				text("Say what to do and when; the task below fills in as it is understood.")
+					.size(12)
+					.style(text::secondary),
+			);
 		}
 		if !voice.debug_log.is_empty() {
 			content = content.push(
@@ -879,6 +896,8 @@ impl iced::widget::canvas::Program<Message> for Microphone {
 	) -> Vec<iced::widget::canvas::Geometry> {
 		use iced::widget::canvas::{Frame, Path, Stroke};
 		let mut frame = Frame::new(renderer, bounds.size());
+		// Drawn on a 24-pixel grid, then scaled to the space given.
+		frame.scale(bounds.width / 24.0);
 		let color = theme.palette().text;
 		let capsule = Path::rounded_rectangle(
 			iced::Point::new(9.0, 2.0),
@@ -1072,7 +1091,7 @@ model = "granite"
 	}
 	#[test]
 	fn processing_buttons_open_live_debug_and_closing_keeps_worker() {
-		use iced::{Size, widget::text_input};
+		use iced::Size;
 		use iced_test::{Simulator, core::Settings as UiSettings};
 		let mut state = State::blank();
 		let _ = inbox::update(&mut state, inbox::Action::NewTask);
@@ -1087,11 +1106,7 @@ model = "granite"
 				.unwrap();
 			let _ = update(&mut state, Action::Poll);
 			let size = Size::new(420.0, 600.0);
-			let mut ui = Simulator::with_size(
-				UiSettings::default(),
-				size,
-				input(&state, text_input("Task", "").into()),
-			);
+			let mut ui = Simulator::with_size(UiSettings::default(), size, panel(&state));
 			ui.click(label).unwrap();
 			for message in ui.into_messages() {
 				let _ = crate::app::update(&mut state, message);
@@ -1117,7 +1132,7 @@ model = "granite"
 		let mut ui = Simulator::with_size(
 			UiSettings::default(),
 			Size::new(420.0, 600.0),
-			input(&state, text_input("Task", "").into()),
+			panel(&state),
 		);
 		ui.click("Model debug").unwrap();
 	}
@@ -1199,24 +1214,19 @@ model = "granite"
 		assert!(restored.voice.model.is_empty());
 	}
 	#[test]
-	fn microphone_sits_right_of_input_at_narrow_and_wide_widths() {
-		use iced::{
-			Size,
-			widget::{Id, text_input},
-		};
+	fn the_record_button_starts_and_finishes_a_recording() {
+		use iced::{Size, widget::Id};
 		use iced_test::{Simulator, core::Settings as UiSettings};
 		let mut state = State::blank();
 		let _ = inbox::update(&mut state, inbox::Action::NewTask);
 		for width in [180.0, 420.0] {
-			let title = text_input("Task, or paste a link", "").id("voice-test-title");
 			let mut ui = Simulator::with_size(
 				UiSettings::default(),
 				Size::new(width, 200.0),
-				input(&state, title.into()),
+				panel(&state),
 			);
-			let field = ui.find(Id::from("voice-test-title")).unwrap().bounds();
+			assert!(ui.find("Start recording").is_ok());
 			let mic = ui.find(Id::from("voice-record")).unwrap().bounds();
-			assert!(mic.x >= field.x + field.width);
 			assert!(mic.x + mic.width <= width);
 			ui.click(Id::from("voice-record")).unwrap();
 			assert!(

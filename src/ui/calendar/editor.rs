@@ -164,15 +164,13 @@ pub fn event_editor<'a>(
 		|| crate::timeblocking::is_block(event, &state.config.calendar);
 
 	let title: Element<'a, Message> = if creating {
-		let mut input = crate::ui::controls::text_input("Add title", &draft.title)
-			.size(metrics.label() + 6.0)
-			.width(Fill);
+		let mut input = creation_title_input("Add title", &draft.title, metrics);
 		if !draft.saving {
 			input = input
 				.on_input(|v0| Message::EventEdit(EventEditMessage::EventEditTitleChanged(v0)))
 				.on_submit(Message::Inbox(crate::inbox::Action::Create));
 		}
-		creation_title(state, input, metrics)
+		input.into()
 	} else if let Some(habit) = state
 		.habits
 		.habit_of(event)
@@ -364,12 +362,10 @@ pub fn event_editor<'a>(
 		|v| Message::EventEdit(EventEditMessage::ColorChanged(v)),
 		|v| Message::EventEdit(EventEditMessage::ColorChanged(v)),
 	);
-	// The creation form has no kind chip to open the color controls from, so
-	// they stay in the form there.
-	let (title, inline_color) = if creating {
-		(title, Some(color))
+	let title = if creating {
+		creation_titled(state, event, title, &draft.color_input, color, metrics)
 	} else {
-		(titled(state, event, title, Some(color), metrics), None)
+		titled(state, event, title, Some(color), metrics)
 	};
 	let mut body = column![
 		title,
@@ -383,9 +379,6 @@ pub fn event_editor<'a>(
 	.spacing(metrics.spacing)
 	.width(Fill);
 	let mut organization = column![].spacing(metrics.spacing).width(Fill);
-	if let Some(color) = inline_color {
-		organization = organization.push(color);
-	}
 	if let Some(source) = source {
 		organization = organization.push(source);
 	}

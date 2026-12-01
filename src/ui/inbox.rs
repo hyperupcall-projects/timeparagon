@@ -10,7 +10,7 @@ use crate::app::{EventMessage, SystemMessage, TaskMessage};
 use crate::app::{Message, State};
 use crate::calendar::search::TextQuery;
 use crate::calendar::{self, Event};
-use crate::inbox::{self, Action, Draft};
+use crate::inbox::{self, Action, Capture, Draft};
 // Which Tasks list a card is drawn for, so the actions can differ.
 use crate::inbox::TaskList as List;
 use crate::integrations;
@@ -813,14 +813,10 @@ fn creation_form<'a>(
 		draft.saving || draft.fetching || state.inbox.voice.active() || state.inbox.image.busy;
 	let cancel = (!draft.saving).then_some(msg(Action::Cancel));
 
+	let capture = draft.capture;
 	let heading = row![
-		text(super::calendar::draft_heading(kind))
-			.size(label + 4.0)
-			.font(iced::Font {
-				weight: iced::font::Weight::Bold,
-				..iced::Font::DEFAULT
-			})
-			.width(Fill),
+		capture_chooser(draft, busy, metrics),
+		Space::new().width(Fill),
 		button(text("✕").size(label).center())
 			.width(iced::Length::Fixed(metrics.icon_button()))
 			.height(iced::Length::Fixed(metrics.icon_button()))
@@ -837,26 +833,40 @@ fn creation_form<'a>(
 			.style(crate::ui::controls::nav(kind == value))
 			.on_press_maybe((!busy).then_some(msg(Action::KindSelected(value))))
 	};
-	// Sleep is recorded from the calendar itself, so it is not offered here.
-	let types = row![
-		type_button("Task", calendar::DraftKind::Task),
-		type_button("Event", calendar::DraftKind::Event),
-		type_button("Time Block", calendar::DraftKind::TimeBlock),
-		type_button("Habit", calendar::DraftKind::Habit),
-	]
-	.spacing(4);
-
-	let mut form = column![heading, types, crate::image_input::review(state)]
+	let mut form = column![heading]
 		.spacing(metrics.spacing)
 		.width(Fill)
 		.height(Fill);
+	match capture {
+		// Sleep is recorded from the calendar itself, so it is not offered here.
+		Capture::Manual => {
+			form = form.push(
+				row![
+					type_button("Task", calendar::DraftKind::Task),
+					type_button("Event", calendar::DraftKind::Event),
+					type_button("Time Block", calendar::DraftKind::TimeBlock),
+					type_button("Habit", calendar::DraftKind::Habit),
+				]
+				.spacing(4),
+			);
+		}
+		Capture::Voice => form = form.push(crate::voice::panel(state)),
+		_ => {
+			form = form
+				.push(crate::image_input::panel(state, capture))
+				.push(crate::image_input::review(state));
+		}
+	}
 	if kind == calendar::DraftKind::Task
 		&& let Some(source) = &draft.source
 	{
 		form = form.push(source_chip(source, draft, metrics));
 	}
 
+	// What is read from a text or picture is filled in once it is chosen
+	// from the list above.
 	let fields = match (&draft.event, kind) {
+		_ if crate::inbox::awaiting_proposal(state) => Space::new().into(),
 		(Some(task), calendar::DraftKind::Task) => {
 			super::timeblocking::fields(state, task, metrics)
 		}
@@ -883,7 +893,9 @@ fn creation_form<'a>(
 		.center(),
 	)
 	.style(crate::ui::controls::primary)
-	.on_press_maybe((!busy).then_some(msg(Action::Create)));
+	.on_press_maybe(
+		(!busy && !crate::inbox::awaiting_proposal(state)).then_some(msg(Action::Create)),
+	);
 	form = form.push(
 		row![
 			view_in_calendar_button(state, metrics),
@@ -902,6 +914,80 @@ fn creation_form<'a>(
 		.width(Fill)
 		.height(Fill)
 		.into()
+}
+
+/// The icon each way of capturing an item is shown with; typing it in by hand
+/// has none.
+fn capture_icon<'a>(capture: Capture, size: f32) -> Option<Element<'a, Message>> {
+	match capture {
+		Capture::Manual => None,
+		Capture::Voice => Some(crate::voice::microphone_icon(size)),
+		Capture::Text => Some(crate::image_input::text_icon(size)),
+		Capture::Picture | Capture::Upload => Some(crate::image_input::picture_icon(size)),
+	}
+}
+
+/// How wide the capture chooser's list opens.
+const CAPTURE_MENU_WIDTH: f32 = 260.0;
+
+/// The way the item is being captured, at the top of the form, opening a list
+/// of the others: typing it in, or having a recording, text or picture read.
+fn capture_chooser<'a>(draft: &'a Draft, busy: bool, metrics: &Metrics) -> Element<'a, Message> {
+	let label = metrics.label();
+	let icon_size = label + 6.0;
+	let entry = |capture: Capture, chosen: bool| {
+		let mut content = row![].spacing(8).align_y(Center);
+		content = content.push(
+			capture_icon(capture, icon_size)
+				.unwrap_or_else(|| Space::new().width(icon_size).height(icon_size).into()),
+		);
+		content = content.push(text(capture.label()).size(label).width(Fill));
+		button(content)
+			.width(Fill)
+			.padding([6, 10])
+			.style(move |theme, status| {
+				if chosen {
+					crate::ui::controls::primary(theme, status)
+				} else {
+					crate::ui::controls::ghost(theme, status)
+				}
+			})
+			.on_press(msg(Action::Capture(capture)))
+	};
+	let mut list = column![].spacing(2).width(Fill);
+	for capture in Capture::ALL {
+		list = list.push(entry(capture, capture == draft.capture));
+	}
+	let menu = container(list)
+		.padding(4)
+		.width(Fill)
+		.style(crate::ui::controls::surface);
+
+	let mut current = row![].spacing(8).align_y(Center);
+	if let Some(icon) = capture_icon(draft.capture, icon_size) {
+		current = current.push(icon);
+	}
+	current = current
+		.push(
+			text(draft.capture.label())
+				.size(label + 2.0)
+				.font(iced::Font {
+					weight: iced::font::Weight::Bold,
+					..iced::Font::DEFAULT
+				}),
+		)
+		.push(text("▾").size(label));
+	let toggle = button(current)
+		.padding([4, 8])
+		.style(crate::ui::controls::secondary)
+		.on_press_maybe((!busy).then_some(msg(Action::CaptureMenu(!draft.capture_menu))));
+	super::anchored_menu::anchored_popover(
+		iced::widget::container(toggle).id("capture-chooser"),
+		iced::widget::opaque(menu),
+		draft.capture_menu && !busy,
+		msg(Action::CaptureMenu(false)),
+		CAPTURE_MENU_WIDTH.min(metrics.size.width - 24.0).max(160.0),
+	)
 }
 
 /// Where a pasted link came from, and a way to stop treating it as one.
@@ -944,7 +1030,8 @@ pub(crate) fn view_in_calendar_button<'a>(
 		.as_ref()
 		.is_none_or(|draft| draft.saving || draft.fetching)
 		|| state.inbox.voice.active()
-		|| state.inbox.image.busy;
+		|| state.inbox.image.busy
+		|| inbox::awaiting_proposal(state);
 	button(text("View in calendar").size(metrics.label()).center())
 		.style(crate::ui::controls::secondary)
 		.on_press_maybe((!busy).then_some(msg(Action::Preview(
@@ -1390,7 +1477,7 @@ mod tests {
 			let _ = crate::app::update(&mut state, message);
 
 			let mut main = simulator(&state, 400.0);
-			assert!(main.find("New task").is_ok(), "{view:?}");
+			assert!(main.find("Manual entry").is_ok(), "{view:?}");
 			assert!(main.find("Cancel").is_ok(), "{view:?}");
 			for hidden in ["Schedule", "Plan Day", "Settings", "+", "Reply to Sam"] {
 				assert!(
@@ -1403,7 +1490,7 @@ mod tests {
 				Size::new(900.0, 700.0),
 				crate::ui::editor_window(&state),
 			);
-			assert!(editor.find("New task").is_err(), "{view:?}");
+			assert!(editor.find("Manual entry").is_err(), "{view:?}");
 			drop(main);
 			drop(editor);
 
@@ -1425,6 +1512,71 @@ mod tests {
 		state
 	}
 
+	/// Clicks `target` and applies what it sends.
+	fn click_through(state: &mut State, target: &str) {
+		let messages: Vec<_> = {
+			let mut ui = simulator(state, 400.0);
+			ui.click(target).unwrap();
+			ui.into_messages().collect()
+		};
+		for message in messages {
+			let _ = crate::app::update(state, message);
+		}
+	}
+
+	#[test]
+	fn the_capture_chooser_offers_typing_or_reading_the_item_in() {
+		let mut state = sidebar_state();
+		{
+			let mut ui = simulator(&state, 400.0);
+			assert!(ui.find("Time Block").is_ok());
+			assert!(ui.find("Record voice").is_err());
+			assert!(ui.find("Start recording").is_err());
+		}
+		click_through(&mut state, "Manual entry");
+		{
+			let mut ui = simulator(&state, 400.0);
+			for capture in Capture::ALL {
+				assert!(ui.find(capture.label()).is_ok(), "{capture:?}");
+			}
+		}
+		click_through(&mut state, "Paste text");
+		assert_eq!(state.inbox.draft.as_ref().unwrap().capture, Capture::Text);
+		{
+			let mut ui = simulator(&state, 400.0);
+			// Only what is read is offered, and there is nothing to add yet.
+			assert!(ui.find("Find events").is_ok());
+			assert!(ui.find("Time Block").is_err());
+			ui.click("Add").unwrap();
+			assert!(
+				ui.into_messages()
+					.all(|m| !matches!(m, Message::Inbox(Action::Create)))
+			);
+		}
+		click_through(&mut state, "Paste text");
+		click_through(&mut state, "Record voice");
+		assert_eq!(state.inbox.draft.as_ref().unwrap().capture, Capture::Voice);
+		let mut ui = simulator(&state, 400.0);
+		assert!(ui.find("Start recording").is_ok());
+		assert!(ui.find("Find events").is_err());
+		assert!(ui.find("Task, or paste a link").is_ok());
+	}
+
+	#[test]
+	fn a_new_items_kind_chip_opens_its_color() {
+		let mut state = sidebar_state();
+		// The type buttons are put away, so only the chip says "Task".
+		let _ = crate::app::update(&mut state, msg(Action::Capture(Capture::Voice)));
+		{
+			let mut ui = simulator(&state, 400.0);
+			assert!(ui.find("Reset to default").is_err());
+		}
+		click_through(&mut state, "Task");
+		assert_eq!(state.color_menu.as_deref(), Some(crate::inbox::DRAFT_ID));
+		let mut ui = simulator(&state, 400.0);
+		assert!(ui.find("Reset to default").is_ok());
+	}
+
 	#[test]
 	fn the_sidebar_selector_no_longer_offers_sleep() {
 		let state = sidebar_state();
@@ -1440,15 +1592,11 @@ mod tests {
 		let mut state = state_with_task("");
 		state.task_creation_window = true;
 		let _ = crate::app::update(&mut state, msg(Action::NewTask));
-		for (label, heading, kind) in [
-			("Event", "New event", calendar::DraftKind::Event),
-			(
-				"Time Block",
-				"New time block",
-				calendar::DraftKind::TimeBlock,
-			),
-			("Habit", "New habit", calendar::DraftKind::Habit),
-			("Task", "New task", calendar::DraftKind::Task),
+		for (label, kind) in [
+			("Event", calendar::DraftKind::Event),
+			("Time Block", calendar::DraftKind::TimeBlock),
+			("Habit", calendar::DraftKind::Habit),
+			("Task", calendar::DraftKind::Task),
 		] {
 			let mut ui = simulator_of(&state, Size::new(440.0, 800.0));
 			assert!(ui.find("Sleep").is_err());
@@ -1464,7 +1612,7 @@ mod tests {
 			let _ = crate::app::update(&mut state, message);
 			let mut ui = simulator_of(&state, Size::new(440.0, 800.0));
 			// Every type has the same heading, selector and actions.
-			for shared in [heading, "Task", "Event", "Time Block", "Habit", "Title"] {
+			for shared in ["Manual entry", "Task", "Event", "Time Block", "Habit"] {
 				assert!(ui.find(shared).is_ok(), "{label}: {shared}");
 			}
 			for action in ["View in calendar", "Cancel", "Add"] {
@@ -1570,14 +1718,11 @@ mod tests {
 	#[test]
 	fn the_sidebar_selector_opens_every_creation_form_without_saving() {
 		use crate::app::{CalendarView, Sidebar};
-		for (label, heading, kind) in [
-			("Event", "New event", calendar::DraftKind::Event),
-			(
-				"Time Block",
-				"New time block",
-				calendar::DraftKind::TimeBlock,
-			),
-			("Habit", "New habit", calendar::DraftKind::Habit),
+		let heading = "Manual entry";
+		for (label, kind) in [
+			("Event", calendar::DraftKind::Event),
+			("Time Block", calendar::DraftKind::TimeBlock),
+			("Habit", calendar::DraftKind::Habit),
 		] {
 			let mut state = state_with_task("");
 			state.sidebar = Some(Sidebar {
@@ -1624,8 +1769,7 @@ mod tests {
 		);
 		let mut ui = simulator_of(&state, Size::new(400.0, 2400.0));
 		for label in [
-			"New time block",
-			"Title",
+			"Manual entry",
 			"Occurrence",
 			"Start",
 			"End",

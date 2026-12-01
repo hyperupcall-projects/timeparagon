@@ -388,6 +388,9 @@ fn quick_add_help(metrics: &Metrics) -> Element<'static, Message> {
 		.into()
 }
 
+/// How wide the quick-add syntax help opens, under its button.
+const QUICK_HELP_WIDTH: f32 = 340.0;
+
 /// The task fields used by details and every creation entry point.
 pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Element<'a, Message> {
 	let draft = state
@@ -396,9 +399,8 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 		.as_ref()
 		.filter(|_| task.id == crate::inbox::DRAFT_ID);
 	let title: Element<'a, Message> = if let Some(draft) = draft {
-		let mut input = crate::ui::controls::text_input("Task, or paste a link", &draft.title)
-			.id(iced::widget::Id::new(crate::inbox::TITLE_FIELD))
-			.size(metrics.label() + 6.0);
+		let mut input =
+			super::calendar::creation_title_input("Task, or paste a link", &draft.title, metrics);
 		if !draft.saving {
 			input = input
 				.on_input(|v| Message::Inbox(crate::inbox::Action::Title(v)))
@@ -409,27 +411,27 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 		} else {
 			draft.quick_tokens(&state.config.projects)
 		};
-		let input =
-			super::task_input::quick_input(input, &draft.title, tokens, metrics.label() + 6.0);
-		let help = super::anchored_menu::anchored_menu(
-			row![
-				field_label("Title", metrics),
-				iced::widget::Space::new().width(Fill),
-				// No taller than the caption, so the title sits where every
-				// other type's does.
-				crate::ui::controls::quiet_button(text("?").size(metrics.label()))
-					.padding([0, 8])
-					.on_press(Message::Inbox(crate::inbox::Action::SyntaxHelp(
-						!draft.syntax_help
-					)))
-			]
-			.align_y(iced::Center),
+		let input = super::task_input::quick_input(
+			input,
+			&draft.title,
+			tokens,
+			metrics.label() + 6.0,
+			super::calendar::CREATION_TITLE_FONT,
+		);
+		let help = super::anchored_menu::anchored_dropdown(
+			crate::ui::controls::quiet_button(text("?").size(metrics.label()))
+				.padding([2, 8])
+				.on_press(Message::Inbox(crate::inbox::Action::SyntaxHelp(
+					!draft.syntax_help,
+				))),
 			quick_add_help(metrics),
 			draft.syntax_help,
 			Message::Inbox(crate::inbox::Action::SyntaxHelp(false)),
+			QUICK_HELP_WIDTH.min(metrics.size.width - 24.0).max(160.0),
 		);
-		column![help, crate::voice::input(state, input)]
+		row![container(input).width(Fill), help]
 			.spacing(6)
+			.align_y(iced::Center)
 			.into()
 	} else {
 		editable_title(state, task, metrics)
@@ -487,14 +489,8 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 			move |v| msg(crate::task_editor::Action::SaveColor(task.id.clone(), v)),
 		)
 	};
-	let mut body = column![].spacing(6);
-	// A new task's form has a type selector that already says what it is, and
-	// keeps the color controls in the form. Otherwise the kind chip opens them.
 	let title = if draft.is_some() {
-		if !busy {
-			body = body.push(color);
-		}
-		title
+		super::calendar::creation_titled(state, task, title, color_input, color, metrics)
 	} else {
 		super::calendar::titled(state, task, title, Some(color), metrics)
 	};
@@ -517,7 +513,7 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 		super::calendar::item_section(Section::Information, information, metrics),
 		super::calendar::item_section(
 			Section::Organization,
-			column![body, organization_fields(state, task, metrics)].spacing(metrics.spacing),
+			organization_fields(state, task, metrics),
 			metrics
 		),
 	]

@@ -3,17 +3,21 @@ use crate::{app::Message, task_input::Token};
 use iced::{Element, Length, Rectangle, Renderer, Size, Theme, mouse};
 type InputState =
 	iced::widget::text_input::State<<Renderer as iced::advanced::text::Renderer>::Paragraph>;
+/// A title input that highlights the quick-add words found in `value`. The
+/// highlights are shaped in `font`, which must be the input's.
 pub fn quick_input<'a>(
 	content: impl Into<Element<'a, Message>>,
 	value: &'a str,
 	tokens: Vec<Token>,
 	size: f32,
+	font: iced::Font,
 ) -> Element<'a, Message> {
 	Element::new(QuickInput {
 		content: content.into(),
 		value,
 		tokens,
 		size,
+		font,
 	})
 }
 struct QuickInput<'a> {
@@ -21,6 +25,7 @@ struct QuickInput<'a> {
 	value: &'a str,
 	tokens: Vec<Token>,
 	size: f32,
+	font: iced::Font,
 }
 impl QuickInput<'_> {
 	// Drawing and hit testing share the same shaping and horizontal scroll offset.
@@ -28,9 +33,9 @@ impl QuickInput<'_> {
 		&self,
 		tree: &iced::advanced::widget::Tree,
 		layout: iced::advanced::Layout<'_>,
-		renderer: &Renderer,
+		_renderer: &Renderer,
 	) -> Vec<(std::ops::Range<usize>, Rectangle)> {
-		use iced::advanced::text::{Paragraph as _, Renderer as _};
+		use iced::advanced::text::Paragraph as _;
 		let bounds = layout.children().next().unwrap().bounds();
 		let paragraph = <iced::Renderer as iced::advanced::text::Renderer>::Paragraph::with_text(
 			iced::advanced::Text {
@@ -38,7 +43,7 @@ impl QuickInput<'_> {
 				bounds: iced::Size::new(f32::INFINITY, bounds.height),
 				size: self.size.into(),
 				line_height: iced::advanced::text::LineHeight::default(),
-				font: renderer.default_font(),
+				font: self.font,
 				align_x: iced::advanced::text::Alignment::Default,
 				align_y: iced::alignment::Vertical::Center,
 				shaping: iced::advanced::text::Shaping::Advanced,
@@ -290,6 +295,7 @@ mod tests {
 				title,
 				tokens,
 				20.0,
+				iced::Font::DEFAULT,
 			);
 			let mut ui = Simulator::with_size(Settings::default(), Size::new(160.0, 60.0), input);
 			// Focus outside the highlight, then reveal the end of long input.
@@ -331,6 +337,7 @@ mod tests {
 				title,
 				tokens,
 				20.0,
+				iced::Font::DEFAULT,
 			);
 			let mut ui = Simulator::with_size(Settings::default(), Size::new(300.0, 60.0), input);
 			ui.click(Id::new("test-title")).unwrap();

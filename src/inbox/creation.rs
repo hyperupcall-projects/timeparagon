@@ -77,6 +77,44 @@ pub(crate) fn select(state: &mut State, kind: DraftKind) -> Task<Message> {
 	operation::focus(TITLE_FIELD)
 }
 
+/// Takes the item in another way. A voice note fills in a task, and a text or
+/// picture is read into events reviewed one at a time; manual entry offers
+/// every type.
+pub(crate) fn capture(state: &mut State, capture: Capture) -> Task<Message> {
+	let busy = state.inbox.voice.active() || state.inbox.image.busy;
+	let Some(draft) = state.inbox.draft.as_mut() else {
+		return Task::none();
+	};
+	draft.capture_menu = false;
+	if draft.saving || draft.fetching || busy || draft.capture == capture {
+		return Task::none();
+	}
+	draft.capture = capture;
+	draft.error = None;
+	state.inbox.image.error = None;
+	if capture.reads_events() {
+		// What was read before stays up for review whichever way it came in.
+		if state.inbox.image.selected.is_none() && !state.inbox.image.events.is_empty() {
+			crate::image_input::select(state, 0);
+		}
+		if capture == Capture::Text {
+			return crate::image_input::focus_text();
+		}
+		return Task::none();
+	}
+	// The proposal on show goes back to the list, out of the way of what is
+	// typed in by hand.
+	if state.inbox.image.selected.is_some() {
+		crate::image_input::stash(state);
+		state.inbox.image.selected = None;
+		reset_event_entry(state);
+	}
+	if capture == Capture::Voice {
+		return select(state, DraftKind::Task);
+	}
+	Task::none()
+}
+
 /// Where a new item starts: when the task being written is planned, or else
 /// this hour on the day in view.
 fn default_start(state: &State) -> chrono::DateTime<Local> {

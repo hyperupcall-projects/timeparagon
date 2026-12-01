@@ -78,11 +78,53 @@ impl Inbox {
 	}
 }
 
+/// How the creation form takes in what is being added: typed in by hand, or
+/// read by a model from a recording, text or a picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Capture {
+	#[default]
+	Manual,
+	Voice,
+	Text,
+	Picture,
+	Upload,
+}
+
+impl Capture {
+	pub const ALL: [Capture; 5] = [
+		Capture::Manual,
+		Capture::Voice,
+		Capture::Text,
+		Capture::Picture,
+		Capture::Upload,
+	];
+
+	pub fn label(self) -> &'static str {
+		match self {
+			Capture::Manual => "Manual entry",
+			Capture::Voice => "Record voice",
+			Capture::Text => "Paste text",
+			Capture::Picture => "Take picture",
+			Capture::Upload => "Upload file or screenshot",
+		}
+	}
+
+	/// Whether the form's items come from a model reading a text or picture,
+	/// and so are reviewed one at a time from a list.
+	pub fn reads_events(self) -> bool {
+		matches!(self, Capture::Text | Capture::Picture | Capture::Upload)
+	}
+}
+
 /// A task being written in the popup.
 #[derive(Debug, Clone, Default)]
 pub struct Draft {
 	/// None is the default Task tab.
 	pub kind: Option<calendar::DraftKind>,
+	/// How the item is being captured.
+	pub capture: Capture,
+	/// The capture chooser at the top of the form is open.
+	pub capture_menu: bool,
 	pub editor: crate::task_editor::Editor,
 	pub title: String,
 	pub event: Option<Event>,
@@ -136,6 +178,10 @@ pub enum Action {
 	/// Open the add something popup.
 	NewTask,
 	KindSelected(calendar::DraftKind),
+	/// Open or close the capture chooser.
+	CaptureMenu(bool),
+	/// Take in the item this way instead.
+	Capture(Capture),
 	/// The "View in calendar" preview.
 	Preview(preview::PreviewAction),
 	Cancel,
@@ -336,6 +382,8 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			operation::focus(Id::new(TITLE_FIELD))
 		}
 		Action::KindSelected(kind) => creation::select(state, kind),
+		Action::CaptureMenu(open) => edit(state, |draft| draft.capture_menu = open),
+		Action::Capture(capture) => creation::capture(state, capture),
 		Action::Preview(action) => preview::update(state, action),
 		Action::Cancel => {
 			// A task being saved cannot be taken back, so keep its popup up
@@ -399,7 +447,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			fetched(state, lookup, result);
 			Task::none()
 		}
-		Action::Create if state.inbox.image.busy => Task::none(),
+		Action::Create if state.inbox.image.busy || awaiting_proposal(state) => Task::none(),
 		Action::Create => {
 			if state.inbox.draft.as_ref().and_then(|d| d.kind).is_some() {
 				creation::create(state)
@@ -493,6 +541,17 @@ fn blank_event() -> Event {
 			..Default::default()
 		},
 	}
+}
+
+/// The form is set to read events from a text or picture and has none on
+/// show yet, so there is nothing to add.
+pub(crate) fn awaiting_proposal(state: &State) -> bool {
+	state
+		.inbox
+		.draft
+		.as_ref()
+		.is_some_and(|draft| draft.capture.reads_events())
+		&& state.inbox.image.selected.is_none()
 }
 
 fn close_draft(state: &mut State) {
