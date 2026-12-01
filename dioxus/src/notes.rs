@@ -11,6 +11,7 @@ use dioxus::core::spawn_forever;
 use dioxus::prelude::*;
 use timeparagon_core::calendar::{self, Event};
 use timeparagon_core::config::CalendarSettings;
+use timeparagon_core::habits::Library as HabitLibrary;
 use timeparagon_core::notes::markdown::{self, Block, Inline, Marker};
 use timeparagon_core::notes::{self, Library, Link, LinkKind, Pastel};
 use timeparagon_core::timeblocking as tb;
@@ -282,12 +283,54 @@ pub fn NotesSettings(
 	}
 }
 
-/// What a note connects to for this event. Habit events have none here: a note
-/// attaches to the habit itself, and the habits on the phone are its own.
-pub fn target_of(event: &Event, settings: &CalendarSettings) -> Option<Link> {
-	if event.details.sleep.is_some() || event.is_habit() {
+/// What a note connects to for this event. Every occurrence of a habit's
+/// events leads to the habit itself, as on the desktop. `None` for what cannot
+/// have notes: sleep, and a habit event not connected to any habit.
+pub fn target_of(
+	event: &Event,
+	settings: &CalendarSettings,
+	habits: &HabitLibrary,
+) -> Option<Link> {
+	if event.details.sleep.is_some() {
 		return None;
 	}
+	if event.is_habit() {
+		let id = habits.habit_of(event, std::iter::empty())?;
+		return Some(habit_link(id, &habits.habit(id)?.name));
+	}
+	Some(item_target(event, settings))
+}
+
+/// [`target_of`], with the habits the calendar has loaded, if any.
+pub fn target_with(
+	event: &Event,
+	settings: &CalendarSettings,
+	habits: Option<Signal<HabitLibrary>>,
+) -> Option<Link> {
+	match habits {
+		Some(habits) => target_of(event, settings, &habits.read()),
+		None => target_of(event, settings, &HabitLibrary::default()),
+	}
+}
+
+/// The habits the calendar has loaded, for what habit events' notes attach to.
+pub fn use_habits() -> Option<Signal<HabitLibrary>> {
+	try_use_context::<crate::habits::EventNames>().map(|names| names.0)
+}
+
+/// A note's connection to a habit, shown on every event connected to it.
+pub fn habit_link(id: &str, name: &str) -> Link {
+	Link {
+		kind: LinkKind::Habit,
+		occurrence: None,
+		id: id.to_owned(),
+		title: name.to_owned(),
+		day: None,
+	}
+}
+
+/// The connection to an event, time block or task that is not a habit's.
+fn item_target(event: &Event, settings: &CalendarSettings) -> Link {
 	let kind = if event.is_task() {
 		LinkKind::Task
 	} else if tb::is_block(event, settings) {
@@ -296,7 +339,7 @@ pub fn target_of(event: &Event, settings: &CalendarSettings) -> Option<Link> {
 		LinkKind::Event
 	};
 	let day = event.start.date_naive();
-	Some(Link {
+	Link {
 		kind,
 		occurrence: calendar::identity::Occurrence::of(event),
 		// A task is known by its task ID, as on the desktop, so a note
@@ -304,7 +347,13 @@ pub fn target_of(event: &Event, settings: &CalendarSettings) -> Option<Link> {
 		id: task_id(event).unwrap_or_else(|| event.id.clone()),
 		title: event.title.clone(),
 		day: (day != tb::UNDATED).then_some(day),
-	})
+	}
+}
+
+/// Whether notes can connect to an event in its own right, rather than
+/// through the habit it counts towards.
+fn own_notes(event: &Event) -> bool {
+	event.details.sleep.is_none() && !event.is_habit()
 }
 
 fn task_id(event: &Event) -> Option<String> {
@@ -318,7 +367,7 @@ fn task_id(event: &Event) -> Option<String> {
 /// The connection this app used to make to a task, by its calendar event ID,
 /// which still shows the notes connected that way.
 pub fn former_target_of(event: &Event, settings: &CalendarSettings) -> Option<Link> {
-	let target = target_of(event, settings)?;
+	let target = own_notes(event).then(|| item_target(event, settings))?;
 	(target.id != event.id).then(|| Link {
 		id: event.id.clone(),
 		..target
@@ -326,9 +375,14 @@ pub fn former_target_of(event: &Event, settings: &CalendarSettings) -> Option<Li
 }
 
 /// Whether notes are connected to an event, for the icon on its block.
-pub fn has_notes(library: &Library, event: &Event, settings: &CalendarSettings) -> bool {
+pub fn has_notes(
+	library: &Library,
+	event: &Event,
+	settings: &CalendarSettings,
+	habits: &HabitLibrary,
+) -> bool {
 	[
-		target_of(event, settings),
+		target_of(event, settings, habits),
 		former_target_of(event, settings),
 	]
 	.into_iter()
@@ -348,7 +402,12 @@ pub fn candidates(
 		return Vec::new();
 	}
 	let mut found: Vec<Link> = Vec::new();
-	for link in events.iter().filter_map(|event| target_of(event, settings)) {
+	// A habit's events lead to the habit, which is connected from its page.
+	let links = events
+		.iter()
+		.filter(|event| own_notes(event))
+		.map(|event| item_target(event, settings));
+	for link in links {
 		if link.title.to_lowercase().contains(&query)
 			&& !note.is_linked(&link)
 			&& !found.iter().any(|other| other.same_target(&link))
@@ -1007,11 +1066,30 @@ mod tests {
 	}
 
 	#[test]
-	fn a_habit_event_takes_no_note_of_its_own() {
-		let mut habit = event("h", "Run");
+	fn a_habit_event_shares_the_notes_of_its_habit() {
+		let settings = CalendarSettings::default();
+		let habits = HabitLibrary {
+			habits: vec![timeparagon_core::habits::Habit::new("run", "Run")],
+			..HabitLibrary::default()
+		};
+		let mut habit = event("h", "Morning run");
 		habit.details.habit = true;
-		assert_eq!(target_of(&habit, &CalendarSettings::default()), None);
-		let link = target_of(&event("e", "Standup"), &CalendarSettings::default()).unwrap();
+		// Not connected to a habit yet, it has nowhere for notes to go.
+		assert_eq!(target_of(&habit, &settings, &habits), None);
+
+		habit.details.habit_id = Some("run".to_owned());
+		let link = target_of(&habit, &settings, &habits).unwrap();
+		assert_eq!(link, habit_link("run", "Run"));
+		assert_eq!(former_target_of(&habit, &settings), None);
+		let mut library = Library::default();
+		assert!(!has_notes(&library, &habit, &settings, &habits));
+		library.create("Route", vec![link]);
+		assert!(has_notes(&library, &habit, &settings, &habits));
+
+		// The habit is connected from its page, not offered with the events.
+		assert!(candidates(&note(Vec::new()), &[habit], "run", &settings).is_empty());
+
+		let link = target_of(&event("e", "Standup"), &settings, &habits).unwrap();
 		assert_eq!(link.kind, LinkKind::Event);
 		assert_eq!(link.day, NaiveDate::from_ymd_opt(2026, 11, 4));
 	}
@@ -1026,13 +1104,13 @@ mod tests {
 		block.calendar_id = "app".into();
 		block.details.recurring_event_id = Some("series".into());
 		block.id = format!("series_{}", block.start.to_utc().format("%Y%m%dT%H%M%SZ"));
-		let original = target_of(&block, &settings).unwrap();
+		let original = target_of(&block, &settings, &HabitLibrary::default()).unwrap();
 		block.start += chrono::Duration::hours(1);
 		block.details.original_start = Some(block.start);
 		block.id = format!("split_{}", block.start.to_utc().format("%Y%m%dT%H%M%SZ"));
 		block.details.recurring_event_id = Some("split".into());
 		block.details.split_from = vec!["app/series".into()];
-		let moved = target_of(&block, &settings).unwrap();
+		let moved = target_of(&block, &settings, &HabitLibrary::default()).unwrap();
 		assert!(original.same_target(&moved));
 		assert!(candidates(&note(vec![original]), &[block], "Block", &settings).is_empty());
 	}
@@ -1045,7 +1123,7 @@ mod tests {
 			id: 7,
 			metadata: Default::default(),
 		});
-		let link = target_of(&task, &settings).unwrap();
+		let link = target_of(&task, &settings, &HabitLibrary::default()).unwrap();
 		assert_eq!((link.kind, link.id.as_str()), (LinkKind::Task, "7"));
 		// Notes connected by its event ID before still show.
 		assert_eq!(former_target_of(&task, &settings).unwrap().id, "task:a");
@@ -1234,7 +1312,7 @@ mod tests {
 			event("b", "Stand-in"),
 			event("c", "Lunch"),
 		];
-		let connected = target_of(&events[0], &settings).unwrap();
+		let connected = target_of(&events[0], &settings, &HabitLibrary::default()).unwrap();
 		let note = note(vec![connected]);
 
 		let found = candidates(&note, &events, "stand", &settings);

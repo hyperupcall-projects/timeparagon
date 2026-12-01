@@ -850,6 +850,8 @@ fn mark_icon(kind: &'static str, paths: &'static [&'static str]) -> Element {
 #[derive(Clone, Copy)]
 pub(crate) struct Marks<'a> {
 	pub notes: &'a timeparagon_core::notes::Library,
+	/// The habits whose notes show on their events.
+	pub habits: &'a timeparagon_core::habits::Library,
 	pub places: &'a [timeparagon_core::places::Place],
 }
 
@@ -866,7 +868,7 @@ impl Marks<'_> {
 			return (false, false);
 		}
 		(
-			notes::has_notes(self.notes, event, settings),
+			notes::has_notes(self.notes, event, settings, self.habits),
 			timeparagon_core::places::has_location(self.places, event),
 		)
 	}
@@ -1072,7 +1074,8 @@ fn time_block_modal(
 			day::capacity_label(block.capacity_minutes)
 		)
 	};
-	let note_target = notes::target_of(&block.event, &context.settings);
+	// A time block is never a habit's, so it needs no habits to find.
+	let note_target = notes::target_of(&block.event, &context.settings, &Default::default());
 	let task_word = if block.tasks.len() == 1 {
 		"task"
 	} else {
@@ -1628,6 +1631,7 @@ mod sheet_tests {
 				&settings,
 				Marks {
 					notes: &Default::default(),
+					habits: &Default::default(),
 					places: &[],
 				},
 				TimeFormat::TwentyFourHour,
@@ -1713,17 +1717,27 @@ mod sheet_tests {
 					..Default::default()
 				},
 			};
+			let mut run = event("run", 10, "");
+			run.details.habit = true;
+			run.details.habit_id = Some("run".into());
 			let events = vec![
 				event("both", 1, "Cafe"),
 				event("pin", 4, "Office"),
 				event("plain", 7, ""),
+				run,
 			];
 			let settings = CalendarSettings::default();
+			let habits = timeparagon_core::habits::Library {
+				habits: vec![timeparagon_core::habits::Habit::new("run", "Run")],
+				..Default::default()
+			};
 			let mut library = Library::default();
 			library.create(
 				"Agenda",
-				vec![notes::target_of(&events[0], &settings).unwrap()],
+				vec![notes::target_of(&events[0], &settings, &habits).unwrap()],
 			);
+			// A habit's notes show on its events.
+			library.create("Route", vec![notes::habit_link("run", "Run")]);
 			let snapshot = calendar::Snapshot {
 				revision: 0,
 				calendars: vec![],
@@ -1741,6 +1755,7 @@ mod sheet_tests {
 				&settings,
 				Marks {
 					notes: &library,
+					habits: &habits,
 					places: &[],
 				},
 				TimeFormat::TwentyFourHour,
@@ -1755,9 +1770,9 @@ mod sheet_tests {
 			)
 		}
 		let html = render(app);
-		assert_eq!(html.matches("data-mark=\"note\"").count(), 1, "{html}");
+		assert_eq!(html.matches("data-mark=\"note\"").count(), 2, "{html}");
 		assert_eq!(html.matches("data-mark=\"location\"").count(), 2, "{html}");
-		assert_eq!(html.matches("class=\"event-marks\"").count(), 2, "{html}");
+		assert_eq!(html.matches("class=\"event-marks\"").count(), 3, "{html}");
 	}
 
 	#[test]

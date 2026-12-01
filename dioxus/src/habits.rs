@@ -1172,13 +1172,7 @@ fn habit_page(
 		.as_ref()
 		.map(|measure| measure.label(habit.kind));
 	let streaks = computed.best_streaks(10);
-	let target = timeparagon_core::notes::Link {
-		kind: timeparagon_core::notes::LinkKind::Habit,
-		occurrence: None,
-		id: habit.id.clone(),
-		title: habit.name.clone(),
-		day: None,
-	};
+	let target = crate::notes::habit_link(&habit.id, &habit.name);
 	let value = habit.measure.as_ref().map(|measure| {
 		let series = model::value_series(habit, FIRST_WEEKDAY, today);
 		let chart = if series.is_empty() {

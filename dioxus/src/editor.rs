@@ -172,6 +172,7 @@ fn TaskEditor(
 	on_saved: EventHandler<()>,
 	on_config: EventHandler<Config>,
 ) -> Element {
+	let habits = crate::notes::use_habits();
 	let initial = event.clone();
 	let mut task = use_signal(move || initial);
 	let seed = event.clone();
@@ -622,7 +623,7 @@ fn TaskEditor(
 						},
 					}
 				}
-				if let Some(target) = crate::notes::target_of(&event, &context.settings) {
+				if let Some(target) = crate::notes::target_with(&event, &context.settings, habits) {
 					crate::notes::LinkedNotes {
 						target,
 						former: crate::notes::former_target_of(&event, &context.settings),
@@ -846,6 +847,7 @@ fn EventEditor(
 	on_saved: EventHandler<()>,
 	on_config: EventHandler<Config>,
 ) -> Element {
+	let habits = crate::notes::use_habits();
 	let initial = event.clone();
 	let mut original = use_signal(move || initial);
 	let recurring = event.details.recurring_event_id.is_some();
@@ -926,7 +928,7 @@ fn EventEditor(
 		let context = save_context.clone();
 		let staged = current.notes.clone();
 		let placed = current.place.is_some();
-		let target = crate::notes::target_of(&source, &context.settings);
+		let target = crate::notes::target_with(&source, &context.settings, habits);
 		busy.set(true);
 		error.set(None);
 		spawn(async move {
@@ -1346,7 +1348,7 @@ fn EventEditor(
 						oninput: move |event| draft.write().description = event.value(),
 					}
 				}
-				if let Some(target) = crate::notes::target_of(&source_event, &context.settings) {
+				if let Some(target) = crate::notes::target_with(&source_event, &context.settings, habits) {
 					crate::notes::LinkedNotes {
 						target,
 						former: crate::notes::former_target_of(&source_event, &context.settings),

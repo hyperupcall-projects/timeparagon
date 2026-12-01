@@ -298,7 +298,7 @@ pub fn Planner(
 					crate::calendar_gestures::Gestures { context, zoom, on_saved: move |_| revision.set(revision() + 1) }
 				}
 				if let Some(snapshot) = snapshot.as_ref() {
-					{schedule_grid(snapshot, &dates, &settings, crate::Marks { notes: notes_library, places: &config.read().travel.places }, time_format, zoom(), shown_count, on_open, on_block, (!search.is_modified()).then(|| config.read().clone()).as_ref(), &search)}
+					{schedule_grid(snapshot, &dates, &settings, crate::Marks { notes: notes_library, habits: &names.read(), places: &config.read().travel.places }, time_format, zoom(), shown_count, on_open, on_block, (!search.is_modified()).then(|| config.read().clone()).as_ref(), &search)}
 				}
 			}
 		}
@@ -615,6 +615,7 @@ mod tests {
 			&settings,
 			crate::Marks {
 				notes: &Default::default(),
+				habits: &Default::default(),
 				places: &[],
 			},
 			TimeFormat::TwelveHour,
