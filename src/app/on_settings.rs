@@ -488,9 +488,17 @@ pub(super) fn update(state: &mut State, message: SettingsMessage) -> Task<Messag
 			if state.calendar.pending_time(&id).is_some() || event.details.sending {
 				return Task::none();
 			}
+			let details = state.sleep_details.as_mut().filter(|d| d.id == id);
 			if let Err(error) = calendar::sleep::apply_timer(&mut event, timer, now) {
+				if let Some(details) = details {
+					details.error = Some(error.clone());
+				}
 				state.calendar.error = Some(error);
 				return Task::none();
+			}
+			if let Some(details) = details {
+				details.saving = true;
+				details.error = None;
 			}
 			if let Some(draft) = state.calendar.edit_draft.as_mut().filter(|d| d.id == id) {
 				draft.saving = true;
@@ -504,6 +512,17 @@ pub(super) fn update(state: &mut State, message: SettingsMessage) -> Task<Messag
 				},
 			)
 		}
+		SettingsMessage::SleepDetailsOpened(id) => {
+			state.sleep_details = Some(crate::app::SleepDetails {
+				id,
+				..Default::default()
+			});
+			Task::none()
+		}
+		SettingsMessage::SleepDetailsClosed => {
+			state.sleep_details = None;
+			Task::none()
+		}
 		SettingsMessage::SleepTimerSaved(id, result) => {
 			let event = match result {
 				Ok(event) => event,
@@ -511,10 +530,26 @@ pub(super) fn update(state: &mut State, message: SettingsMessage) -> Task<Messag
 					if let Some(draft) = state.calendar.edit_draft.as_mut().filter(|d| d.id == id) {
 						draft.saving = false;
 					}
+					if let Some(details) = state.sleep_details.as_mut().filter(|d| d.id == id) {
+						details.saving = false;
+						details.error = Some(error.clone());
+					}
 					state.calendar.error = Some(error);
 					return Task::none();
 				}
 			};
+			if let Some(details) = state.sleep_details.as_mut().filter(|d| d.id == id) {
+				details.saving = false;
+			}
+			if !event
+				.details
+				.sleep
+				.as_ref()
+				.is_some_and(calendar::sleep::Record::sleeping)
+			{
+				// Woken up: the details have nothing left to show.
+				state.sleep_details = None;
+			}
 			state.calendar.forget_event(&id);
 			if state
 				.calendar

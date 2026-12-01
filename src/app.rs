@@ -329,6 +329,17 @@ impl Popup {
 	}
 }
 
+/// The details of a running night, open from the sleep strip.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SleepDetails {
+	/// The night, by id, so the next night does not open them by itself.
+	pub id: String,
+	/// Its Wake up is on its way to Google.
+	pub saving: bool,
+	/// Why the last Wake up failed.
+	pub error: Option<String>,
+}
+
 pub struct State {
 	pub picker: Option<crate::ui::controls::Picker>,
 	/// The time field whose hour and minute popover is open, by its key.
@@ -367,6 +378,8 @@ pub struct State {
 	pub alarms: alarms::Alarms,
 	pub reminders: crate::reminders::Reminders,
 	pub sleep_alarm_editor: Option<crate::sleep_alarms::Editor>,
+	/// The running night whose details are open from the sleep strip.
+	pub sleep_details: Option<SleepDetails>,
 
 	pub screen: Screen,
 	pub view: CalendarView,
@@ -630,6 +643,9 @@ pub enum SettingsMessage {
 	SleepActualEndChanged(String),
 	/// The Start sleep or Finish sleep button of the night with this id.
 	SleepTimerPressed(String),
+	/// The sleep strip was clicked: show the running night's details.
+	SleepDetailsOpened(String),
+	SleepDetailsClosed,
 	SleepTimerSaved(String, Result<calendar::Event, String>),
 	CalendarWeekRangeChanged(config::WeekRange),
 
@@ -964,6 +980,7 @@ impl State {
 			alarms: alarms::Alarms::default(),
 			reminders: crate::reminders::Reminders::default(),
 			sleep_alarm_editor: None,
+			sleep_details: None,
 			screen: Screen::Calendar,
 			view: CalendarView::default(),
 			plan_view: CalendarView::Day,
@@ -2091,6 +2108,9 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 	if state.screen == Screen::Settings && state.sleep_alarm_editor.is_some() {
 		return escape(Message::SleepAlarms(crate::sleep_alarms::Action::Close));
 	}
+	if state.open_sleep_details().is_some() {
+		return escape(Message::Settings(SettingsMessage::SleepDetailsClosed));
+	}
 	if state.travel.map.active {
 		return escape(Message::Travel(crate::travel::Action::Map(
 			crate::travel::map::Action::Close,
@@ -2762,5 +2782,16 @@ impl State {
 			.draft
 			.as_mut()
 			.map_or(&mut self.task_editor, |draft| &mut draft.editor)
+	}
+
+	/// The running night whose details are open, while it is still running:
+	/// once it finishes, here or elsewhere, they are gone.
+	pub fn open_sleep_details(&self) -> Option<(&calendar::Event, &SleepDetails)> {
+		let open = self.sleep_details.as_ref()?;
+		let event = self
+			.calendar
+			.active_sleep()
+			.filter(|event| event.id == open.id)?;
+		Some((event, open))
 	}
 }

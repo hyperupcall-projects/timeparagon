@@ -5,7 +5,6 @@
 
 use std::sync::Mutex;
 
-use chrono::{DateTime, Local};
 use dioxus::prelude::*;
 use timeparagon_core::calendar::time_format::{self, TimeFormat};
 use timeparagon_core::calendar::{self, Event, sleep};
@@ -147,69 +146,6 @@ fn use_clock_tick() {
 	let _ = tick();
 }
 
-/// "45m", "8h" or "7h 45m".
-fn span_label(minutes: i64) -> String {
-	if minutes < 60 {
-		format!("{}m", minutes.max(0))
-	} else {
-		sleep::minutes_label(minutes)
-	}
-}
-
-/// When the running night meets its target: the planned amount of sleep,
-/// counted from when sleep began.
-fn target_wake(event: &Event) -> DateTime<Local> {
-	sleep::prediction_start(event) + (event.end - event.start)
-}
-
-/// One wake-up time in the details: after how much sleep, when, and whether
-/// it is the night's target.
-#[derive(Debug, Clone, PartialEq)]
-struct WakeOption {
-	amount: String,
-	at: DateTime<Local>,
-	target: bool,
-}
-
-/// The wake-up times for 6 to 9 hours in order, the target among them; a
-/// target of a whole number of those hours marks its row rather than
-/// repeating it.
-fn wake_options(event: &Event) -> Vec<WakeOption> {
-	let start = sleep::prediction_start(event);
-	let target = target_wake(event);
-	let mut options: Vec<WakeOption> = sleep::PREDICTED_HOURS
-		.iter()
-		.map(|&hours| {
-			let at = start + chrono::Duration::hours(hours);
-			WakeOption {
-				amount: format!("{hours}h"),
-				at,
-				target: at == target,
-			}
-		})
-		.collect();
-	if !options.iter().any(|option| option.target) {
-		options.push(WakeOption {
-			amount: sleep::minutes_label((target - start).num_minutes()),
-			at: target,
-			target: true,
-		});
-		options.sort_by_key(|option| option.at);
-	}
-	options
-}
-
-/// What the strip says: until the night's planned wake-up, or, once that has
-/// passed, that sleep has run past it.
-fn strip_title(event: &Event, now: DateTime<Local>, format: TimeFormat) -> String {
-	let at = time_format::clock(event.end, format);
-	if now < event.end {
-		format!("Sleeping until {at}")
-	} else {
-		format!("Sleeping past {at}")
-	}
-}
-
 fn moon_icon() -> Element {
 	rsx! {
 		svg {
@@ -242,7 +178,7 @@ pub fn SleepStrip(
 	{
 		return rsx! {};
 	}
-	let title = strip_title(&event, timeparagon_core::clock::now(), time_format);
+	let title = sleep::sleeping_title(&event, timeparagon_core::clock::now(), time_format);
 	rsx! {
 		button {
 			class: "sleep-strip",
@@ -278,37 +214,19 @@ pub fn SleepSheet(
 		return rsx! {};
 	};
 	let now = timeparagon_core::clock::now();
-	let slept = (now - start).num_minutes().max(0);
-	let target = (event.end - event.start).num_minutes().max(0);
+	let Some(progress) = sleep::Progress::of(&event, now) else {
+		return rsx! {};
+	};
+	let sleep::Progress { slept, target } = progress;
 	let target_label = sleep::minutes_label(target);
-	let progress = if target == 0 {
-		100
-	} else {
-		(slept * 100 / target).min(100)
-	};
-	let remaining = target - slept;
-	let goal = if remaining > 0 {
-		format!(
-			"{} to go of your {target_label} target",
-			span_label(remaining)
-		)
-	} else {
-		format!("{} past your {target_label} target", span_label(-remaining))
-	};
-	let since = format!(
-		"Since {} on {}",
-		time_format::clock(start, time_format),
-		start.format("%A")
-	);
-	let slept_label = span_label(slept);
-	let rows = wake_options(&event).into_iter().map(|option| {
+	let percent = (progress.fraction() * 100.0).round();
+	let goal = progress.goal();
+	let since = sleep::since_line(start, time_format);
+	let slept_label = sleep::span_label(slept);
+	let rows = sleep::wake_options(&event).into_iter().map(|option| {
 		let passed = option.at <= now;
 		let when = time_format::clock(option.at, time_format);
-		let relative = if passed {
-			"Passed".to_owned()
-		} else {
-			format!("in {}", span_label((option.at - now).num_minutes().max(1)))
-		};
+		let relative = sleep::wake_relative(option.at, now);
 		rsx! {
 			li {
 				key: "{option.amount}",
@@ -371,7 +289,7 @@ pub fn SleepSheet(
 							aria_valuemax: "{target}",
 							aria_valuenow: "{slept.min(target)}",
 							aria_valuetext: "{slept_label} of {target_label}",
-							div { class: "sleep-progress-fill", style: "width: {progress}%" }
+							div { class: "sleep-progress-fill", style: "width: {percent}%" }
 						}
 						span { class: "hint", "{goal}" }
 					}
@@ -575,36 +493,6 @@ mod tests {
 		)
 		.unwrap();
 		event
-	}
-
-	#[test]
-	fn a_whole_hour_target_marks_its_row() {
-		let options = wake_options(&running_night());
-		let amounts: Vec<_> = options.iter().map(|o| o.amount.as_str()).collect();
-		assert_eq!(amounts, ["6h", "7h", "8h", "9h"]);
-		let target: Vec<_> = options.iter().filter(|o| o.target).collect();
-		assert_eq!(target.len(), 1);
-		assert_eq!(target[0].amount, "8h");
-		assert_eq!(target[0].at, at(8) + Duration::minutes(40));
-	}
-
-	#[test]
-	fn any_other_target_gets_its_own_row_in_order() {
-		let mut event = running_night();
-		event.end -= Duration::minutes(30);
-		let options = wake_options(&event);
-		let amounts: Vec<_> = options.iter().map(|o| o.amount.as_str()).collect();
-		assert_eq!(amounts, ["6h", "7h", "7h 30m", "8h", "9h"]);
-		assert!(options[2].target);
-		assert_eq!(options.iter().filter(|o| o.target).count(), 1);
-	}
-
-	#[test]
-	fn the_strip_says_until_when_then_past_it() {
-		let event = running_night();
-		let format = TimeFormat::TwentyFourHour;
-		assert_eq!(strip_title(&event, at(3), format), "Sleeping until 09:00");
-		assert_eq!(strip_title(&event, at(9), format), "Sleeping past 09:00");
 	}
 
 	#[derive(Props, Clone, PartialEq)]

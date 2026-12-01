@@ -582,3 +582,121 @@ fn actual_sleep_is_timed_shown_and_editable_beside_the_plan() {
 			.is_none()
 	);
 }
+
+#[test]
+fn a_running_night_shows_under_the_navigation_with_its_details_a_click_away() {
+	let mut state = state();
+	let mut night = state.calendar.event("sleep").unwrap().clone();
+	// Planned 01:00–09:00, started at 00:40, and now 07:10: 6h 30m in.
+	let started = night.start - Duration::minutes(20);
+	sleep::apply_timer(&mut night, sleep::Timer::Start, started).unwrap();
+	let _clock = timeparagon::clock::freeze(
+		(night.start + Duration::minutes(6 * 60 + 10)).with_timezone(&chrono::Utc),
+	);
+	state.calendar.add_event(night.clone());
+	let format = state.config.appearance.time_format;
+	let day = state.calendar.day;
+	let clock = |hour: u32| calendar::time_format::clock(calendar::at_clock(day, hour, 40), format);
+	let metrics = ui::layout::Metrics::of(Size::new(420.0, 900.0));
+
+	let mut view = Simulator::with_size(Settings::default(), metrics.size, ui::view(&state));
+	let until = format!(
+		"Sleeping until {}",
+		calendar::time_format::clock(night.end, format)
+	);
+	assert!(view.find(until.as_str()).is_ok(), "missing {until}");
+	assert!(
+		view.find("Wake up").is_err(),
+		"Wake up waits in the details"
+	);
+	view.click("More info").unwrap();
+	let open = view
+		.into_messages()
+		.find(
+			|m| matches!(m, Message::Settings(SettingsMessage::SleepDetailsOpened(id)) if id == "sleep"),
+		)
+		.expect("More info opens the details");
+	let _ = app::update(&mut state, open);
+
+	let details = ui::sleep::details(&state, &metrics).expect("details open");
+	let mut view = Simulator::with_size(Settings::default(), metrics.size, details);
+	let since = sleep::since_line(started, format);
+	for label in [
+		"Sleeping",
+		since.as_str(),
+		"Asleep for",
+		"6h 30m",
+		"1h 30m to go of your 8h target",
+		"Wake-up times",
+		clock(6).as_str(),
+		"Passed",
+		clock(7).as_str(),
+		"in 30m",
+		clock(8).as_str(),
+		"Target",
+		clock(9).as_str(),
+	] {
+		assert!(view.find(label).is_ok(), "missing {label}");
+	}
+	view.click("Wake up").unwrap();
+	let press = view
+		.into_messages()
+		.find(
+			|m| matches!(m, Message::Settings(SettingsMessage::SleepTimerPressed(id)) if id == "sleep"),
+		)
+		.expect("Wake up finishes the night");
+	let _ = app::update(&mut state, press);
+	assert!(state.sleep_details.as_ref().unwrap().saving);
+	{
+		let details = ui::sleep::details(&state, &metrics).unwrap();
+		let mut view = Simulator::with_size(Settings::default(), metrics.size, details);
+		assert!(view.find("Saving…").is_ok());
+	}
+
+	let mut finished = night.clone();
+	sleep::apply_timer(
+		&mut finished,
+		sleep::Timer::Finish,
+		timeparagon::clock::now(),
+	)
+	.unwrap();
+	let _ = app::update(
+		&mut state,
+		Message::Settings(SettingsMessage::SleepTimerSaved(
+			"sleep".into(),
+			Ok(finished),
+		)),
+	);
+	assert!(state.sleep_details.is_none());
+	assert!(ui::sleep::details(&state, &metrics).is_none());
+	let mut view = Simulator::with_size(Settings::default(), metrics.size, ui::view(&state));
+	assert!(view.find("More info").is_err());
+}
+
+#[test]
+fn the_details_close_and_do_not_outlive_their_night() {
+	let mut state = state();
+	let mut night = state.calendar.event("sleep").unwrap().clone();
+	let start = night.start;
+	sleep::apply_timer(&mut night, sleep::Timer::Start, start).unwrap();
+	let _clock =
+		timeparagon::clock::freeze((night.start + Duration::hours(2)).with_timezone(&chrono::Utc));
+	state.calendar.add_event(night);
+	let metrics = ui::layout::Metrics::of(Size::new(420.0, 900.0));
+	let _ = app::update(
+		&mut state,
+		Message::Settings(SettingsMessage::SleepDetailsOpened("sleep".into())),
+	);
+	assert!(state.open_sleep_details().is_some());
+	let _ = app::update(
+		&mut state,
+		Message::Settings(SettingsMessage::SleepDetailsClosed),
+	);
+	assert!(ui::sleep::details(&state, &metrics).is_none());
+	// Another night's id opens nothing.
+	let _ = app::update(
+		&mut state,
+		Message::Settings(SettingsMessage::SleepDetailsOpened("other".into())),
+	);
+	assert!(state.open_sleep_details().is_none());
+}

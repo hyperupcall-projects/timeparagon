@@ -35,6 +35,7 @@ mod rounded_clip;
 pub mod routines;
 mod section_icon;
 pub mod settings;
+pub mod sleep;
 pub mod sleep_alarms;
 pub mod source_icon;
 mod step_icon;
@@ -400,15 +401,16 @@ pub fn view(state: &State) -> Element<'_, Message> {
 			}
 		};
 
+		// The sleep strip, when sleep is being timed, sits under the
+		// navigation as on the phone. Its slot is always there, so the
+		// content below keeps its state when the strip comes and goes.
 		let mut base = column![
 			container(tabs(state, &nav_metrics)).width(Length::Fixed(nav_width)),
+			sleep::strip(state).unwrap_or_else(|| Space::new().into()),
 			content
 		]
 		.width(Fill)
 		.height(Fill);
-		if let Some(strip) = sleep_strip(state) {
-			base = base.push(strip);
-		}
 		if state.sidebar.is_some() {
 			// The add-task bar belongs to the main panel; floating editors
 			// never participate in its layout.
@@ -465,6 +467,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		if state.activity.open {
 			layers.push(activity_log(state, &nav_metrics));
 		}
+		layers.extend(sleep::details(state, &metrics));
 		// The day timeline lives in the main panel unless planning puts it
 		// in the editor. Keep Focus in that same pane when a task opens beside it.
 		if state.timeblocking.focus.is_some()
@@ -1197,46 +1200,6 @@ fn below_left_of_tabs<'a>(
 
 /// The foot of the panel's left side: what is happening in the background,
 /// or "Logs" when nothing is. It opens the log either way.
-/// While sleep is being timed, a strip above the footer with how long it has
-/// run, the wake-up times for 6 to 9 hours and the target, and Finish sleep.
-fn sleep_strip<'a>(state: &State) -> Option<Element<'a, Message>> {
-	let event = state.calendar.active_sleep()?;
-	let record = event.details.sleep.as_ref()?;
-	let start = record.actual_start?;
-	let format = state.config.appearance.time_format;
-	let elapsed = (crate::clock::now() - start).num_minutes();
-	let finish = button(text("Finish sleep").size(12))
-		.padding([4, 8])
-		.style(crate::ui::controls::secondary)
-		.on_press(Message::Settings(
-			crate::app::SettingsMessage::SleepTimerPressed(event.id.clone()),
-		));
-	let details = column![
-		text(format!(
-			"Sleeping since {} · {}",
-			crate::calendar::time_format::clock(start, format),
-			crate::calendar::sleep::minutes_label(elapsed)
-		))
-		.size(12),
-		text(format!(
-			"Wake up: {}",
-			crate::calendar::sleep::predictions_line(event, format)
-		))
-		.size(11)
-		.style(text::secondary),
-	]
-	.spacing(2)
-	.width(Fill);
-	Some(
-		container(row![details, finish].spacing(8).align_y(Alignment::Center))
-			.id("sleep-status")
-			.width(Fill)
-			.padding([4, 8])
-			.style(crate::ui::controls::surface)
-			.into(),
-	)
-}
-
 fn activity_button<'a>(state: &State) -> Element<'a, Message> {
 	let label = text(state.activity.label().to_owned())
 		.size(12)

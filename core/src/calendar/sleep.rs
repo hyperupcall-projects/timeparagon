@@ -165,6 +165,128 @@ pub fn predictions_line(event: &Event, format: time_format::TimeFormat) -> Strin
 		.join(" · ")
 }
 
+/// "45m", "8h" or "7h 45m": [`minutes_label`] without a "0h" under an hour.
+pub fn span_label(minutes: i64) -> String {
+	if minutes < 60 {
+		format!("{}m", minutes.max(0))
+	} else {
+		minutes_label(minutes)
+	}
+}
+
+/// When the running night meets its target: the planned amount of sleep,
+/// counted from when sleep began.
+pub fn target_wake(event: &Event) -> DateTime<Local> {
+	prediction_start(event) + (event.end - event.start)
+}
+
+/// One wake-up time in a running night's details: after how much sleep,
+/// when, and whether it is the night's target.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WakeOption {
+	pub amount: String,
+	pub at: DateTime<Local>,
+	pub target: bool,
+}
+
+/// The wake-up times for 6 to 9 hours in order, the target among them; a
+/// target of a whole number of those hours marks its row rather than
+/// repeating it.
+pub fn wake_options(event: &Event) -> Vec<WakeOption> {
+	let start = prediction_start(event);
+	let target = target_wake(event);
+	let mut options: Vec<WakeOption> = PREDICTED_HOURS
+		.iter()
+		.map(|&hours| {
+			let at = start + Duration::hours(hours);
+			WakeOption {
+				amount: format!("{hours}h"),
+				at,
+				target: at == target,
+			}
+		})
+		.collect();
+	if !options.iter().any(|option| option.target) {
+		options.push(WakeOption {
+			amount: minutes_label((target - start).num_minutes()),
+			at: target,
+			target: true,
+		});
+		options.sort_by_key(|option| option.at);
+	}
+	options
+}
+
+/// How far off a wake-up time is: "in 45m", or "Passed".
+pub fn wake_relative(at: DateTime<Local>, now: DateTime<Local>) -> String {
+	if at <= now {
+		"Passed".to_owned()
+	} else {
+		format!("in {}", span_label((at - now).num_minutes().max(1)))
+	}
+}
+
+/// What the strip over a running night says: until its planned wake-up, or,
+/// once that has passed, that sleep has run past it.
+pub fn sleeping_title(
+	event: &Event,
+	now: DateTime<Local>,
+	format: time_format::TimeFormat,
+) -> String {
+	let at = time_format::clock(event.end, format);
+	if now < event.end {
+		format!("Sleeping until {at}")
+	} else {
+		format!("Sleeping past {at}")
+	}
+}
+
+/// "Since 23:10 on Monday": when the running night began.
+pub fn since_line(start: DateTime<Local>, format: time_format::TimeFormat) -> String {
+	format!(
+		"Since {} on {}",
+		time_format::clock(start, format),
+		start.format("%A")
+	)
+}
+
+/// How a running night stands against its target, as its details show it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+	/// Minutes asleep so far.
+	pub slept: i64,
+	/// The planned amount of sleep, in minutes.
+	pub target: i64,
+}
+impl Progress {
+	/// `None` unless the night's timer has started.
+	pub fn of(event: &Event, now: DateTime<Local>) -> Option<Self> {
+		let start = event.details.sleep.as_ref()?.actual_start?;
+		Some(Self {
+			slept: (now - start).num_minutes().max(0),
+			target: (event.end - event.start).num_minutes().max(0),
+		})
+	}
+	/// How much of the target has been slept, from 0 to 1.
+	pub fn fraction(&self) -> f32 {
+		if self.target == 0 {
+			1.0
+		} else {
+			(self.slept as f32 / self.target as f32).min(1.0)
+		}
+	}
+	/// "1h 30m to go of your 8h target", or how far past it.
+	pub fn goal(&self) -> String {
+		let target = minutes_label(self.target);
+		let remaining = self.target - self.slept;
+		if remaining > 0 {
+			format!("{} to go of your {target} target", span_label(remaining))
+		} else {
+			format!("{} past your {target} target", span_label(-remaining))
+		}
+	}
+}
+
 /// What the sleep notification says once the timer has started or finished,
 /// as (summary, body): while sleeping, since when and the wake-up times; once
 /// finished, how long was slept against the plan.
@@ -1420,6 +1542,64 @@ mod tests {
 		assert_eq!(
 			events[0].details.sleep.as_ref().unwrap().actual_start,
 			Some(at(1))
+		);
+	}
+
+	/// Night planned 01:00–09:00 (8h), started at 00:40.
+	fn running_night() -> Event {
+		let mut event = appointment(1);
+		event.end = at(9);
+		event.details.sleep = Some(Record::planned(date()));
+		apply_timer(&mut event, Timer::Start, at(1) - Duration::minutes(20)).unwrap();
+		event
+	}
+
+	#[test]
+	fn a_whole_hour_target_marks_its_row() {
+		let options = wake_options(&running_night());
+		let amounts: Vec<_> = options.iter().map(|o| o.amount.as_str()).collect();
+		assert_eq!(amounts, ["6h", "7h", "8h", "9h"]);
+		let target: Vec<_> = options.iter().filter(|o| o.target).collect();
+		assert_eq!(target.len(), 1);
+		assert_eq!(target[0].amount, "8h");
+		assert_eq!(target[0].at, at(8) + Duration::minutes(40));
+	}
+
+	#[test]
+	fn any_other_target_gets_its_own_row_in_order() {
+		let mut event = running_night();
+		event.end -= Duration::minutes(30);
+		let options = wake_options(&event);
+		let amounts: Vec<_> = options.iter().map(|o| o.amount.as_str()).collect();
+		assert_eq!(amounts, ["6h", "7h", "7h 30m", "8h", "9h"]);
+		assert!(options[2].target);
+		assert_eq!(options.iter().filter(|o| o.target).count(), 1);
+	}
+
+	#[test]
+	fn the_strip_says_until_when_then_past_it() {
+		let event = running_night();
+		let format = time_format::TimeFormat::TwentyFourHour;
+		assert_eq!(
+			sleeping_title(&event, at(3), format),
+			"Sleeping until 09:00"
+		);
+		assert_eq!(sleeping_title(&event, at(9), format), "Sleeping past 09:00");
+	}
+
+	#[test]
+	fn progress_counts_down_to_the_target_then_past_it() {
+		let event = running_night();
+		let progress = Progress::of(&event, at(7) + Duration::minutes(10)).unwrap();
+		assert_eq!(progress.goal(), "1h 30m to go of your 8h target");
+		assert!((progress.fraction() - 390.0 / 480.0).abs() < 1e-6);
+		let progress = Progress::of(&event, at(9)).unwrap();
+		assert_eq!(progress.goal(), "20m past your 8h target");
+		assert_eq!(progress.fraction(), 1.0);
+		assert_eq!(wake_relative(at(9), at(9)), "Passed");
+		assert_eq!(
+			wake_relative(at(9), at(8) + Duration::minutes(15)),
+			"in 45m"
 		);
 	}
 }
