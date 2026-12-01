@@ -577,37 +577,16 @@ fn follow(state: &mut State, link: Link) -> Task<Message> {
 /// occurrence of a habit's events leads to the habit itself. `None` for what
 /// cannot have notes: sleep, and a habit event not connected to any habit.
 pub fn target_of(state: &State, event: &Event) -> Option<Link> {
-	if event.details.sleep.is_some() {
-		return None;
-	}
-	if event.is_habit() {
-		let id = state.habits.habit_of(event)?;
-		return Some(habit_link(id, state.habits.library.habit(id)?.name.clone()));
-	}
-	let kind = if event.is_task() {
-		LinkKind::Task
-	} else if crate::timeblocking::is_block(event, &state.config.calendar) {
-		LinkKind::TimeBlock
-	} else {
-		LinkKind::Event
-	};
-	let day = event.start.date_naive();
-	Some(Link {
-		kind,
-		occurrence: crate::calendar::identity::Occurrence::of(event),
-		id: if event.is_task() {
-			event
-				.details
-				.task_data
-				.as_ref()
-				.map(|d| d.id.to_string())
-				.unwrap_or_else(|| event.id.clone())
-		} else {
-			event.id.clone()
-		},
-		title: event.title.clone(),
-		day: (day != crate::timeblocking::UNDATED).then_some(day),
-	})
+	notes::calendar_target(
+		event,
+		&state.config.calendar,
+		&state.habits.library,
+		state
+			.habits
+			.series
+			.iter()
+			.map(|series| (series.id.as_str(), series.habit_id.as_deref())),
+	)
 }
 
 /// Connects and disconnects the notes an event's editor held until it was
@@ -627,13 +606,7 @@ pub fn apply_staged(
 }
 
 pub fn habit_link(id: &str, name: String) -> Link {
-	Link {
-		kind: LinkKind::Habit,
-		occurrence: None,
-		id: id.to_owned(),
-		title: name,
-		day: None,
-	}
+	notes::habit_link(id, &name)
 }
 
 /// A link's title as it is now, when that can be known. The remembered one is

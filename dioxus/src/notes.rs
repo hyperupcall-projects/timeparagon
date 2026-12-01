@@ -14,7 +14,6 @@ use timeparagon_core::config::CalendarSettings;
 use timeparagon_core::habits::Library as HabitLibrary;
 use timeparagon_core::notes::markdown::{self, Block, Inline, Marker};
 use timeparagon_core::notes::{self, Library, Link, LinkKind, Pastel};
-use timeparagon_core::timeblocking as tb;
 
 /// How long typing must pause before the local copy is written.
 const SAVE_AFTER: Duration = Duration::from_millis(400);
@@ -291,14 +290,7 @@ pub fn target_of(
 	settings: &CalendarSettings,
 	habits: &HabitLibrary,
 ) -> Option<Link> {
-	if event.details.sleep.is_some() {
-		return None;
-	}
-	if event.is_habit() {
-		let id = habits.habit_of(event, std::iter::empty())?;
-		return Some(habit_link(id, &habits.habit(id)?.name));
-	}
-	Some(item_target(event, settings))
+	notes::calendar_target(event, settings, habits, std::iter::empty())
 }
 
 /// [`target_of`], with the habits the calendar has loaded, if any.
@@ -318,36 +310,20 @@ pub fn use_habits() -> Option<Signal<HabitLibrary>> {
 	try_use_context::<crate::habits::EventNames>().map(|names| names.0)
 }
 
-/// A note's connection to a habit, shown on every event connected to it.
-pub fn habit_link(id: &str, name: &str) -> Link {
-	Link {
-		kind: LinkKind::Habit,
-		occurrence: None,
-		id: id.to_owned(),
-		title: name.to_owned(),
-		day: None,
-	}
-}
+pub use notes::habit_link;
 
-/// The connection to an event, time block or task that is not a habit's.
-fn item_target(event: &Event, settings: &CalendarSettings) -> Link {
-	let kind = if event.is_task() {
-		LinkKind::Task
-	} else if tb::is_block(event, settings) {
-		LinkKind::TimeBlock
-	} else {
-		LinkKind::Event
-	};
-	let day = event.start.date_naive();
-	Link {
-		kind,
-		occurrence: calendar::identity::Occurrence::of(event),
-		// A task is known by its task ID, as on the desktop, so a note
-		// connected there shows here too.
-		id: task_id(event).unwrap_or_else(|| event.id.clone()),
-		title: event.title.clone(),
-		day: (day != tb::UNDATED).then_some(day),
+/// The connection to an event, time block or task in its own right, rather
+/// than through the habit it counts towards. `None` for habit events and sleep.
+fn item_target(event: &Event, settings: &CalendarSettings) -> Option<Link> {
+	if !own_notes(event) {
+		return None;
 	}
+	notes::calendar_target(
+		event,
+		settings,
+		&HabitLibrary::default(),
+		std::iter::empty(),
+	)
 }
 
 /// Whether notes can connect to an event in its own right, rather than
@@ -356,18 +332,10 @@ fn own_notes(event: &Event) -> bool {
 	event.details.sleep.is_none() && !event.is_habit()
 }
 
-fn task_id(event: &Event) -> Option<String> {
-	event
-		.details
-		.task_data
-		.as_ref()
-		.map(|data| data.id.to_string())
-}
-
 /// The connection this app used to make to a task, by its calendar event ID,
 /// which still shows the notes connected that way.
 pub fn former_target_of(event: &Event, settings: &CalendarSettings) -> Option<Link> {
-	let target = own_notes(event).then(|| item_target(event, settings))?;
+	let target = item_target(event, settings)?;
 	(target.id != event.id).then(|| Link {
 		id: event.id.clone(),
 		..target
@@ -405,8 +373,7 @@ pub fn candidates(
 	// A habit's events lead to the habit, which is connected from its page.
 	let links = events
 		.iter()
-		.filter(|event| own_notes(event))
-		.map(|event| item_target(event, settings));
+		.filter_map(|event| item_target(event, settings));
 	for link in links {
 		if link.title.to_lowercase().contains(&query)
 			&& !note.is_linked(&link)

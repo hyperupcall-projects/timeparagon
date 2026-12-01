@@ -103,6 +103,10 @@ pub struct Segment {
 	pub completed: bool,
 	/// Rank of the source it came from; 0 is the highest priority.
 	pub priority: usize,
+	/// Whether notes are connected to it, marked with a page icon.
+	pub note: bool,
+	/// Whether it has a location, marked with a pin icon.
+	pub location: bool,
 	/// The short card shown while hovering.
 	pub card: Card,
 	/// Everything about the segment, shown once it is clicked.
@@ -128,13 +132,15 @@ fn frontness(segment: &Segment, promoted: Option<&str>) -> i64 {
 }
 
 /// Every timed span of `day`, ordered back to front: the last element is the
-/// highest-priority source and is drawn on top of the rest.
+/// highest-priority source and is drawn on top of the rest. `marked` says
+/// whether an event has notes and a location, for the icons on its span.
 pub fn segments(
 	store: &Store,
 	settings: &CalendarSettings,
 	day: NaiveDate,
 	time_format: TimeFormat,
 	promoted: Option<&str>,
+	marked: impl Fn(&Event) -> (bool, bool),
 ) -> Vec<Segment> {
 	let offset = settings.day_end_minutes();
 	let timed = store.timed_events_on(day, settings);
@@ -164,6 +170,7 @@ pub fn segments(
 				.iter()
 				.position(|source| source.id == event.source_id())
 				.unwrap_or(usize::MAX);
+			let (note, location) = marked(event);
 			Segment {
 				id: event.id.clone(),
 				start_min: span.start_min,
@@ -171,6 +178,8 @@ pub fn segments(
 				color: event.display_color(settings, &store.calendars),
 				completed: event.is_task() && event.completed,
 				priority,
+				note,
+				location,
 				card: card(event, &assigned, false, time_format),
 				full: card(event, &assigned, true, time_format),
 			}
@@ -364,7 +373,14 @@ mod tests {
 			day,
 		);
 
-		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour, None);
+		let found = segments(
+			&store,
+			&settings,
+			day,
+			TimeFormat::TwentyFourHour,
+			None,
+			|_| (false, false),
+		);
 		let titles: Vec<_> = found
 			.iter()
 			.map(|segment| segment.card.title.as_str())
@@ -396,6 +412,7 @@ mod tests {
 			day,
 			TimeFormat::TwentyFourHour,
 			Some("standup"),
+			|_| (false, false),
 		);
 
 		assert_eq!(found.last().map(|s| s.id.as_str()), Some("standup"));
@@ -407,7 +424,14 @@ mod tests {
 		let settings = CalendarSettings::default();
 		let store = store(vec![event("standup", "work", at(day, 9, 15), 45)], day);
 
-		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour, None);
+		let found = segments(
+			&store,
+			&settings,
+			day,
+			TimeFormat::TwentyFourHour,
+			None,
+			|_| (false, false),
+		);
 
 		assert_eq!(found.len(), 1);
 		assert_eq!((found[0].start_min, found[0].end_min), (555, 600));
@@ -504,7 +528,14 @@ mod tests {
 			day,
 		);
 
-		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour, None);
+		let found = segments(
+			&store,
+			&settings,
+			day,
+			TimeFormat::TwentyFourHour,
+			None,
+			|_| (false, false),
+		);
 		let block = found.iter().find(|s| s.card.title == "b1").unwrap();
 
 		let tasks: Vec<_> = block
@@ -520,5 +551,33 @@ mod tests {
 		);
 		assert!(block.card.lines.contains(&"2 assigned tasks".to_owned()));
 		assert!(!block.card.lines.iter().any(|line| line.contains("first")));
+	}
+
+	#[test]
+	fn segments_carry_whether_their_event_has_notes_and_a_location() {
+		let day = NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+		let settings = CalendarSettings::default();
+		let store = store(
+			vec![
+				event("standup", "work", at(day, 9, 0), 60),
+				event("lunch", "work", at(day, 12, 0), 30),
+			],
+			day,
+		);
+
+		let found = segments(
+			&store,
+			&settings,
+			day,
+			TimeFormat::TwentyFourHour,
+			None,
+			|event| (event.id == "standup", event.id == "lunch"),
+		);
+		let marked = |id: &str| {
+			let segment = found.iter().find(|segment| segment.id == id).unwrap();
+			(segment.note, segment.location)
+		};
+		assert_eq!(marked("standup"), (true, false));
+		assert_eq!(marked("lunch"), (false, true));
 	}
 }

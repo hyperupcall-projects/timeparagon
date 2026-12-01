@@ -86,10 +86,12 @@ Notes connect to events, time blocks, tasks and habits.
 - Searching from inside a note finds all unarchived habits, but only the events,
   time blocks and tasks already loaded within 30 days of the day in view. For
   anything else, connect from its details pane.
-- On the calendar grids, a block with notes connected shows a page icon in
-  its bottom-left corner, and one with a location shows a pin to the right of
-  it. Either is left out when the block has no room for it below its title
-  and time.
+- On the calendar grids and the Android widget, a block with notes connected
+  shows a page icon in its bottom-left corner, and one with a location shows
+  a pin to the right of it. Either is left out when the block has no room for
+  it below its title and time. The dock shows them at the end of each span
+  (stacked when the dock runs down a side) once it is wide enough for them;
+  the default 10px is not.
 
 ## Colors
 

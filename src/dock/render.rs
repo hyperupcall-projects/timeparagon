@@ -22,6 +22,7 @@ use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 use super::config::DockConfig;
 use super::model::{Card, DAY_MINUTES, DayWindow, Segment};
 use crate::config::DockSide;
+use timeparagon_core::marks::{self as look, Mark, Step, marks};
 
 /// Shortest a segment is ever drawn, so a five-minute task is still hoverable.
 const MIN_SEGMENT_HEIGHT: f32 = 3.0;
@@ -53,6 +54,12 @@ const MENU_DOT: f32 = 8.0;
 /// Roughly how wide one character is at the menu's body size, used to keep a
 /// long title on a single row.
 const MENU_CHAR_WIDTH: f32 = 7.0;
+
+/// The smallest an icon on a span is drawn. A strip too thin for that
+/// shows none.
+const MARK_MIN: f32 = 8.0;
+/// The space between an icon and the sides of its span.
+const MARK_INSET: f32 = 2.0;
 
 /// The theme colors the dock paints with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -637,6 +644,7 @@ impl Renderer {
 				(x + inset, y, w - 2.0 * inset, h)
 			};
 			fill_rounded(pixmap, layout, rect, 2.0, segment.color, alpha);
+			paint_marks(pixmap, layout, rect, segment, alpha);
 
 			if hovered {
 				stroke_rounded(pixmap, layout, rect, 2.0, palette.text, 1.0);
@@ -1166,6 +1174,93 @@ fn menu_label(text: &str, width: f32) -> String {
 	short
 }
 
+/// Where each of a span's icons goes, as (x, y, side): across the middle of
+/// the strip, gathered at the span's bottom-left end, which is its bottom on a
+/// strip down a side and its left on one across the top or bottom. Only as
+/// many as fit along the span are kept, the note first.
+fn mark_slots(
+	layout: &Layout,
+	(x, y, w, h): (f32, f32, f32, f32),
+	marks: impl Iterator<Item = Mark>,
+) -> Vec<(Mark, (f32, f32, f32))> {
+	let vertical = layout.side.is_vertical();
+	let (across, along) = if vertical { (w, h) } else { (h, w) };
+	let size = look::SIZE.min(across - 2.0 * MARK_INSET);
+	if size < MARK_MIN {
+		return Vec::new();
+	}
+	let room = along - look::BOTTOM - MARK_INSET;
+	let marks: Vec<Mark> = marks
+		.take(((room + look::GAP) / (size + look::GAP)).floor().max(0.0) as usize)
+		.collect();
+	let length = marks.len() as f32 * (size + look::GAP) - look::GAP;
+	let middle = (across - size) / 2.0;
+	marks
+		.into_iter()
+		.enumerate()
+		.map(|(index, mark)| {
+			let offset = index as f32 * (size + look::GAP);
+			let slot = if vertical {
+				(x + middle, y + h - look::BOTTOM - length + offset, size)
+			} else {
+				(x + look::BOTTOM + offset, y + middle, size)
+			};
+			(mark, slot)
+		})
+		.collect()
+}
+
+/// Draws a span's note and location icons, in the ink that reads on it.
+fn paint_marks(
+	pixmap: &mut Pixmap,
+	layout: &Layout,
+	rect: (f32, f32, f32, f32),
+	segment: &Segment,
+	alpha: f32,
+) {
+	let ink = crate::calendar::colors::on_color(segment.color);
+	for (mark, (x, y, size)) in mark_slots(layout, rect, marks(segment.note, segment.location)) {
+		let s = size / look::GRID;
+		let p = |[px, py]: [f32; 2]| ((x + px * s) * layout.scale, (y + py * s) * layout.scale);
+		let mut path = PathBuilder::new();
+		for step in look::steps(mark.path()) {
+			match step {
+				Step::Move(px, py) => {
+					let (a, b) = p([px, py]);
+					path.move_to(a, b);
+				}
+				Step::Line(px, py) => {
+					let (a, b) = p([px, py]);
+					path.line_to(a, b);
+				}
+				Step::Quad(control, to) => {
+					let ((cx, cy), (tx, ty)) = (p(control), p(to));
+					path.quad_to(cx, cy, tx, ty);
+				}
+				Step::Cubic(first, second, to) => {
+					let ((ax, ay), (bx, by), (tx, ty)) = (p(first), p(second), p(to));
+					path.cubic_to(ax, ay, bx, by, tx, ty);
+				}
+				Step::Close => path.close(),
+			}
+		}
+		let Some(path) = path.finish() else { continue };
+		let stroke = Stroke {
+			width: (look::STROKE * s).max(1.0) * layout.scale,
+			line_cap: tiny_skia::LineCap::Round,
+			line_join: tiny_skia::LineJoin::Round,
+			..Stroke::default()
+		};
+		pixmap.stroke_path(
+			&path,
+			&paint_for(ink, 0.85 * alpha),
+			&stroke,
+			Transform::identity(),
+			None,
+		);
+	}
+}
+
 fn paint_for(color: Color, alpha: f32) -> Paint<'static> {
 	let mut paint = Paint::default();
 	paint.set_color_rgba8(
@@ -1299,6 +1394,8 @@ mod tests {
 			color: Color::from_rgb(0.2, 0.4, 0.9),
 			completed: false,
 			priority: 0,
+			note: false,
+			location: false,
 			full: Card {
 				lines: vec!["Room 4".into(), "Everything else".into()],
 				..card.clone()
@@ -1985,5 +2082,51 @@ mod tests {
 		assert_eq!(&canvas[..20], &[0; 20]);
 		assert_eq!(&canvas[20..28], &[21, 22, 23, 24, 25, 26, 27, 28]);
 		assert_eq!(&canvas[28..], &[0; 4]);
+	}
+
+	#[test]
+	fn span_icons_gather_at_the_bottom_left_end_and_drop_what_does_not_fit() {
+		let layout = |side, width| {
+			let config = DockConfig {
+				side,
+				width,
+				border_width: 1.0,
+				..DockConfig::default()
+			};
+			Layout::new(&config, 400, 400, 1)
+		};
+		let both = || marks(true, true);
+		let left = layout(DockSide::Left, 20);
+
+		// Down a side, the note sits above the pin, which ends the span.
+		let slots = mark_slots(&left, (1.0, 100.0, 18.0, 60.0), both());
+		assert_eq!(slots.len(), 2);
+		let ((note, (nx, ny, size)), (pin, (px, py, _))) = (slots[0], slots[1]);
+		assert_eq!((note, pin), (Mark::Note, Mark::Location));
+		assert_eq!(nx, px);
+		assert_eq!(nx, 1.0 + (18.0 - size) / 2.0);
+		assert!(ny < py);
+		assert_eq!(py + size, 160.0 - look::BOTTOM);
+
+		// A short span keeps only the note, and a shorter one neither.
+		let short = mark_slots(&left, (1.0, 100.0, 18.0, 20.0), both());
+		assert_eq!(
+			short.iter().map(|slot| slot.0).collect::<Vec<_>>(),
+			[Mark::Note]
+		);
+		assert!(mark_slots(&left, (1.0, 100.0, 18.0, 10.0), both()).is_empty());
+
+		// The default thin strip has no room for an icon at all.
+		let thin = layout(DockSide::Left, 10);
+		assert!(mark_slots(&thin, (1.0, 100.0, 8.0, 60.0), both()).is_empty());
+
+		// Across the bottom, the icons run from the span's left end.
+		let bottom = layout(DockSide::Bottom, 20);
+		let slots = mark_slots(&bottom, (100.0, 381.0, 60.0, 18.0), both());
+		assert_eq!(slots.len(), 2);
+		let ((_, (nx, ny, _)), (_, (px, py, _))) = (slots[0], slots[1]);
+		assert_eq!(nx, 100.0 + look::BOTTOM);
+		assert!(px > nx);
+		assert_eq!(ny, py);
 	}
 }

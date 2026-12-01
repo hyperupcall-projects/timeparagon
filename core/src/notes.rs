@@ -114,6 +114,59 @@ pub struct Link {
 	pub day: Option<NaiveDate>,
 }
 
+/// What a note connected to a calendar item is really connected to. Every
+/// occurrence of a habit's events leads to the habit itself, found among
+/// `habits` with the habit series known, as for
+/// [`crate::habits::Library::habit_of`]. `None` for what cannot have notes:
+/// sleep, and a habit event not connected to any habit.
+pub fn calendar_target<'a>(
+	event: &'a crate::calendar::Event,
+	settings: &crate::config::CalendarSettings,
+	habits: &crate::habits::Library,
+	series: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) -> Option<Link> {
+	use crate::timeblocking as tb;
+	if event.details.sleep.is_some() {
+		return None;
+	}
+	if event.is_habit() {
+		let id = habits.habit_of(event, series)?;
+		return Some(habit_link(id, &habits.habit(id)?.name));
+	}
+	let kind = if event.is_task() {
+		LinkKind::Task
+	} else if tb::is_block(event, settings) {
+		LinkKind::TimeBlock
+	} else {
+		LinkKind::Event
+	};
+	let day = event.start.date_naive();
+	Some(Link {
+		kind,
+		occurrence: crate::calendar::identity::Occurrence::of(event),
+		// A task is known by its task ID, which stays the same when it is
+		// scheduled and returned to the inbox.
+		id: event
+			.details
+			.task_data
+			.as_ref()
+			.map_or_else(|| event.id.clone(), |data| data.id.to_string()),
+		title: event.title.clone(),
+		day: (day != tb::UNDATED).then_some(day),
+	})
+}
+
+/// A note's connection to a habit, shown on every event connected to it.
+pub fn habit_link(id: &str, name: &str) -> Link {
+	Link {
+		kind: LinkKind::Habit,
+		occurrence: None,
+		id: id.to_owned(),
+		title: name.to_owned(),
+		day: None,
+	}
+}
+
 /// Events and time blocks are one kind of thing to connect to: an event can
 /// become a time block and back.
 fn calendar_item(kind: LinkKind) -> bool {

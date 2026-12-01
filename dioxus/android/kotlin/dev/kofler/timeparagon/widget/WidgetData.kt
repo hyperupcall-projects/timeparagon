@@ -39,6 +39,8 @@ class WidgetDay(
     val hours: List<String>,
     val allDay: List<AllDayEvent>,
     val items: List<WidgetItem>,
+    /** Each icon's outline by name, as SVG path data on a 24-unit grid. */
+    val markPaths: Map<String, String>,
 ) {
     /** Minutes into this day right now, or null when it is not today. */
     fun nowMinutes(): Int? {
@@ -84,8 +86,13 @@ class WidgetDay(
                             halfWidth = travel.getBoolean("half_width"),
                         )
                     },
+                    marks = item.optJSONArray("marks")?.map { array, i -> array.getString(i) }
+                        ?: emptyList(),
                 )
             },
+            markPaths = json.optJSONObject("mark_paths")?.let { paths ->
+                paths.keys().asSequence().associateWith { paths.getString(it) }
+            } ?: emptyMap(),
         )
 
         private fun <T> JSONArray.map(read: (JSONArray, Int) -> T): List<T> =
@@ -105,6 +112,8 @@ class WidgetItem(
     val columns: Int,
     /** The trip that leads to this item. */
     val travel: WidgetTravel?,
+    /** The icons in its bottom-left corner, by name, in order. */
+    val marks: List<String>,
 )
 
 class WidgetTravel(

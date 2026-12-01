@@ -799,11 +799,8 @@ fn event_label(
 			}
 			if note || location {
 				div { class: "event-marks",
-					if note {
-						{mark_icon("note", NOTE_ICON)}
-					}
-					if location {
-						{mark_icon("location", LOCATION_ICON)}
+					for mark in timeparagon_core::marks::marks(note, location) {
+						{mark_icon(mark)}
 					}
 				}
 			}
@@ -811,25 +808,12 @@ fn event_label(
 	}
 }
 
-/// A page with its corner folded over and two lines of writing.
-const NOTE_ICON: &[&str] = &[
-	"M14.5 2.5H6.5Q4.5 2.5 4.5 4.5V19.5Q4.5 21.5 6.5 21.5H17.5Q19.5 21.5 19.5 19.5V7.5Z",
-	"M14.5 2.5V7.5H19.5",
-	"M8.5 12.5H15.5",
-	"M8.5 16.5H13",
-];
-/// A map pin: a round head narrowing to a point, with a hole.
-const LOCATION_ICON: &[&str] = &[
-	"M12 21.5C8 17.5 4.5 13.5 4.5 9.5A7.5 7.5 0 0 1 19.5 9.5C19.5 13.5 16 17.5 12 21.5Z",
-	"M14.5 9.5A2.5 2.5 0 1 1 9.5 9.5A2.5 2.5 0 1 1 14.5 9.5Z",
-];
-
 /// One of the icons along the bottom of an event.
-fn mark_icon(kind: &'static str, paths: &'static [&'static str]) -> Element {
+fn mark_icon(mark: timeparagon_core::marks::Mark) -> Element {
 	rsx! {
 		svg {
 			class: "event-mark",
-			"data-mark": kind,
+			"data-mark": mark.name(),
 			view_box: "0 0 24 24",
 			fill: "none",
 			stroke: "currentColor",
@@ -838,9 +822,7 @@ fn mark_icon(kind: &'static str, paths: &'static [&'static str]) -> Element {
 			stroke_linejoin: "round",
 			"aria-hidden": "true",
 			"focusable": "false",
-			for d in paths {
-				path { d: *d }
-			}
+			path { d: mark.path() }
 		}
 	}
 }

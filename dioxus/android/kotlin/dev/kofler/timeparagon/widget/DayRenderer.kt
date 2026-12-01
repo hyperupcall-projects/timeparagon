@@ -5,7 +5,9 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.TextPaint
@@ -30,6 +32,44 @@ private const val TRAVEL_MIN_DP = 16f
 
 /** Below this a column cannot show a useful word, so the rest collapse into "+N". */
 private const val MIN_COLUMN_DP = 58f
+
+/** An item's icons, as in `timeparagon_core::marks`: their side, the space
+ * between two, below them, and kept above them clear of the text. */
+private const val MARK_DP = 12f
+private const val MARK_GAP_DP = 3f
+private const val MARK_BOTTOM_DP = 4f
+private const val MARK_CLEARANCE_DP = 1f
+
+/** The units the icons' paths are drawn in, and their strokes' width in them. */
+private const val MARK_GRID = 24f
+private const val MARK_STROKE = 2f
+
+/**
+ * Reads path data written with absolute M, L, Q, C and Z, which is all
+ * `timeparagon_core::marks` writes. Anything else is skipped.
+ */
+internal fun parsePath(data: String): Path {
+    val path = Path()
+    val tokens = data.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    var index = 0
+    while (index < tokens.size) {
+        val token = tokens[index++]
+        val n = mutableListOf<Float>()
+        token.substring(1).toFloatOrNull()?.let { n += it }
+        while (index < tokens.size) {
+            n += tokens[index].toFloatOrNull() ?: break
+            index++
+        }
+        when {
+            token[0] == 'M' && n.size == 2 -> path.moveTo(n[0], n[1])
+            token[0] == 'L' && n.size == 2 -> path.lineTo(n[0], n[1])
+            token[0] == 'Q' && n.size == 4 -> path.quadTo(n[0], n[1], n[2], n[3])
+            token[0] == 'C' && n.size == 6 -> path.cubicTo(n[0], n[1], n[2], n[3], n[4], n[5])
+            token[0] == 'Z' && n.isEmpty() -> path.close()
+        }
+    }
+    return path
+}
 
 class WidgetColors(
     val surface: Int,
@@ -99,6 +139,12 @@ class DayRenderer(
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val markStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val markPaths: Map<String, Path> = data.markPaths.mapValues { parsePath(it.value) }
     private val bold = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
 
@@ -290,11 +336,46 @@ class DayRenderer(
         canvas.clipRect(place.box)
         val left = place.box.left + dp(6f)
         val textWidth = place.box.right - dp(4f) - left
-        drawLine(canvas, item.title, left, place.box.top + dp(14f), textWidth, ink, 13f, bold)
+        var textBottom =
+            drawLine(canvas, item.title, left, place.box.top + dp(14f), textWidth, ink, 13f, bold)
         if (place.box.height() >= dp(42f) && item.time.isNotEmpty()) {
-            drawLine(canvas, item.time, left, place.box.top + dp(31f), textWidth, ink, 11f, regular)
+            textBottom =
+                drawLine(canvas, item.time, left, place.box.top + dp(31f), textWidth, ink, 11f, regular)
         }
+        drawMarks(canvas, item, place.box, left, textBottom, ink)
         canvas.restore()
+    }
+
+    /**
+     * The item's icons in its bottom-left corner, as on the app's grids: left
+     * out where they would crowd the text above or reach past its right edge.
+     */
+    private fun drawMarks(
+        canvas: Canvas,
+        item: WidgetItem,
+        box: RectF,
+        left: Float,
+        textBottom: Float,
+        ink: Int,
+    ) {
+        val size = dp(MARK_DP)
+        val top = box.bottom - dp(MARK_BOTTOM_DP) - size
+        if (top < textBottom + dp(MARK_CLEARANCE_DP) || top < box.top) return
+        markStroke.color = ink
+        markStroke.alpha = (Color.alpha(ink) * 0.85f).toInt()
+        markStroke.strokeWidth = max(1f, MARK_STROKE * size / MARK_GRID)
+        val matrix = Matrix()
+        var x = left
+        for (name in item.marks) {
+            val outline = markPaths[name] ?: continue
+            if (x + size > box.right - dp(4f)) break
+            matrix.setScale(size / MARK_GRID, size / MARK_GRID)
+            matrix.postTranslate(x, top)
+            val placed = Path(outline)
+            placed.transform(matrix)
+            canvas.drawPath(placed, markStroke)
+            x += size + dp(MARK_GAP_DP)
+        }
     }
 
     private fun drawTravel(canvas: Canvas, trip: Trip) {
@@ -331,7 +412,7 @@ class DayRenderer(
         text.textAlign = Paint.Align.LEFT
     }
 
-    /** One ellipsized line, vertically centred on [centre]. */
+    /** One ellipsized line, vertically centred on [centre]. Returns where it ends below. */
     private fun drawLine(
         canvas: Canvas,
         value: String,
@@ -341,15 +422,17 @@ class DayRenderer(
         color: Int,
         size: Float,
         face: Typeface,
-    ) {
-        if (width <= 0f) return
+    ): Float {
         text.typeface = face
         text.textSize = sp(size)
+        val metrics = text.fontMetrics
+        val bottom = centre + (metrics.descent - metrics.ascent) / 2
+        if (width <= 0f) return bottom
         text.color = color
         val line = TextUtils.ellipsize(value.replace('\n', ' '), text, width, TextUtils.TruncateAt.END)
-        val metrics = text.fontMetrics
         val baseline = centre - (metrics.ascent + metrics.descent) / 2
         canvas.drawText(line, 0, line.length, left, baseline, text)
+        return bottom
     }
 
     private fun inkOn(color: Int): Int {

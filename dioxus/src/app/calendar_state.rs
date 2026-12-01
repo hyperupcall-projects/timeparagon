@@ -220,14 +220,48 @@ fn use_platform_publication() {
 		reminders::republish(&config.read());
 	});
 	#[cfg(target_os = "android")]
+	let notes_store = use_context::<notes::NotesStore>();
+	#[cfg(target_os = "android")]
+	let habits::EventNames(habit_names) = use_context();
+	#[cfg(target_os = "android")]
 	use_effect(move || {
 		if let (Some(model), Some(snapshot)) = (day_model(), snapshot_memo()) {
 			let travel = day_travel();
 			let settings = config.read().calendar.clone();
 			let today = day::today(&settings);
+			// Looked up here, where the notes and habits are loaded, so a
+			// change to either publishes the day again.
+			let marked: std::collections::HashMap<String, (bool, bool)> = {
+				let (notes, habits, config) = (
+					notes_store.library.read(),
+					habit_names.read(),
+					config.read(),
+				);
+				let marks = crate::Marks {
+					notes: &notes,
+					habits: &habits,
+					places: &config.travel.places,
+				};
+				let search = calendar::search::Search::default();
+				model
+					.timed
+					.iter()
+					.map(|timed| {
+						let marked = marks.of(&timed.event, &settings, &search);
+						(timed.event.id.clone(), marked)
+					})
+					.collect()
+			};
 			spawn(async move {
 				let _ = editor::worker(move || {
-					widget::publish(&model, &travel, today, &settings, snapshot.fetched_at);
+					widget::publish(
+						&model,
+						&travel,
+						today,
+						&settings,
+						snapshot.fetched_at,
+						|event| marked.get(&event.id).copied().unwrap_or_default(),
+					);
 					Ok(())
 				})
 				.await;

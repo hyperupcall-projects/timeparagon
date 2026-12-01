@@ -24,6 +24,7 @@
 pub mod animation;
 pub mod config;
 pub mod launch;
+mod marks;
 pub mod model;
 pub mod render;
 
@@ -219,6 +220,7 @@ pub fn run() -> Result<()> {
 		app_config,
 		palette: Palette::from_theme(&theme),
 		store,
+		marks: marks::Sources::load(),
 		segments: Vec::new(),
 		day: today,
 		hovered: None,
@@ -457,6 +459,8 @@ struct Dock {
 	app_config: Config,
 	palette: Palette,
 	store: Store,
+	/// The notes and habits, for the icons on the spans.
+	marks: marks::Sources,
 	segments: Vec<model::Segment>,
 	day: NaiveDate,
 	/// The stretch of the day laid out along the strip.
@@ -503,12 +507,18 @@ impl Dock {
 			.map(|segment| segment.id.clone());
 		// A rebuilt stack invalidates the menu's row order.
 		self.menu = None;
+		let (marks, settings, places) = (
+			&self.marks,
+			&self.app_config.calendar,
+			&self.app_config.travel.places,
+		);
 		self.segments = model::segments(
 			&self.store,
-			&self.app_config.calendar,
+			settings,
 			self.day,
 			self.app_config.appearance.time_format,
 			self.promoted.as_deref(),
+			|event| marks.marked(event, settings, places),
 		);
 		self.pinned =
 			pinned.and_then(|id| self.segments.iter().position(|segment| segment.id == id));
@@ -549,6 +559,9 @@ impl Dock {
 				let _ = wake.send(());
 			}
 			self.refresh_segments();
+		} else if self.marks.refresh_notes() {
+			// A note connected or let go of in the app shows without a sync.
+			self.refresh_segments();
 		}
 		self.draw();
 	}
@@ -558,6 +571,8 @@ impl Dock {
 			Ok(snapshot) if snapshot.day == self.day => {
 				self.store.apply_snapshot(snapshot);
 				self.store.apply_task_colors(&self.app_config.calendar);
+				self.marks.refresh_notes();
+				self.marks.refresh_habits();
 				self.refresh_segments();
 				self.draw();
 			}

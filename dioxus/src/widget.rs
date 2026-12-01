@@ -13,6 +13,7 @@ use timeparagon_core::Color;
 use timeparagon_core::calendar::layout::{self, Span};
 use timeparagon_core::calendar::{self, Event, time_format};
 use timeparagon_core::config::CalendarSettings;
+use timeparagon_core::marks::{self, Mark};
 
 use crate::day::{self, DayModel, TimedEvent, TravelBox};
 
@@ -32,6 +33,10 @@ struct WidgetDay {
 	hours: Vec<String>,
 	all_day: Vec<WidgetAllDay>,
 	items: Vec<WidgetItem>,
+	/// The outline of each icon an item can show, by name, as SVG path data
+	/// on a 24-unit grid. The app owns the shapes, so the widget draws the
+	/// same icons as the app's grids.
+	mark_paths: std::collections::BTreeMap<&'static str, &'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,6 +57,10 @@ struct WidgetItem {
 	/// The trip that leads to this item, drawn just above it.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	travel: Option<WidgetTravel>,
+	/// The icons in its bottom-left corner, by name, in order: "note" when
+	/// notes are connected to it, then "location" when it has one.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	marks: Vec<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -79,11 +88,13 @@ fn is_todo(event: &Event) -> bool {
 	event.is_task() || event.is_calendar_task()
 }
 
+/// `marked` says whether an event has notes and a location, for its icons.
 fn widget_day(
 	model: &DayModel,
 	travel: &[TravelBox],
 	settings: &CalendarSettings,
 	updated: chrono::DateTime<chrono::Local>,
+	marked: impl Fn(&Event) -> (bool, bool),
 ) -> WidgetDay {
 	let timed: Vec<&TimedEvent> = model
 		.timed
@@ -122,6 +133,10 @@ fn widget_day(
 					minutes: trip.minutes,
 					half_width: trip.time_block,
 				}),
+			marks: {
+				let (note, location) = marked(&timed.event);
+				marks::marks(note, location).map(Mark::name).collect()
+			},
 		})
 		.collect();
 
@@ -141,6 +156,10 @@ fn widget_day(
 			})
 			.collect(),
 		items,
+		mark_paths: [Mark::Note, Mark::Location]
+			.into_iter()
+			.map(|mark| (mark.name(), mark.path()))
+			.collect(),
 	}
 }
 
@@ -206,7 +225,8 @@ pub fn publish_theme() {
 	}
 }
 
-/// Publishes the day the app is showing, if it is today.
+/// Publishes the day the app is showing, if it is today. `marked` says
+/// whether an event has notes and a location.
 #[cfg(target_os = "android")]
 pub fn publish(
 	model: &DayModel,
@@ -214,8 +234,9 @@ pub fn publish(
 	today: NaiveDate,
 	settings: &CalendarSettings,
 	updated: chrono::DateTime<chrono::Local>,
+	marked: impl Fn(&Event) -> (bool, bool),
 ) {
-	if model.day == today && write(Some(&widget_day(model, travel, settings, updated))) {
+	if model.day == today && write(Some(&widget_day(model, travel, settings, updated, marked))) {
 		notify();
 	}
 }
@@ -281,11 +302,24 @@ fn refresh() -> bool {
 	crate::habits::name_events(&mut snapshot.events);
 	let model = day::build_model(&snapshot, &config.calendar);
 	let travel = day::travel_boxes(&model, &config.travel);
+	// This runs while the app is closed, so it reads the notes and habits
+	// the icons are looked up in for itself.
+	let notes = timeparagon_core::notes::directory()
+		.map(|directory| timeparagon_core::notes::Library::load(&directory))
+		.unwrap_or_default();
+	let habits = crate::habits::read(timeparagon_core::task_db::path()).library;
+	let marks = crate::Marks {
+		notes: &notes,
+		habits: &habits,
+		places: &config.travel.places,
+	};
+	let search = timeparagon_core::calendar::search::Search::default();
 	write(Some(&widget_day(
 		&model,
 		&travel,
 		&config.calendar,
 		snapshot.fetched_at,
+		|event| marks.of(event, &config.calendar, &search),
 	)));
 	if config.reminders.any_enabled() {
 		refresh_reminders(&config, today);
@@ -398,7 +432,9 @@ mod tests {
 		};
 		let model = day::build_model(&snapshot, &settings);
 		let travel = day::travel_boxes(&model, travel);
-		widget_day(&model, &travel, &settings, snapshot.fetched_at)
+		widget_day(&model, &travel, &settings, snapshot.fetched_at, |event| {
+			(event.title == "Standup", event.title == "Standup")
+		})
 	}
 
 	#[test]
@@ -499,6 +535,21 @@ mod tests {
 		assert_eq!(json["items"][0]["start"], 540);
 		assert_eq!(json["items"][0]["end"], 600);
 		assert!(json["items"][0]["color"].as_str().unwrap().starts_with('#'));
+		assert_eq!(
+			json["items"][0]["marks"],
+			serde_json::json!(["note", "location"])
+		);
+		for mark in [Mark::Note, Mark::Location] {
+			assert_eq!(json["mark_paths"][mark.name()], mark.path());
+		}
+	}
+
+	#[test]
+	fn an_item_without_notes_or_a_location_has_no_icons() {
+		let day = build(vec![event("Lunch", "work", at(12, 0), at(13, 0))]);
+		assert!(day.items[0].marks.is_empty());
+		let json = serde_json::to_value(&day).unwrap();
+		assert!(json["items"][0].get("marks").is_none());
 	}
 
 	#[test]
