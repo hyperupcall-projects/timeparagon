@@ -127,11 +127,11 @@ impl TaskDraft {
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
-struct Capture {
+struct Session {
 	id: String,
 	cancel: Arc<AtomicBool>,
 }
-impl Capture {
+impl Session {
 	fn new() -> Self {
 		Self {
 			id: format!(
@@ -143,34 +143,96 @@ impl Capture {
 		}
 	}
 }
-impl Drop for Capture {
+impl Drop for Session {
 	fn drop(&mut self) {
 		self.cancel.store(true, Ordering::Relaxed);
 		media_input::cancel(&self.id);
 	}
 }
 
+/// How the creation sheet takes in what is being added: typed in by hand, or
+/// read by a model from a recording, text or a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Capture {
+	#[default]
+	Manual,
+	Voice,
+	Text,
+	Picture,
+	Upload,
+}
+
+impl Capture {
+	pub const ALL: [Capture; 5] = [
+		Capture::Manual,
+		Capture::Voice,
+		Capture::Text,
+		Capture::Picture,
+		Capture::Upload,
+	];
+
+	pub fn label(self) -> &'static str {
+		match self {
+			Capture::Manual => "Manual entry",
+			Capture::Voice => "Record voice",
+			Capture::Text => "Paste text",
+			Capture::Picture => "Take picture",
+			Capture::Upload => "Upload file or screenshot",
+		}
+	}
+
+	/// Whether its items are events read from a text or picture, reviewed one
+	/// at a time from a list.
+	pub fn reads_events(self) -> bool {
+		matches!(self, Capture::Text | Capture::Picture | Capture::Upload)
+	}
+
+	/// The icon it is shown with; typing it in by hand has none.
+	pub fn icon(self) -> Element {
+		match self {
+			Capture::Manual => rsx! {},
+			Capture::Voice => rsx! {
+				svg { class: "capture-icon", width: "20", height: "20", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
+					rect { x:"9", y:"2", width:"6", height:"12", rx:"3" }
+					path { d:"M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" }
+				}
+			},
+			Capture::Text => rsx! {
+				svg { class: "capture-icon", width:"20",height:"20",view_box:"0 0 24 24",fill:"none",stroke:"currentColor",stroke_width:"2","aria-hidden":"true",
+					path { d:"M5 3h10l4 4v14H5zM15 3v4h4M8 11h8M8 14h8M8 17h5" }
+				}
+			},
+			Capture::Picture | Capture::Upload => rsx! {
+				svg { class: "capture-icon", width:"20",height:"20",view_box:"0 0 24 24",fill:"none",stroke:"currentColor",stroke_width:"2","aria-hidden":"true",
+					rect { x:"3",y:"3",width:"18",height:"18",rx:"2" } circle { cx:"8",cy:"8",r:"1" } path { d:"m3 17 6-6 4 4 3-3 5 5" }
+				}
+			},
+		}
+	}
+}
+
+/// The controls for one way of capturing an item other than typing it in: a
+/// button that records, the box for text, or the buttons that take or fetch a
+/// picture.
 #[component]
 pub fn Controls(
 	settings: Settings,
 	context: Value,
-	voice: bool,
+	capture: Capture,
 	disabled: bool,
 	mut active: Signal<bool>,
 	on_patch: EventHandler<Patch>,
 	/// Events read from a picture or text, and which of the two ("picture", "text").
 	on_events: EventHandler<(Vec<ai_input::events::Found>, &'static str)>,
 ) -> Element {
-	let capture = use_hook(|| Arc::new(Capture::new()));
+	let session = use_hook(|| Arc::new(Session::new()));
 	let mut phase = use_signal(String::new);
 	let mut level = use_signal(|| 0.0f64);
-	let mut menu = use_signal(|| false);
-	let mut text_open = use_signal(|| false);
 	let mut text = use_signal(String::new);
 	let mut error = use_signal(|| None::<String>);
 	let mut log = use_signal(String::new);
 	let mut debug = use_signal(|| false);
-	let id = capture.id.clone();
+	let id = session.id.clone();
 	let text_settings = settings.clone();
 	let mut read_text = move || {
 		if active() || disabled || text().trim().is_empty() {
@@ -202,7 +264,6 @@ pub fn Controls(
 					error.set(Some("No calendar events found in this text".into()))
 				}
 				Ok(events) => {
-					text_open.set(false);
 					text.set(String::new());
 					on_events.call((events, "text"));
 				}
@@ -218,8 +279,8 @@ pub fn Controls(
 		}
 		let settings = settings.clone();
 		let context = context.clone();
-		let id = capture.id.clone();
-		let cancel = capture.cancel.clone();
+		let id = session.id.clone();
+		let cancel = session.cancel.clone();
 		let missing = if source == "voice" && settings.whisper_url.trim().is_empty() {
 			Some("Set the Whisper server URL in Settings → AI → Voice input")
 		} else if source == "voice" && settings.model.trim().is_empty() {
@@ -240,8 +301,6 @@ pub fn Controls(
 		}
 		error.set(None);
 		log.set(String::new());
-		menu.set(false);
-		text_open.set(false);
 		phase.set("Opening input".into());
 		active.set(true);
 		spawn(async move {
@@ -333,47 +392,51 @@ pub fn Controls(
 	let mut voice_run = run.clone();
 	let mut camera_run = run.clone();
 	let mut paste_run = run.clone();
+	let listening = phase() == "Listening";
 	rsx! {
 		div { class: "ai-input",
-			div { class: "ai-toolbar",
-				if voice {
-					button { class: "btn ai-microphone", r#type: "button", aria_label: if phase() == "Listening" { "Finish recording" } else { "Voice input" }, aria_pressed: (phase() == "Listening").to_string(),
-						style: "background: color-mix(in srgb, var(--card), white {brightness}%);", disabled: disabled || (active() && phase() != "Listening"),
-						onclick: move |_| { if active() { let _ = media_input::request(json!({"op":"stop","id":id})); phase.set("Finishing recording…".into()); } else { voice_run("voice"); } },
-						svg { width: "20", height: "20", view_box: "0 0 24 24", fill: "none", stroke: "currentColor", stroke_width: "2", "aria-hidden": "true",
-							rect { x:"9", y:"2", width:"6", height:"12", rx:"3" }
-							path { d:"M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8" }
+			match capture {
+				Capture::Voice => rsx! {
+					div { class: "ai-toolbar",
+						button { class: "btn ai-microphone ai-source", r#type: "button", aria_pressed: listening.to_string(),
+							style: "background: color-mix(in srgb, var(--card), white {brightness}%);", disabled: disabled || (active() && !listening),
+							onclick: move |_| { if active() { let _ = media_input::request(json!({"op":"stop","id":id})); phase.set("Finishing recording…".into()); } else { voice_run("voice"); } },
+							{Capture::Voice.icon()}
+							if listening { "Finish recording" } else { "Start recording" }
 						}
 					}
-				}
-				button { class:"btn", r#type:"button", aria_label:"Text input", aria_expanded: text_open().to_string(), disabled: disabled || active(), onclick:move |_| { text_open.set(!text_open()); menu.set(false); },
-					svg { width:"20",height:"20",view_box:"0 0 24 24",fill:"none",stroke:"currentColor",stroke_width:"2","aria-hidden":"true",
-						path { d:"M5 3h10l4 4v14H5zM15 3v4h4M8 11h8M8 14h8M8 17h5" }
+					if !active() {
+						p { class: "hint", "Say what to do and when; the task below fills in as it is understood." }
 					}
-				}
-				button { class:"btn", r#type:"button", aria_label:"Picture input", aria_expanded: menu().to_string(), disabled: disabled || active(), onclick:move |_| { menu.set(!menu()); text_open.set(false); },
-					svg { width:"20",height:"20",view_box:"0 0 24 24",fill:"none",stroke:"currentColor",stroke_width:"2","aria-hidden":"true",
-						rect { x:"3",y:"3",width:"18",height:"18",rx:"2" } circle { cx:"8",cy:"8",r:"1" } path { d:"m3 17 6-6 4 4 3-3 5 5" }
-					}
-				}
-				if active() { button { class:"btn",r#type:"button",onclick:move |_| debug.set(true), "{phase}" } }
-				else if !log().is_empty() { button { class:"btn",r#type:"button",onclick:move |_| debug.set(true),"Model debug" } }
-			}
-			if menu() {
-				div { class:"ai-sources",
-					button {class:"btn",r#type:"button",onclick:move |_| camera_run("camera"),"Take picture"}
-					button {class:"btn",r#type:"button",onclick:move |_| paste_run("clipboard"),"Paste image"}
-					button {class:"btn",r#type:"button",onclick:move |_| run("file"),"Choose image file"}
-					p {class:"hint","Choose a screenshot or picture (PNG, JPEG or WebP, up to 20 MB)."}
-				}
-			}
-			if text_open() {
-				div { class:"ai-sources",
+				},
+				Capture::Text => rsx! {
 					textarea { class:"client-input", aria_label:"Text to read events from", placeholder:"Paste an email, message or schedule…", rows:"6", value:"{text}", disabled: active(), oninput:move |event| text.set(event.value()) }
-					button { class:"btn primary", r#type:"button", disabled: disabled || active() || text().trim().is_empty(), onclick:move |_| read_text(), "Find events" }
-					p {class:"hint","Each event found is proposed for review; nothing is added until you add it."}
-				}
+					div { class: "ai-toolbar",
+						button { class:"btn primary", r#type:"button", disabled: disabled || active() || text().trim().is_empty(), onclick:move |_| read_text(), "Find events" }
+					}
+				},
+				Capture::Picture => rsx! {
+					div { class: "ai-toolbar",
+						button { class:"btn ai-source", r#type:"button", disabled: disabled || active(), onclick:move |_| camera_run("camera"),
+							{Capture::Picture.icon()} "Take picture"
+						}
+					}
+				},
+				Capture::Upload => rsx! {
+					div { class: "ai-toolbar",
+						button { class:"btn ai-source", r#type:"button", disabled: disabled || active(), onclick:move |_| run("file"),
+							{Capture::Upload.icon()} "Choose file"
+						}
+						button { class:"btn ai-source", r#type:"button", disabled: disabled || active(), onclick:move |_| paste_run("clipboard"),
+							{Capture::Upload.icon()} "Paste screenshot"
+						}
+					}
+					p {class:"hint","A screenshot or picture: PNG, JPEG or WebP, up to 20 MB."}
+				},
+				Capture::Manual => rsx! {},
 			}
+			if active() { button { class:"btn",r#type:"button",onclick:move |_| debug.set(true), "{phase}" } }
+			else if !log().is_empty() { button { class:"btn",r#type:"button",onclick:move |_| debug.set(true),"Model debug" } }
 			if let Some(message) = error() { p {class:"editor-error",role:"alert","{message}"} }
 			if debug() {
 				div {class:"modal-backdrop ai-debug",onpointerdown:move |event| { event.stop_propagation(); debug.set(false); },onkeydown:move |event| {if event.key() == Key::Escape { debug.set(false); }},

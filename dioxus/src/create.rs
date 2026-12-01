@@ -7,7 +7,7 @@ use timeparagon_core::calendar::{Calendar, Details, Event, sleep};
 use timeparagon_core::config::{CalendarSettings, ProjectsSettings};
 use timeparagon_core::task_input::{self, Value};
 
-use crate::ai_input::{self, TaskDraft};
+use crate::ai_input::{self, Capture, TaskDraft};
 use crate::calendar_gestures::TimeRange;
 use crate::day::{self, NewEvent};
 use crate::editor::worker;
@@ -163,6 +163,8 @@ pub fn CreateSheet(
 	let mut task_details = use_signal(|| range.map(task_in_range).unwrap_or_default());
 	let mut proposals = use_signal(Vec::<NewEvent>::new);
 	let mut selected = use_signal(|| None::<usize>);
+	let mut capture = use_signal(Capture::default);
+	let mut capture_menu = use_signal(|| false);
 	let form = EventForm {
 		title,
 		description,
@@ -189,6 +191,55 @@ pub fn CreateSheet(
 		.into_iter()
 		.filter(|calendar| !calendar.is_task_list() && !calendar.is_app_calendar(&settings))
 		.collect();
+	// The kind chip beside the title, in the color chosen so far or else the
+	// kind's own, as an item that exists shows it.
+	let chip = {
+		use timeparagon_core::calendar::colors;
+		let (name, color) = match kind() {
+			Kind::Task => ("Task", colors::TASK),
+			Kind::Event => (
+				"Event",
+				targets
+					.iter()
+					.find(|calendar| calendar.id == calendar_id())
+					.map_or(colors::DEFAULT_EVENT, |calendar| calendar.color),
+			),
+			Kind::Block => ("Time block", settings.time_block_color()),
+			Kind::Sleep => ("Sleep", settings.sleep_color()),
+		};
+		day::Source {
+			name: name.to_owned(),
+			color: colors::resolve(&color_input()).unwrap_or(color),
+		}
+	};
+	// Read events wait for one to be chosen before anything can be added.
+	let awaiting = capture().reads_events() && selected().is_none();
+	let mut choose = move |next: Capture| {
+		capture_menu.set(false);
+		if next == capture() || busy() || ai_active() {
+			return;
+		}
+		error.set(None);
+		if next.reads_events() {
+			if selected().is_none() && !proposals.read().is_empty() {
+				review.select(0);
+				kind.set(Kind::Event);
+			}
+		} else {
+			// The proposal on show goes back to the list, out of the way of
+			// what is typed in by hand.
+			if selected().is_some() {
+				review.stash();
+				selected.set(None);
+				title.set(String::new());
+				description.set(String::new());
+			}
+			if next == Capture::Voice {
+				kind.set(Kind::Task);
+			}
+		}
+		capture.set(next);
+	};
 	let tokens: Vec<String> = if kind() == Kind::Task {
 		task_input::detect(&title(), today, &projects)
 			.iter()
@@ -226,7 +277,7 @@ pub fn CreateSheet(
 	let submit_projects = projects.clone();
 	let submit = move |event: FormEvent| {
 		event.prevent_default();
-		if busy() || ai_active() {
+		if busy() || ai_active() || capture().reads_events() && selected().is_none() {
 			return;
 		}
 		let settings = settings.clone();
@@ -292,8 +343,38 @@ pub fn CreateSheet(
 	rsx! {
 		div { class: "modal-backdrop editor-backdrop",
 			form { class: "modal editor", role: "dialog", aria_label: "Add", onsubmit: submit,
-				div { class: "modal-head",
-					div { class: "modal-titles", h2 { class: "modal-title", "Add" } }
+				div { class: "modal-head create-head",
+					div { class: "capture-chooser",
+						button {
+							class: "btn capture-toggle",
+							r#type: "button",
+							aria_haspopup: "menu",
+							aria_expanded: capture_menu().to_string(),
+							disabled: busy() || ai_active(),
+							onclick: move |_| capture_menu.set(!capture_menu()),
+							{capture().icon()}
+							span { class: "capture-label", "{capture().label()}" }
+							span { class: "capture-caret", "aria-hidden": "true", "▾" }
+						}
+						if capture_menu() {
+							div { class: "color-menu-dismiss", onclick: move |_| capture_menu.set(false) }
+							div { class: "capture-menu", role: "menu", aria_label: "How to add",
+								for option in Capture::ALL {
+									button {
+										key: "{option.label()}",
+										class: "capture-option",
+										r#type: "button",
+										role: "menuitemradio",
+										aria_checked: (option == capture()).to_string(),
+										onclick: move |_| choose(option),
+										span { class: "capture-icon-slot", {option.icon()} }
+										"{option.label()}"
+									}
+								}
+							}
+						}
+					}
+					div { class: "modal-titles" }
 					button {
 						class: "modal-close",
 						r#type: "button",
@@ -303,41 +384,21 @@ pub fn CreateSheet(
 						"×"
 					}
 				}
-				div { class: "sheet-tabs",
-					{tab("Task", Kind::Task)}
-					{tab("Event", Kind::Event)}
-					{tab("Time block", Kind::Block)}
-					{tab("Sleep", Kind::Sleep)}
+				if capture() == Capture::Manual {
+					div { class: "sheet-tabs",
+						{tab("Task", Kind::Task)}
+						{tab("Event", Kind::Event)}
+						{tab("Time block", Kind::Block)}
+						{tab("Sleep", Kind::Sleep)}
+					}
 				}
 				div { class: "modal-body editor-body",
 					if let Some(message) = error() {
 						p { class: "editor-error", role: "alert", "{message}" }
 					}
-					if !proposals.read().is_empty() {
-						div { class: "ai-review",
-							p { class:"hint", "Detected events — select one to review, or remove it." }
-							for (index, proposal) in proposals().iter().enumerate() {
-								div { class:"ai-proposal",
-									button { class:"btn", r#type:"button",disabled:busy() || ai_active(),aria_pressed:(selected() == Some(index)).to_string(),
-										onclick:move |_| { review.select(index); kind.set(Kind::Event); }, "{proposal.title}" }
-									button {class:"btn",r#type:"button",aria_label:"Remove event proposal",disabled:busy() || ai_active(),onclick:move |_|review.remove(index), "×"}
-								}
-							}
-						}
-					}
-					div { class:"ai-title-row",
-
-					if kind() != Kind::Sleep { input {
-						class: "client-input",
-						r#type: "text",
-						placeholder: if kind() == Kind::Task { "Pay rent tomorrow p1 @home ~30m" } else { "Title" },
-						aria_label: "Title",
-						value: "{title}",
-						oninput: move |event| title.set(event.value()),
-					} }
-					if matches!(kind(), Kind::Task | Kind::Event) {
+					if capture() != Capture::Manual {
 						ai_input::Controls {
-							settings: models, context: ai_context, voice: kind() == Kind::Task, disabled: busy(), active: ai_active,
+							settings: models, context: ai_context, capture: capture(), disabled: busy(), active: ai_active,
 							on_patch: move |patch: timeparagon_core::ai_input::voice::Patch| {
 								let (plain_title, mut draft) = task_details().merge(&title(), today, &patch_projects);
 								if draft.due.is_empty() && on_day() { draft.due = day.to_string(); }
@@ -360,8 +421,36 @@ pub fn CreateSheet(
 							},
 						}
 					}
+					if capture().reads_events() && !proposals.read().is_empty() {
+						div { class: "ai-review",
+							p { class:"hint", "Detected events — select one to review, or remove it." }
+							for (index, proposal) in proposals().iter().enumerate() {
+								div { class:"ai-proposal",
+									button { class:"btn", r#type:"button",disabled:busy() || ai_active(),aria_pressed:(selected() == Some(index)).to_string(),
+										onclick:move |_| { review.select(index); kind.set(Kind::Event); }, "{proposal.title}" }
+									button {class:"btn",r#type:"button",aria_label:"Remove event proposal",disabled:busy() || ai_active(),onclick:move |_|review.remove(index), "×"}
+								}
+							}
+						}
 					}
-					if kind() == Kind::Task {
+					if !awaiting && kind() != Kind::Sleep {
+						div { class: "create-title-row",
+							input {
+								class: "client-input create-title",
+								r#type: "text",
+								placeholder: if kind() == Kind::Task { "Pay rent tomorrow p1 @home ~30m" } else { "Title" },
+								aria_label: "Title",
+								value: "{title}",
+								oninput: move |event| title.set(event.value()),
+							}
+							crate::editor::ColorChip { source: chip, value: color_input(), busy: busy(),
+								on_input: move |v| color_input.set(v),
+								on_pick: move |v| color_input.set(v),
+							}
+						}
+					}
+					if awaiting {}
+					else if kind() == Kind::Task {
 						TaskDetails { draft: task_details, projects: projects.clone(), disabled: busy() }
 						textarea { class:"client-input",aria_label:"Task description",placeholder:"Description",value:"{description}",oninput:move |event|description.set(event.value()) }
 						div { class: "token-row",
@@ -447,12 +536,6 @@ pub fn CreateSheet(
 								}
 							}
 						}
-						if kind() != Kind::Sleep {
-							crate::editor::ColorField { value: color_input(), busy: busy(),
-								on_input: move |v| color_input.set(v),
-								on_pick: move |v| color_input.set(v),
-							}
-						}
 						if kind() == Kind::Sleep {
 							p { class: "hint",
 								if range.is_none() { "Bedtime and wake-up, from your weekly schedule. " }
@@ -468,7 +551,7 @@ pub fn CreateSheet(
 					}
 				}
 				div { class: "editor-footer",
-					button { class: "btn primary editor-wide", r#type: "submit", disabled: busy() || ai_active(),
+					button { class: "btn primary editor-wide", r#type: "submit", disabled: busy() || ai_active() || awaiting,
 						if busy() { "Adding…" } else { "Add" }
 					}
 				}
@@ -837,17 +920,22 @@ mod media_tests {
 		assert_eq!(task.metadata.minutes, 45);
 	}
 	#[test]
-	fn media_controls_follow_the_title_and_offer_manual_task_review() {
+	fn the_sheet_opens_on_manual_entry_with_the_title_beside_its_color_chip() {
 		fn app() -> Element {
 			rsx! {CreateSheet {settings:CalendarSettings::default(),projects:ProjectsSettings::default(),calendars:vec![],default_calendar:None,day:NaiveDate::from_ymd_opt(2026,11,17).unwrap(),on_created:|_|{},on_close:|_|{}}}
 		}
 		let mut dom = VirtualDom::new(app);
 		dom.rebuild_in_place();
 		let html = dioxus_ssr::render(&dom);
+		let chooser = html.find("Manual entry").unwrap();
+		let tabs = html.find("sheet-tabs").unwrap();
 		let title = html.find("aria-label=\"Title\"").unwrap();
-		let mic = html.find("aria-label=\"Voice input\"").unwrap();
-		let image = html.find("aria-label=\"Picture input\"").unwrap();
-		assert!(title < mic && mic < image);
+		let chip = html.find("aria-label=\"Change color for Task\"").unwrap();
+		assert!(chooser < tabs && tabs < title && title < chip);
+		// The capture buttons and color controls are put away.
+		for gone in ["Start recording", "Find events", "Custom color"] {
+			assert!(!html.contains(gone), "{gone} shown");
+		}
 		for field in [
 			"Task details",
 			"Due date",
@@ -857,6 +945,46 @@ mod media_tests {
 			"Labels",
 		] {
 			assert!(html.contains(field), "{field} missing");
+		}
+	}
+	#[test]
+	fn each_capture_shows_only_its_own_controls() {
+		fn render(capture: Capture) -> String {
+			#[component]
+			fn App(capture: Capture) -> Element {
+				let active = use_signal(|| false);
+				rsx! {
+					ai_input::Controls {
+						settings: Default::default(), context: json!({}), capture, disabled: false, active,
+						on_patch: |_| {}, on_events: |_| {},
+					}
+				}
+			}
+			let mut dom = VirtualDom::new_with_props(App, AppProps { capture });
+			dom.rebuild_in_place();
+			dioxus_ssr::render(&dom)
+		}
+		let all = [
+			"Start recording",
+			"Find events",
+			"Take picture",
+			"Choose file",
+			"Paste screenshot",
+		];
+		for (capture, shown) in [
+			(Capture::Voice, &["Start recording"][..]),
+			(Capture::Text, &["Find events"][..]),
+			(Capture::Picture, &["Take picture"][..]),
+			(Capture::Upload, &["Choose file", "Paste screenshot"][..]),
+		] {
+			let html = render(capture);
+			for label in all {
+				assert_eq!(
+					html.contains(label),
+					shown.contains(&label),
+					"{capture:?}: {label}"
+				);
+			}
 		}
 	}
 }

@@ -169,7 +169,7 @@ fn Sheet(
 
 /// The desktop's kind chip opens the item's color controls below the heading.
 #[component]
-fn ColorChip(
+pub(crate) fn ColorChip(
 	source: day::Source,
 	value: String,
 	busy: bool,

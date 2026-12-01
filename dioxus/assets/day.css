@@ -4943,15 +4943,29 @@ textarea {
 .placement-bar .error-text { flex-basis: 100%; margin: 0; }
 
 /* Media entry follows the desktop draft: compact controls and a review queue. */
-.ai-title-row { display: flex; gap: 8px; align-items: start; flex-wrap: wrap; }
-.ai-title-row > .client-input { min-width: 0; flex: 1 1 160px; }
+/* The add sheet's heading: how the item is captured, opening the others. */
+.capture-chooser { position: relative; flex: none; }
+.capture-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 700; }
+.capture-caret { font-size: 12px; }
+.capture-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 3; display: grid; gap: 2px; width: min(280px, 80vw); padding: 4px; background: var(--card); color: var(--on-card); border: 1px solid var(--edge); border-radius: var(--radius-card); box-shadow: var(--shadow-floating); }
+.capture-option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-radius: var(--radius-control); cursor: pointer; }
+.capture-option:hover { background: var(--hover); }
+.capture-option[aria-checked="true"] { background: var(--accent-soft); color: var(--on-accent-soft); }
+.capture-icon-slot { display: inline-flex; width: 20px; height: 20px; flex: none; }
+.capture-icon { flex: none; }
+.ai-source { gap: 8px; padding-inline: 14px; }
+/* A new item's title looks like the heading it becomes, with its kind chip
+   pinned right; the chip opens the color controls. */
+.create-title-row { position: relative; display: flex; align-items: center; gap: 8px; }
+.create-title { flex: 1; min-width: 0; font-size: 20px; font-weight: 700; background: transparent; border-color: transparent; }
+.create-title:hover { border-color: var(--edge); background: var(--hover); }
+.create-title:focus { background: var(--card); }
+.create-title-row .color-menu { right: 0; }
 .ai-toolbar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .ai-toolbar .btn { min-height: 42px; min-width: 42px; display: inline-flex; align-items: center; justify-content: center; }
 .ai-microphone { transition: background 50ms ease-in-out; }
 .ai-microphone[aria-pressed="true"] { outline: 2px solid currentColor; }
-.ai-sources, .ai-review, .ai-task-details { display: grid; gap: 8px; }
-.ai-input { position: relative; }
-.ai-sources { position: absolute; right: 0; z-index: 2; width: min(280px, 80vw); padding: 12px; background: var(--card); border: 1px solid var(--edge); border-radius: 8px; box-shadow: var(--shadow-card); }
+.ai-input, .ai-review, .ai-task-details { display: grid; gap: 8px; }
 .ai-proposal { display: flex; gap: 6px; }
 .ai-proposal > :first-child { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .ai-proposal [aria-pressed="true"] { outline: 2px solid currentColor; }
