@@ -40,8 +40,6 @@ pub struct Reminders {
 	checked_until: Option<DateTime<Local>>,
 	/// Whether a poll is running on a worker thread.
 	polling: bool,
-	/// The sounds the desktop's sound themes provide, once looked up.
-	pub device_sounds: Option<Vec<Sound>>,
 	/// Set in the one long-running instance, the side panel. The task
 	/// popover is its own short-lived process and must not remind too.
 	pub active: bool,
@@ -61,7 +59,6 @@ pub enum Action {
 	SoundChanged(Category, Sound),
 	/// Plays the category's sound and posts a sample notification.
 	Test(Category),
-	DeviceSoundsLoaded(Vec<Sound>),
 }
 
 pub fn update(state: &mut State, action: Action) -> Task<Message> {
@@ -85,14 +82,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			state.config.reminders.enabled = enabled;
 			// Start from now: turning reminders on must not replay the past.
 			state.reminders.checked_until = None;
-			Task::batch([
-				app::queue_save(state),
-				if enabled {
-					load_device_sounds(state)
-				} else {
-					Task::none()
-				},
-			])
+			app::queue_save(state)
 		}
 		Action::CalendarRemindersToggled(enabled) => {
 			state.config.reminders.use_calendar_reminders = enabled;
@@ -120,25 +110,12 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				&sound,
 			)
 		}
-		Action::DeviceSoundsLoaded(sounds) => {
-			state.reminders.device_sounds = Some(sounds);
-			Task::none()
-		}
 	}
 }
 
 /// Whether the poll subscription should run.
 pub fn needs_poll(state: &State) -> bool {
 	state.reminders.active && state.config.reminders.any_enabled()
-}
-
-/// Looks up the desktop's sounds once, when the settings first need them.
-pub fn load_device_sounds(state: &State) -> Task<Message> {
-	if state.reminders.device_sounds.is_some() {
-		return Task::none();
-	}
-	blocking::run(|| Some(device_sounds()))
-		.map(|sounds| Message::Reminders(Action::DeviceSoundsLoaded(sounds.unwrap_or_default())))
 }
 
 fn poll(state: &mut State) -> Task<Message> {
@@ -339,72 +316,6 @@ fn default_sound_file() -> Option<PathBuf> {
 	})
 }
 
-/// Every sound the installed sound themes offer, the current theme first.
-fn device_sounds() -> Vec<Sound> {
-	let order = theme_order();
-	let mut themes: Vec<(String, PathBuf)> = Vec::new();
-	for dir in sound_dirs() {
-		let Ok(entries) = std::fs::read_dir(&dir) else {
-			continue;
-		};
-		for entry in entries.flatten() {
-			let name = entry.file_name().to_string_lossy().into_owned();
-			let stereo = entry.path().join("stereo");
-			if stereo.is_dir() && !themes.iter().any(|(seen, _)| *seen == name) {
-				themes.push((name, stereo));
-			}
-		}
-	}
-	themes.sort_by_key(|(name, _)| {
-		(
-			order
-				.iter()
-				.position(|preferred| preferred == name)
-				.unwrap_or(usize::MAX),
-			name.clone(),
-		)
-	});
-
-	let mut sounds = Vec::new();
-	for (theme, dir) in themes {
-		let Ok(entries) = std::fs::read_dir(&dir) else {
-			continue;
-		};
-		let mut files: Vec<PathBuf> = entries
-			.flatten()
-			.map(|entry| entry.path())
-			.filter(|path| {
-				path.extension()
-					.and_then(|extension| extension.to_str())
-					.is_some_and(|extension| EXTENSIONS.contains(&extension))
-			})
-			.collect();
-		files.sort();
-		sounds.extend(files.into_iter().filter_map(|file| {
-			let stem = file.file_stem()?.to_string_lossy().into_owned();
-			Some(Sound::Device {
-				name: format!("{} · {}", title_case(&theme), title_case(&stem)),
-				uri: file.to_string_lossy().into_owned(),
-			})
-		}));
-	}
-	sounds
-}
-
-/// "message-new-instant" as "Message New Instant".
-fn title_case(name: &str) -> String {
-	name.split(['-', '_', ' '])
-		.filter(|word| !word.is_empty())
-		.map(|word| {
-			let mut chars = word.chars();
-			chars.next().map_or_else(String::new, |first| {
-				first.to_uppercase().chain(chars).collect()
-			})
-		})
-		.collect::<Vec<_>>()
-		.join(" ")
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -414,12 +325,6 @@ mod tests {
 		let text = "[General]\nTheme=breeze\n\n[Sounds]\nEnable=true\nTheme=ocean\n";
 		assert_eq!(theme_from_kdeglobals(text).as_deref(), Some("ocean"));
 		assert_eq!(theme_from_kdeglobals("[General]\nTheme=x\n"), None);
-	}
-
-	#[test]
-	fn sound_names_read_as_titles() {
-		assert_eq!(title_case("message-new-instant"), "Message New Instant");
-		assert_eq!(title_case("freedesktop"), "Freedesktop");
 	}
 
 	#[test]

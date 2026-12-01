@@ -1385,14 +1385,12 @@ pub fn boot_sidebar() -> (State, Task<Message>) {
 		PANEL_FILL,
 	);
 	let (_id, open) = window::open(sidebar_settings(&panel, &state.config.views));
-	let device_sounds = crate::reminders::load_device_sounds(&state);
 
 	(
 		state,
 		Task::batch([
 			open.map(|v0| Message::System(SystemMessage::WindowOpened(v0))),
 			system_theme_task(),
-			device_sounds,
 		]),
 	)
 }

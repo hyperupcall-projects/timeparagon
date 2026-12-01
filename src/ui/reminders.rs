@@ -55,12 +55,9 @@ pub fn settings_section<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, 
 }
 
 fn sound_choices(state: &State) -> Vec<Sound> {
+	// The desktop's own sound themes are not offered, but a sound picked from
+	// one earlier stays listed so the picker still shows what is chosen.
 	let mut sounds = Sound::builtin_choices();
-	if let Some(device) = &state.reminders.device_sounds {
-		sounds.extend(device.iter().cloned());
-	}
-	// A saved sound from a theme that is no longer installed stays listed,
-	// so the picker still shows what is chosen.
 	for category in Category::ALL {
 		let chosen = &state.config.reminders.get(category).sound;
 		if !sounds.contains(chosen) {
