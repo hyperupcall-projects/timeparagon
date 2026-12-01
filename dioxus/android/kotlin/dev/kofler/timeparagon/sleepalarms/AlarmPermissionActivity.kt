@@ -10,11 +10,13 @@ import android.os.Bundle
 import android.provider.Settings
 import dev.kofler.timeparagon.reminders.Reminders
 
-/** Requests notification and exact-alarm access in sequence, then re-arms. */
+/** Requests notification, exact-alarm and DND access in sequence, then re-arms. */
 class AlarmPermissionActivity : Activity() {
     private var notificationAsked = false
     private var channelAsked = false
     private var exactAsked = false
+    private var dndAsked = false
+    private var dndSettingsAsked = false
     private var waiting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -22,6 +24,8 @@ class AlarmPermissionActivity : Activity() {
         notificationAsked = savedInstanceState?.getBoolean("notificationAsked") ?: false
         channelAsked = savedInstanceState?.getBoolean("channelAsked") ?: false
         exactAsked = savedInstanceState?.getBoolean("exactAsked") ?: false
+        dndAsked = savedInstanceState?.getBoolean("dndAsked") ?: false
+        dndSettingsAsked = savedInstanceState?.getBoolean("dndSettingsAsked") ?: false
         waiting = savedInstanceState?.getBoolean("waiting") ?: false
         if (!waiting) advance()
     }
@@ -30,6 +34,8 @@ class AlarmPermissionActivity : Activity() {
         out.putBoolean("notificationAsked", notificationAsked)
         out.putBoolean("channelAsked", channelAsked)
         out.putBoolean("exactAsked", exactAsked)
+        out.putBoolean("dndAsked", dndAsked)
+        out.putBoolean("dndSettingsAsked", dndSettingsAsked)
         out.putBoolean("waiting", waiting)
         super.onSaveInstanceState(out)
     }
@@ -57,6 +63,19 @@ class AlarmPermissionActivity : Activity() {
             exactAsked = true
             if (openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
                     .setData(Uri.parse("package:$packageName")))) return
+        }
+        if (!dndAsked && !SleepAlarmAccess.dndAccess(this)) {
+            dndAsked = true
+            if (openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))) return
+        }
+        if (SleepAlarmAccess.dndAccess(this)) {
+            SleepAlarmAccess.allowAlarms(this)
+            SleepAlarms.ensureChannel(this)
+            if (!dndSettingsAsked && SleepAlarmAccess.dndAllowsAlarms(this) != true) {
+                dndSettingsAsked = true
+                if (openSettings(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)) ||
+                    openSettings(Intent(Settings.ACTION_SOUND_SETTINGS))) return
+            }
         }
         Thread { runCatching { SleepAlarms.sync(applicationContext); Reminders.writeDeviceInfo(applicationContext) } }.start()
         finish()

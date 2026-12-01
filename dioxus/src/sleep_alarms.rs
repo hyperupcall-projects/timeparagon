@@ -304,10 +304,8 @@ fn picked_sounds(settings: &Settings) -> Result<Option<Settings>, String> {
 	Ok(Some(next))
 }
 
-/// First-run setup's permission step. Keep polling while mounted so a
-/// return from Android settings reflects both grants and denials immediately.
-#[component]
-pub fn Permissions() -> Element {
+/// Keep polling while mounted so returning from settings reflects denials too.
+fn use_alarm_device_info() -> Signal<crate::reminders::DeviceInfo> {
 	let mut info = use_signal(|| crate::reminders::device_info().unwrap_or_default());
 	use_future(move || async move {
 		loop {
@@ -320,19 +318,51 @@ pub fn Permissions() -> Element {
 			}
 		}
 	});
+	info
+}
+
+/// First-run setup's permission step.
+#[component]
+pub fn Permissions() -> Element {
+	let info = use_alarm_device_info();
 	let state = info();
-	let ready = state.notifications_enabled == Some(true)
-		&& state.exact_alarms_enabled == Some(true)
-		&& state.alarm_channel_enabled != Some(false);
+	let ready = alarm_access_ready(&state);
 	rsx! {
-		p { class: "hint", "Allow notifications and Alarms & reminders so sleep alarms can ring on time with the app closed and the phone asleep." }
-		if ready { p { class: "setup-ok", role: "status", "Sleep alarm permissions are enabled." } }
-		if state.notifications_enabled == Some(false) { p { class: "error-text", "Notifications are off. Allow them to see and stop ringing alarms." } }
-		if state.exact_alarms_enabled == Some(false) { p { class: "error-text", "Alarms & reminders access is off. Sleep alarms will not be scheduled until it is allowed." } }
-		if state.alarm_channel_enabled == Some(false) { p { class: "error-text", "The Sleep Alarms notification channel is off. Enable it in Android notification settings." } }
+		p { class: "hint", "Allow notifications, Alarms & reminders, and Do Not Disturb access so sleep alarms can ring with the app closed and the phone asleep. Keep Alarms allowed in every Do Not Disturb or bedtime mode you use." }
+		AlarmPermissionStatus { state }
 		button { class: "btn", r#type: "button", onclick: move |_| request_permission(),
 			if ready { "Check alarm permissions" } else { "Allow sleep alarms" }
 		}
+	}
+}
+
+#[component]
+fn AlarmAccessWarnings() -> Element {
+	let info = use_alarm_device_info();
+	rsx! { AlarmPermissionStatus { state: info() } }
+}
+
+fn alarm_access_ready(state: &crate::reminders::DeviceInfo) -> bool {
+	state.notifications_enabled == Some(true)
+		&& state.exact_alarms_enabled == Some(true)
+		&& state.alarm_channel_enabled == Some(true)
+		&& state.alarm_dnd_access == Some(true)
+		&& state.alarm_dnd_allowed == Some(true)
+		&& state.alarm_volume_audible == Some(true)
+}
+
+#[component]
+fn AlarmPermissionStatus(state: crate::reminders::DeviceInfo) -> Element {
+	let ready = alarm_access_ready(&state);
+	rsx! {
+		if ready { p { class: "setup-ok", role: "status", "Sleep alarm access is enabled. Test an alarm with your usual Do Not Disturb mode on." } }
+		if state.notifications_enabled == Some(false) { p { class: "error-text", "Notifications are off. Allow them to see and stop ringing alarms." } }
+		if state.exact_alarms_enabled == Some(false) { p { class: "error-text", "Alarms & reminders access is off. Sleep alarms will not be scheduled until it is allowed." } }
+		if state.alarm_channel_enabled == Some(false) { p { class: "error-text", "The Sleep Alarms notification channel is off. Enable it in Android notification settings." } }
+		if state.alarm_dnd_access != Some(true) { p { class: "error-text", "Allow Do Not Disturb access so TimeParagon can check and enable alarm interruptions." } }
+		if state.alarm_dnd_allowed == Some(false) { p { class: "error-text", "Do Not Disturb is configured to silence alarms. Allow Alarms in Android’s Do Not Disturb or Modes settings, including bedtime modes." } }
+		if state.alarm_dnd_access == Some(true) && state.alarm_dnd_allowed.is_none() { p { class: "error-text", "Android could not confirm whether Do Not Disturb allows alarms. Check its Alarms setting and test an alarm." } }
+		if state.alarm_volume_audible == Some(false) { p { class: "error-text", "Your phone’s alarm volume is zero. Turn it up in Android sound settings to hear sleep alarms." } }
 	}
 }
 
@@ -434,7 +464,7 @@ fn AlarmHeading() -> Element {
 				p {
 					"Alarms ring only on this phone and follow your sleep schedule or current sleep target. "
 					"Stopping a morning alarm records your wake-up time and cancels later alarms that night. "
-					"Volume is relative to your phone’s alarm volume."
+					"Volume is relative to your phone’s alarm volume. Allow Do Not Disturb access and keep Alarms allowed in every mode you use. Test with that mode on."
 				}
 			}
 		}
@@ -572,7 +602,9 @@ fn AlarmEditor(
 					div { class: "state-actions",
 						button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| test_alarm(id), "Test alarm" }
 						button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| stop_alarms(), "Stop ringing" }
+						button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| request_permission(), "Check alarm access" }
 					}
+					if cfg!(target_os = "android") { AlarmAccessWarnings {} }
 				}
 				div { class: "editor-footer",
 					button { class: "btn danger", r#type: "button", onclick: move |_| on_delete.call(()), "Delete" }
@@ -588,6 +620,54 @@ mod tests {
 	use super::*;
 	use chrono::{Duration, NaiveDate};
 	use timeparagon_core::calendar::{self, Details, Event};
+
+	#[test]
+	fn alarm_access_requires_confirmed_dnd_policy_and_audible_volume() {
+		let ready: crate::reminders::DeviceInfo = serde_json::from_value(serde_json::json!({
+			"notifications_enabled": true,
+			"exact_alarms_enabled": true,
+			"alarm_channel_enabled": true,
+			"alarm_dnd_access": true,
+			"alarm_dnd_allowed": true,
+			"alarm_volume_audible": true,
+		}))
+		.unwrap();
+		assert!(alarm_access_ready(&ready));
+		let render = |state| dioxus_ssr::render_element(rsx! { AlarmPermissionStatus { state } });
+		assert!(render(ready.clone()).contains("Sleep alarm access is enabled"));
+		for key in [
+			"notifications_enabled",
+			"exact_alarms_enabled",
+			"alarm_channel_enabled",
+			"alarm_dnd_access",
+			"alarm_dnd_allowed",
+			"alarm_volume_audible",
+		] {
+			for value in [serde_json::json!(false), serde_json::Value::Null] {
+				let mut json = serde_json::json!({
+					"notifications_enabled": true, "exact_alarms_enabled": true,
+					"alarm_channel_enabled": true, "alarm_dnd_access": true,
+					"alarm_dnd_allowed": true, "alarm_volume_audible": true,
+				});
+				json[key] = value;
+				let state = serde_json::from_value(json).unwrap();
+				assert!(!alarm_access_ready(&state), "{key} must be confirmed");
+				assert!(!render(state).contains("Sleep alarm access is enabled"));
+			}
+		}
+		let mut blocked = ready.clone();
+		blocked.alarm_dnd_allowed = Some(false);
+		assert!(render(blocked).contains("Do Not Disturb is configured to silence alarms"));
+		let mut muted = ready;
+		muted.alarm_volume_audible = Some(false);
+		assert!(render(muted).contains("alarm volume is zero"));
+		// Device metadata from an older installation must not imply DND is safe.
+		let old = serde_json::from_str(
+			r#"{"notifications_enabled":true,"exact_alarms_enabled":true,"alarm_channel_enabled":true}"#,
+		)
+		.unwrap();
+		assert!(!alarm_access_ready(&old));
+	}
 
 	#[test]
 	fn settings_stays_compact_and_edits_update_the_summary_through_the_popup() {

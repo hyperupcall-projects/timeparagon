@@ -360,6 +360,9 @@ pub(crate) struct DeviceInfo {
 	pub notifications_enabled: Option<bool>,
 	pub exact_alarms_enabled: Option<bool>,
 	pub alarm_channel_enabled: Option<bool>,
+	pub alarm_dnd_access: Option<bool>,
+	pub alarm_dnd_allowed: Option<bool>,
+	pub alarm_volume_audible: Option<bool>,
 	pub alarm_sounds: Vec<DeviceSound>,
 	sounds: Vec<DeviceSound>,
 }

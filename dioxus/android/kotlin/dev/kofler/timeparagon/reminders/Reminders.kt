@@ -357,7 +357,12 @@ object Reminders {
             .put("notifications_enabled", manager.areNotificationsEnabled())
             .put("exact_alarms_enabled", dev.kofler.timeparagon.sleepalarms.SleepAlarms.exactAllowed(context))
             .put("alarm_channel_enabled", Build.VERSION.SDK_INT < 26 ||
-                manager.getNotificationChannel(dev.kofler.timeparagon.sleepalarms.SleepAlarms.CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE)
+                manager.getNotificationChannel(dev.kofler.timeparagon.sleepalarms.SleepAlarms.CHANNEL)
+                    ?.let { it.importance != NotificationManager.IMPORTANCE_NONE } == true)
+            .put("alarm_dnd_access", dev.kofler.timeparagon.sleepalarms.SleepAlarmAccess.dndAccess(context))
+            .put("alarm_dnd_allowed", dev.kofler.timeparagon.sleepalarms.SleepAlarmAccess.dndAllowsAlarms(context) ?: JSONObject.NULL)
+            .put("alarm_volume_audible", context.getSystemService(android.media.AudioManager::class.java)
+                .getStreamVolume(android.media.AudioManager.STREAM_ALARM) > 0)
             .put("alarm_sounds", alarmSounds(context))
             .put("sounds", sounds)
         val target = File(context.filesDir, "reminder-device.json")

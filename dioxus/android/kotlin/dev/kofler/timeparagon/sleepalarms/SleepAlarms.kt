@@ -66,6 +66,7 @@ object SleepAlarms {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "Sleep Alarms", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Ringing wake-up alarms; volume is set for each alarm in TimeParagon"
+                    setBypassDnd(SleepAlarmAccess.dndAccess(context))
                     setSound(null, null) // The service plays each sound at its own volume.
                 },
             )

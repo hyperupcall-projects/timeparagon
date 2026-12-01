@@ -21,7 +21,9 @@ permission to read the whole music library is needed.
 
 The volume slider scales that sound against the phone's system alarm volume;
 it does not change other alarms or the system volume. **Test alarm** plays it
-for ten seconds. The ringing notification has **Stop**, which silences all
+for ten seconds. **Check alarm access** in the editor opens Android's missing
+permission settings; the editor also reports blocked alarm access and muted
+system alarm volume. The ringing notification has **Stop**, which silences all
 currently ringing sleep alarms and records the time you pressed it as that
 night's actual wake-up time, rounded down to the minute. **Stop ringing** in
 the alarm editor does the same. This works with the app closed and without
@@ -34,8 +36,22 @@ night's sleep start do not record a wake-up.
 
 Test alarms and unattended timeouts do not record wake-up times. Unattended
 ringing stops after ten minutes.
-Android's alarm volume and Do Not Disturb settings still apply. A sound that
-cannot be opened falls back to the phone's default alarm sound.
+Playback uses Android's alarm audio stream, so silent/vibrate ringer modes
+do not silence it. Grant **Do Not Disturb access** and keep **Alarms** allowed
+in every DND, bedtime or other mode you use. During the alarm-access flow,
+TimeParagon enables alarm interruptions where Android permits it and requests
+DND bypass for the ringing notification. Other interruption categories and
+the DND on/off state are preserved. The notification bypass alone does not
+unmute the service's audio stream.
+
+The access check reads the effective policy, including active automatic modes
+on Android 11+, and opens DND settings if alarms are still blocked. Apps
+targeting Android 15+ cannot relax the global DND policy with this API, so
+the user must allow alarms in system settings. Total silence, denied access,
+zero system alarm volume, a silent sound selection or a zero per-alarm volume
+can still prevent audible playback. No Android app can guarantee sound under
+every system configuration. A sound that cannot be opened falls back to the
+phone's default alarm sound.
 
 Wake-up follows the weekly sleep schedule, dated weekday changes, and edits
 to an individual night. When sleep is being timed, it follows the time shown
@@ -46,11 +62,15 @@ at most once for that wake-up date, even after a clock edit or reboot.
 ## Permissions and background delivery
 
 Setup's **Notifications** page includes **Sleep alarm access**. Press **Allow
-sleep alarms** to grant notification access and, where required, **Alarms &
-reminders** access. Adding or re-enabling an alarm automatically checks for
+sleep alarms** to grant notification access, **Do Not Disturb access** and,
+where required, **Alarms & reminders** access. Adding or re-enabling an alarm automatically checks for
 missing access and opens Android's permission prompt or system settings as
-needed. Permissions already granted are left alone. The Sleep Alarms list
-has no permission status panel or permission-check button.
+needed. Existing grants are retained. A ready status requires confirmed DND
+access, an alarm-allowing policy, audible system alarm volume, notification
+access and exact-alarm access. These checks describe the current settings;
+they cannot predict a future mode with different restrictions. The Sleep
+Alarms list has no permission status panel or permission-check button; use
+the alarm editor's **Check alarm access** for existing alarms after upgrading.
 Android 13+ grants the existing calendar-app `USE_EXACT_ALARM` declaration;
 Android 12 uses the special `SCHEDULE_EXACT_ALARM` settings page when needed.
 
@@ -100,7 +120,16 @@ set `KOTLINC` to its executable. Build Android with `scripts/build-android.sh`.
 On a phone, verify grants and denials, pick a device tone and an audio file,
 set different volumes on two alarms, then schedule alarms with the app closed
 and screen locked. Also verify Stop, reboot restoration, revoked exact access,
-and finishing or editing a night before its pending alarm fires. Stop a real
+and finishing or editing a night before its pending alarm fires. Test with
+Do Not Disturb enabled, silent and vibrate ringer modes, and an active bedtime
+mode while the screen is locked and the app closed. With alarms disallowed
+or Total silence enabled, verify that the access check reports the restriction
+and opens DND settings; allow alarms and repeat the sound test. Revoke DND
+access and mute the system alarm volume separately, verifying that neither
+state is reported ready. Check that enabling alarm interruptions preserves
+call/message/conversation exceptions and visual suppression settings.
+On a target-35+ build, verify the flow uses system settings rather than
+creating an app-owned DND rule. Stop a real
 alarm with the app closed (also while offline), then verify the original Stop
 time appears as actual wake-up after syncing. Verify that test alarms,
 timeouts, and Stop with nothing ringing do not finish sleep, and that later
