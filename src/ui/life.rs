@@ -534,12 +534,7 @@ fn areas_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let add = button(text("Add area").size(size).center())
 		.on_press(msg(Action::Add))
 		.style(controls::primary);
-	let mut page = column![row![input, add].spacing(6).align_y(Alignment::Center)]
-		.spacing(metrics.spacing)
-		.width(Fill);
-	if let Some(error) = &state.life.add_error {
-		page = page.push(text(error).size(size).style(text::danger));
-	}
+	let mut page = column![].spacing(metrics.spacing).width(Fill);
 
 	let count = projects.areas.len();
 	for (index, area) in projects.areas.iter().enumerate() {
@@ -562,6 +557,11 @@ fn areas_page<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			.spacing(4)
 			.align_y(Alignment::Center),
 		);
+	}
+
+	page = page.push(row![input, add].spacing(6).align_y(Alignment::Center));
+	if let Some(error) = &state.life.add_error {
+		page = page.push(text(error).size(size).style(text::danger));
 	}
 
 	page.into()
