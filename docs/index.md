@@ -1,5 +1,30 @@
 # Documentation
 
+## Overview
+
+TimeParagon is a super app for managing your life. The app is designed to:
+
+- Improve life satisfaction.
+- Maximize flow state.
+- Minimize friction points within productivity workflows.
+- Minimize context-switching between apps.
+
+It:
+
+- Encodes some of the [most popular](https://www.todoist.com/productivity-methods) [productivity methods](https://www.todoist.com/inspiration/personal-productivity-methods#biological-primetime) in its interface.
+- Implements ideas from [Sunsama](https://www.sunsama.com), [Loop Habits](https://github.com/isoron/uhabits) and [Griply](https://griply.app).
+
+## Basic Requirements
+
+To use this app effectively, you must:
+
+- Use [KDE Plasma Linux](https://kde.org/plasma-desktop) and Android.
+- Have an "always-on" Linux server connected to both desktop and phone.
+- Tolerate using a 200,000 SLOC vibe-coded monstrosity.
+- Attend to events complete tasks that have been scheduled.
+
+## Installation
+
 There's currently two implementations of TimeParagon:
 
 - An [Iced](https://iced.rs) desktop application.
@@ -69,40 +94,9 @@ To use all features, a bit of setup is required. See [Setup](./setup.md) for ste
 	- Highly recommended if you use Zoom.
 	- Creating Zoom meetings with API generally not possible, so it opens calendar link in default browser, to be created with Zoom Google Workspace extension
 
-## Philosophy
+## Product Documentation
 
-The app is designed to minimize friction and maximize your time spent in flow state.
-
-In practice, this means that TimeParagon is a [super app](https://en.wikipedia.org/wiki/Super_app) for managing your life. The app:
-- Encodes the [most popular](https://www.todoist.com/productivity-methods) [productivity methods](https://www.todoist.com/inspiration/personal-productivity-methods#biological-primetime) in its interface.
-- Minimizes context-switching between apps.
-- Helps you focus on the work and enter flow state.
-- Inspired by [Sunsama](https://www.sunsama.com), [Loop Habits](https://github.com/isoron/uhabits) and [Griply](https://griply.app).
-
-## Architecture
-
-- Desktop app uses [Iced](https://iced.rs) for GUI and mobile app mostly uses [Dioxus](https://dioxuslabs.com).
-- Local-first approach; each device has own SQLite database, synced with [Turso](https://turso.tech), which is ran on a separate server.
-	- SQLite database contains cache of calendar, task, and other cloud data, and also app-specific data like habit information.
-- Uses Google to back calendar, tasks, and contact data.
-
-## Terminology
-
-- Unfinished tasks are tasks, in Google Tasks or on the calendar, not marked as "completed" or "ignored" that are past their deadline or were planned for a day before the current one.
-- Inboxed tasks are tasks that the user still needs to organize.
-
-## Design Constraints
-
-The design of this app is, in part, constrainted by the fact that:
-
-- Google Task API does not allow for reading/writing the time of day of a due date or deadline (only day).
-- Google Task API does not allow writing the deadline field (only due date).
-- Integrates only with the KDE Plasma desktop environment on Linux.
-- The Zoom API is typically completely restricted for organization-managed accounts by administrators.
-
-## Features
-
-The documentation below (and pretty  much everywhere else) is AI-generated.
+AI-generated product documentation:
 
 - [Meeetings](./docs/meetings.md)
 - [Notes](./docs/notes.md)
@@ -111,7 +105,10 @@ The documentation below (and pretty  much everywhere else) is AI-generated.
 - [Shortcut Daemon](./docs/shortcut-daemon.md)
 - [Voice input](./docs/voice-input.md)
 
-## Internals
+## Technical Documentation
 
+AI-generated technical documentation:
+
+- [Design Internals](./docs/design-internals.md)
 - [Data model](./docs/data-model.md): what is stored where, identifiers, and the shape of every record.
 - [Database schema](./docs/database-schema.md): every SQLite table, trigger and JSON column, plus sync internals.
