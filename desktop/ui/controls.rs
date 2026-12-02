@@ -1006,35 +1006,14 @@ pub fn footer_neutral(t: &Theme, s: button::Status) -> button::Style {
 	}
 }
 
-/// Flat softly accent-tinted segment in the bottom bar (Multimedia / Manual entry).
+/// Flat segment in the bottom bar (Multimedia / Manual entry). Same surface as
+/// the Logs button; the label stays in the accent ink.
 pub fn footer_entry(t: &Theme, s: button::Status) -> button::Style {
-	let palette = t.extended_palette();
-	let (background, text_color) = match s {
-		button::Status::Hovered => (
-			look::tint(
-				palette.background.weaker.color,
-				palette.primary.base.color,
-				look::TODAY_HOVER_TINT,
-			),
-			palette.primary.weak.text,
-		),
-		button::Status::Pressed => (
-			look::tint(
-				palette.background.weak.color,
-				palette.primary.base.color,
-				look::TODAY_PRESS_TINT,
-			),
-			palette.primary.weak.text,
-		),
-		button::Status::Disabled => (palette.background.base.color, palette.secondary.base.color),
-		button::Status::Active => (palette.primary.weak.color, palette.primary.weak.text),
-	};
-	button::Style {
-		background: Some(background.into()),
-		text_color,
-		border: Border::default(),
-		..Default::default()
+	let mut style = footer_neutral(t, s);
+	if s != button::Status::Disabled {
+		style.text_color = t.extended_palette().primary.weak.text;
 	}
+	style
 }
 
 /// A quiet primary tint that keeps the normal button's readable text and edge.

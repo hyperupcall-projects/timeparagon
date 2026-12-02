@@ -367,17 +367,6 @@ textarea {
     gap: 6px;
 }
 
-.day-status {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    text-align: right;
-    font-size: 13px;
-    color: var(--muted);
-}
-
 /* ---------------------------------------------------------------- month picker */
 
 .month-anchor {
@@ -2675,7 +2664,7 @@ textarea {
     background: var(--card);
     color: var(--on-card);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 400;
     white-space: nowrap;
     text-overflow: ellipsis;
     cursor: pointer;
@@ -2688,7 +2677,6 @@ textarea {
 
 .panel-activity {
     color: var(--muted);
-    font-weight: 400;
 }
 
 .panel-activity.busy {
@@ -2701,7 +2689,6 @@ textarea {
 }
 
 .panel-add {
-    background: var(--accent-soft);
     color: var(--on-accent-soft);
 }
 
@@ -2714,7 +2701,7 @@ textarea {
 }
 
 .panel-add:enabled:active {
-    background: var(--accent-faint-pressed);
+    background: var(--pressed);
 }
 
 .panel-add:disabled {

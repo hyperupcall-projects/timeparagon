@@ -1314,13 +1314,7 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 	let entry_button = |id: &'static str, label: &'static str, tip: &'static str, action| {
 		let content = row![
 			footer_icon(FooterIcon::Plus, icon_size),
-			text(label)
-				.size(font_size)
-				.font(iced::Font {
-					weight: iced::font::Weight::Semibold,
-					..iced::Font::DEFAULT
-				})
-				.wrapping(text::Wrapping::None),
+			text(label).size(font_size).wrapping(text::Wrapping::None),
 		]
 		.spacing(gap)
 		.align_y(Alignment::Center);

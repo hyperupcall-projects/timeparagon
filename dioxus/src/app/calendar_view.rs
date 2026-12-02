@@ -93,22 +93,7 @@ pub(super) fn HeaderActions() -> Element {
 		}
 	}
 }
-#[component]
-pub(super) fn LoadingStatus() -> Element {
-	let SyncState { google_sending, .. } = use_context::<SyncState>();
-	let DayData { loaded: data, .. } = use_context::<DayData>();
-	let pending = matches!(*data.state().read(), UseResourceState::Pending);
-	let status = match (google_sending() > 0, pending) {
-		(true, true) => "Saving… Loading...",
-		(true, false) => "Saving…",
-		(false, true) => "Loading...",
-		(false, false) => "",
-	};
 
-	rsx! {
-		span { class: "day-status", role: "status", "{status}" }
-	}
-}
 #[component]
 pub(super) fn DayHeader() -> Element {
 	let Session { config, .. } = use_context::<Session>();
@@ -158,7 +143,6 @@ pub(super) fn DayHeader() -> Element {
 				)}
 				{day_steps(selected_day, today, day_nav)}
 				HeaderActions {}
-				LoadingStatus {}
 			}
 		}
 	}
@@ -355,7 +339,6 @@ pub(super) fn DayScreen() -> Element {
 		let header_actions = is_multi_day.then(|| {
 			rsx! {
 				HeaderActions {}
-				LoadingStatus {}
 			}
 		});
 		rsx! {
@@ -363,7 +346,6 @@ pub(super) fn DayScreen() -> Element {
 				div { class: "day-header",
 					div { class: "day-controls",
 						HeaderActions {}
-						LoadingStatus {}
 					}
 				}
 			}
@@ -425,14 +407,14 @@ pub(super) fn DayScreen() -> Element {
 	}
 }
 
-/// What the background work says at the foot of every page: the desktop's
-/// panel footer, with the same labels, or the warning or error waiting in
-/// the log when nothing is under way.
+/// What the background work says at the foot of every page. Saving and
+/// loading briefly replace Logs, then the warning or error waiting in the
+/// log, or Logs itself, comes back.
 fn activity_label(sending: usize, loading: bool, issue: Option<String>) -> String {
 	if sending > 0 {
-		format!("Saving to cloud ({sending})")
+		"Saving...".to_owned()
 	} else if loading {
-		"Loading from cloud".to_owned()
+		"Loading...".to_owned()
 	} else if let Some(issue) = issue {
 		format!("⚠ {issue}")
 	} else {
@@ -545,16 +527,16 @@ mod tests {
 	use super::activity_label;
 
 	#[test]
-	fn the_footer_says_what_the_desktop_footer_says() {
+	fn the_footer_says_logs_unless_work_is_under_way() {
 		assert_eq!(activity_label(0, false, None), "Logs");
-		assert_eq!(activity_label(0, true, None), "Loading from cloud");
-		assert_eq!(activity_label(2, true, None), "Saving to cloud (2)");
+		assert_eq!(activity_label(0, true, None), "Loading...");
+		assert_eq!(activity_label(2, true, None), "Saving...");
 	}
 
 	#[test]
 	fn the_footer_points_at_waiting_issues_when_idle() {
 		let issue = || Some("Sync failed".to_owned());
 		assert_eq!(activity_label(0, false, issue()), "⚠ Sync failed");
-		assert_eq!(activity_label(0, true, issue()), "Loading from cloud");
+		assert_eq!(activity_label(0, true, issue()), "Loading...");
 	}
 }
