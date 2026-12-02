@@ -451,15 +451,18 @@ fn day_steps(selected: NaiveDate, today: NaiveDate, nav: DayNav) -> Element {
 
 /// What picking a day in a month picker moves.
 #[derive(Clone, Copy)]
-enum Pick {
+pub(crate) enum Pick {
 	/// The day in view.
 	Day(DayNav),
+	/// The first day of a planning window.
+	Anchor(Signal<NaiveDate>),
 }
 
 impl Pick {
 	fn pick(self, day: NaiveDate, today: NaiveDate) {
 		match self {
 			Self::Day(nav) => nav.go_to(day, day == today),
+			Self::Anchor(mut anchor) => anchor.set(day),
 		}
 	}
 }
@@ -469,7 +472,7 @@ impl Pick {
 /// with a month back, today and a month forward on the right; `preview`
 /// marks the days of the range in view.
 #[allow(clippy::too_many_arguments)]
-fn month_picker(
+pub(crate) fn month_picker(
 	label: String,
 	selected: NaiveDate,
 	preview: Vec<NaiveDate>,
@@ -1846,7 +1849,7 @@ mod sheet_tests {
 	fn plan_opens_each_period_from_tasks_and_preserves_range_navigation() {
 		fn app() -> Element {
 			let mut page = use_signal(|| Page::Tasks);
-			let view = use_signal(|| PlanView::Day);
+			let view = use_signal(|| PlanView::MultiDay);
 			let mut menu_open = use_signal(|| true);
 			let mut plan_anchor = use_signal(|| today() - chrono::Duration::days(7));
 			let current_day = use_signal(today);

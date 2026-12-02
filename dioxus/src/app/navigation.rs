@@ -49,7 +49,7 @@ pub(super) struct Selection {
 pub(super) fn use_navigation(config: Signal<timeparagon_core::config::Config>) -> Navigation {
 	let current_day = use_signal(|| day::today(&config.peek().calendar));
 	let page = use_signal(|| Page::Do);
-	let plan_view = use_signal(|| PlanView::Day);
+	let plan_view = use_signal(|| PlanView::MultiDay);
 	let task_tab = use_signal(|| TaskTab::Overdue);
 	let plan_menu_open = use_signal(|| false);
 	let plan_anchor = use_signal(|| *current_day.peek());
@@ -147,9 +147,7 @@ pub(super) fn SelectionLifetime() -> Element {
 		..
 	} = use_context::<Selection>();
 	use_effect(move || {
-		if page() != Page::Do
-			&& !(page() == Page::Plan && matches!(plan_view(), PlanView::Day | PlanView::MultiDay))
-		{
+		if page() != Page::Do && !(page() == Page::Plan && plan_view() == PlanView::MultiDay) {
 			alarm_placement.set(None);
 		}
 	});

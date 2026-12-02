@@ -18,17 +18,16 @@ fn schedule_dates(
 	match view {
 		PlanView::Month => calendar::month_grid(anchor, first),
 		PlanView::Schedule => calendar::schedule::dates(anchor),
-		_ => (0..if view == PlanView::Day { 1 } else { count })
+		PlanView::MultiDay => (0..count)
 			.map(|offset| anchor + Duration::days(i64::from(offset)))
 			.collect(),
 	}
 }
 
-/// Where the arrows go from `anchor`: a day, the days shown, or a month.
-fn step(period: PlanView, days: u8, anchor: NaiveDate, forward: bool) -> NaiveDate {
-	let days = match period {
-		PlanView::Day => 1,
-		PlanView::MultiDay => i64::from(days),
+/// Where the arrows go from `anchor`: a day or a month.
+fn step(period: PlanView, anchor: NaiveDate, forward: bool) -> NaiveDate {
+	match period {
+		PlanView::MultiDay => anchor + Duration::days(if forward { 1 } else { -1 }),
 		PlanView::Month | PlanView::Schedule => {
 			let month = Months::new(1);
 			let moved = if forward {
@@ -36,18 +35,16 @@ fn step(period: PlanView, days: u8, anchor: NaiveDate, forward: bool) -> NaiveDa
 			} else {
 				anchor.checked_sub_months(month)
 			};
-			return moved.unwrap_or(anchor);
+			moved.unwrap_or(anchor)
 		}
-	};
-	anchor + Duration::days(if forward { days } else { -days })
+	}
 }
 
 /// The arrows' names, which say how far they go.
-fn step_labels(period: PlanView, days: u8) -> (String, String) {
+fn step_labels(period: PlanView) -> (&'static str, &'static str) {
 	match period {
-		PlanView::Day => ("Previous day".into(), "Next day".into()),
-		PlanView::MultiDay => (format!("Previous {days} days"), format!("Next {days} days")),
-		PlanView::Month | PlanView::Schedule => ("Previous month".into(), "Next month".into()),
+		PlanView::MultiDay => ("Previous day", "Next day"),
+		PlanView::Month | PlanView::Schedule => ("Previous month", "Next month"),
 	}
 }
 
@@ -73,6 +70,7 @@ pub fn Planner(
 	mut revision: Signal<u32>,
 	time_format: TimeFormat,
 	search: Search,
+	#[props(default)] header_actions: Option<Element>,
 	on_day: EventHandler<NaiveDate>,
 	on_open: EventHandler<Event>,
 	on_block: EventHandler<Event>,
@@ -81,6 +79,8 @@ pub fn Planner(
 	let notes_store = try_use_context::<crate::notes::NotesStore>();
 	let mut count = use_signal(|| 3u8);
 	let mut expanded = use_signal(|| false);
+	let month_open = use_signal(|| false);
+	let month_shown = use_signal(|| calendar::first_of_month(*anchor.peek()));
 	// Fewer columns can remove the one holding a range being chosen.
 	let draft = try_use_context::<crate::calendar_gestures::DraftRange>();
 	use_effect(move || {
@@ -130,7 +130,7 @@ pub fn Planner(
 		settings.first_day_of_week,
 	);
 	let heading = calendar::month_heading(calendar::first_of_month(selected));
-	let (back_label, forward_label) = step_labels(period, days_count);
+	let (back_label, forward_label) = step_labels(period);
 	let raw_snapshot = use_memo(use_reactive!(|dates| loaded
 		.read()
 		.as_ref()
@@ -179,11 +179,7 @@ pub fn Planner(
 	}));
 	let snapshot = snapshot.read();
 	let month_rows = month_rows.read();
-	let shown_count = if period == PlanView::Day {
-		1
-	} else {
-		days_count
-	};
+	let shown_count = days_count;
 
 	// The notes connected to events, for the icons on their blocks.
 	let notes_read = notes_store.as_ref().map(|store| store.library.read());
@@ -191,42 +187,76 @@ pub fn Planner(
 	let notes_library = notes_read.as_deref().unwrap_or(&no_notes);
 	rsx! {
 		section { class: if full_month { "mobile-planner month-mode" } else { "mobile-planner" }, aria_label: "Planning calendar",
-			div { class: "planner-toolbar",
-				button {
-					class: "planner-heading",
-					aria_label: if agenda_mode { "Jump to date" } else { "Show full month" },
-					onclick: move |_| { if agenda_mode { expanded.set(!expanded()); } else { view.set(PlanView::Month); } },
-					"{heading} ▾"
+			if full_month || agenda_mode {
+				div { class: "planner-toolbar",
+					button {
+						class: "planner-heading",
+						aria_label: if agenda_mode { "Jump to date" } else { "Show full month" },
+						onclick: move |_| { if agenda_mode { expanded.set(!expanded()); } else { view.set(PlanView::Month); } },
+						"{heading} ▾"
+					}
+					div { class: "spacer" }
+					div { class: "step-group", role: "group", aria_label: "Move through the calendar",
+						button { class: "btn step", aria_label: "{back_label}", title: "{back_label}",
+							onclick: move |_| anchor.set(step(period, anchor(), false)),
+							{crate::step_icon(crate::Step::Back)}
+						}
+						button { class: "btn step", aria_label: "Today", title: "Today",
+							onclick: move |_| anchor.set(today),
+							{crate::step_icon(crate::Step::Today)}
+						}
+						button { class: "btn step", aria_label: "{forward_label}", title: "{forward_label}",
+							onclick: move |_| anchor.set(step(period, anchor(), true)),
+							{crate::step_icon(crate::Step::Forward)}
+						}
+					}
 				}
-				div { class: "spacer" }
-				div { class: "step-group", role: "group", aria_label: "Move through the calendar",
-					button { class: "btn step", aria_label: "{back_label}", title: "{back_label}",
-						onclick: move |_| anchor.set(step(period, days_count, anchor(), false)),
-						{crate::step_icon(crate::Step::Back)}
-					}
-					button { class: "btn step", aria_label: "Today", title: "Today",
-						onclick: move |_| anchor.set(today),
-						{crate::step_icon(crate::Step::Today)}
-					}
-					button { class: "btn step", aria_label: "{forward_label}", title: "{forward_label}",
-						onclick: move |_| anchor.set(step(period, days_count, anchor(), true)),
-						{crate::step_icon(crate::Step::Forward)}
-					}
-				}
-			}
-			if !full_month && !agenda_mode {
-				div { class: "planner-options",
-					if period == PlanView::MultiDay {
-						div { class: "planner-count", role: "group", aria_label: "Days to show",
-							for number in [2u8, 3] {
-								button { class: "nav-tab", aria_pressed: (days_count == number).to_string(),
-									onclick: move |_| count.set(number), "{number} days"
-								}
+			} else {
+				div { class: "day-header",
+					div { class: "day-controls",
+						{crate::month_picker(
+							calendar::weekday_month_day_label(selected),
+							selected,
+							dates.clone(),
+							dates.contains(&today),
+							today,
+							settings.first_day_of_week,
+							month_open,
+							month_shown,
+							crate::Pick::Anchor(anchor),
+						)}
+						div { class: "step-group", role: "group", aria_label: "Move through the calendar",
+							button { class: "btn step", aria_label: "{back_label}", title: "{back_label}",
+								onclick: move |_| anchor.set(step(period, anchor(), false)),
+								{crate::step_icon(crate::Step::Back)}
+							}
+							button { class: "btn step", aria_label: "Today", title: "Today",
+								onclick: move |_| anchor.set(today),
+								{crate::step_icon(crate::Step::Today)}
+							}
+							button { class: "btn step", aria_label: "{forward_label}", title: "{forward_label}",
+								onclick: move |_| anchor.set(step(period, anchor(), true)),
+								{crate::step_icon(crate::Step::Forward)}
 							}
 						}
-					} else { span { class: "hint", "{selected.format(\"%A, %b %-d\")}" } }
-					div { class: "spacer" }
-					button { class: "btn small", onclick: move |_| view.set(PlanView::Month), "Month" }
+						if let Some(actions) = header_actions {
+							{actions}
+						}
+						select {
+							class: "btn planner-days-select",
+							aria_label: "Days to show",
+							onchange: move |event: FormEvent| {
+								if let Ok(number) = event.value().parse::<u8>()
+									&& matches!(number, 1..=3)
+								{
+									count.set(number);
+								}
+							},
+							option { value: "1", selected: days_count == 1, "1 day" }
+							option { value: "2", selected: days_count == 2, "2 days" }
+							option { value: "3", selected: days_count == 3, "3 days" }
+						}
+					}
 				}
 			}
 			if !agenda_mode || expanded() {
@@ -254,7 +284,7 @@ pub fn Planner(
 								onclick: move |_| {
 									anchor.set(date);
 									if agenda_mode { expanded.set(false); }
-									if full_month { view.set(PlanView::Day); }
+									if full_month { view.set(PlanView::MultiDay); }
 								},
 								span { class: "planner-number", "{date.day()}" }
 								if full_month {
@@ -271,14 +301,6 @@ pub fn Planner(
 					}
 				}
 			}
-			}
-			if !full_month && !agenda_mode {
-				button { class: "planner-expand", aria_expanded: expanded().to_string(),
-					aria_label: if expanded() { "Collapse to week" } else { "Expand to month" },
-					onclick: move |_| expanded.set(!expanded()),
-					span { class: "planner-handle" }
-					span { if expanded() { "Less" } else { "Expand month" } }
-				}
 			}
 			if let Some(message) = error {
 				div { class: "planner-message", role: "alert",
@@ -484,8 +506,9 @@ mod tests {
 				assert!(html.contains("Previous month"));
 				assert!(html.contains("Next month"));
 			} else {
-				assert!(html.contains("Previous 3 days"));
-				assert!(html.contains("Next 3 days"));
+				assert!(html.contains("Sun, Nov 8"));
+				assert!(html.contains("Previous day"));
+				assert!(html.contains("Next day"));
 			}
 			assert!(html.contains("Sunday, November 8, 2026"));
 			if mode == "month" {
@@ -493,9 +516,11 @@ mod tests {
 				assert!(html.contains("November 30, 2026"));
 				assert!(!html.contains("Expand to month"));
 			} else {
+				assert!(html.contains("1 day"));
 				assert!(html.contains("2 days"));
 				assert!(html.contains("3 days"));
-				assert!(html.contains("Expand to month"));
+				assert!(!html.contains("Expand month"));
+				assert!(!html.contains(">Month<"));
 			}
 			if let Ok(directory) = std::env::var("TIMEPARAGON_PLANNER_PREVIEW_DIR") {
 				let day = date(2026, 11, 8);
@@ -822,7 +847,7 @@ mod tests {
 		let first = CalendarSettings::default().first_day_of_week;
 		let anchor = date(2026, 12, 31);
 		assert_eq!(
-			schedule_dates(PlanView::Day, anchor, 3, first),
+			schedule_dates(PlanView::MultiDay, anchor, 1, first),
 			vec![anchor]
 		);
 		assert_eq!(

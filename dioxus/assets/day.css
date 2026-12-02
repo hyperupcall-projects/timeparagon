@@ -4235,6 +4235,7 @@ textarea {
 }
 .planner-count { display: flex; gap: 2px; }
 .planner-count .nav-tab { min-height: 32px; padding: 4px 10px; }
+.planner-days-select { margin-left: auto; }
 .planner-weekdays, .planner-dates { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .planner-weekdays { flex: none; color: var(--muted); text-align: center; font-size: 11px; padding: 3px 0; }
 .planner-dates { flex: none; }

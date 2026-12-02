@@ -19,19 +19,17 @@ use crate::editor::worker;
 /// The period the Plan button plans, which it is named after.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PlanView {
-	Day,
 	MultiDay,
 	Month,
 	Schedule,
 }
 
 impl PlanView {
-	pub const ALL: [Self; 4] = [Self::Day, Self::MultiDay, Self::Month, Self::Schedule];
+	pub const ALL: [Self; 3] = [Self::MultiDay, Self::Month, Self::Schedule];
 
 	/// The Plan button's label.
 	pub fn label(self) -> &'static str {
 		match self {
-			Self::Day => "Plan Day",
 			Self::MultiDay => "Plan Multi-day",
 			Self::Month => "Plan Month",
 			Self::Schedule => "Plan Schedule",
@@ -41,7 +39,6 @@ impl PlanView {
 	/// The label in the Plan menu.
 	pub fn menu_label(self) -> &'static str {
 		match self {
-			Self::Day => "Day",
 			Self::MultiDay => "Multi-day",
 			Self::Month => "Month",
 			Self::Schedule => "Schedule",
@@ -915,11 +912,10 @@ mod tests {
 
 	#[test]
 	fn the_plan_button_names_its_period() {
-		assert_eq!(PlanView::Day.label(), "Plan Day");
 		assert_eq!(PlanView::MultiDay.label(), "Plan Multi-day");
 		assert_eq!(
 			PlanView::ALL.map(PlanView::menu_label),
-			["Day", "Multi-day", "Month", "Schedule"]
+			["Multi-day", "Month", "Schedule"]
 		);
 	}
 }
