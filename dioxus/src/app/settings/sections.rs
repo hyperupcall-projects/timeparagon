@@ -116,32 +116,30 @@ pub(super) fn CalendarOrder(config: Signal<Config>, calendars: Vec<calendar::Cal
 	let sources = calendar::display_sources(&calendars, &config.read().calendar);
 	let count = sources.len();
 	rsx! {
-		section { class: "settings-section", aria_label: "Calendar view order",
-			h3 { class: "settings-heading", "Calendar view order" }
-			p { class: "hint", "Top to bottom sets left to right when events overlap. App-managed task lists are omitted." }
-			for (index, source) in sources.into_iter().enumerate() {
-				div { class: "settings-field", key: "{source.id}",
-					span { "{source.name}" }
-					div { class: "state-actions",
-						button { class: "btn", r#type: "button", disabled: index == 0,
-							aria_label: "Move {source.name} up",
-							onclick: {
-								let id = source.id.clone(); let calendars = calendars.clone();
-								move |_| save.call(Change::MoveSource(calendars.clone(), id.clone(), true))
-							}, "Up"
-						}
-						button { class: "btn", r#type: "button", disabled: index + 1 == count,
-							aria_label: "Move {source.name} down",
-							onclick: {
-								let id = source.id.clone(); let calendars = calendars.clone();
-								move |_| save.call(Change::MoveSource(calendars.clone(), id.clone(), false))
-							}, "Down"
-						}
+		h4 { class: "settings-subheading", "Calendar view order" }
+		p { class: "hint", "Top to bottom sets left to right when events overlap. App-managed task lists are omitted." }
+		for (index, source) in sources.into_iter().enumerate() {
+			div { class: "settings-field", key: "{source.id}",
+				span { "{source.name}" }
+				div { class: "state-actions",
+					button { class: "btn", r#type: "button", disabled: index == 0,
+						aria_label: "Move {source.name} up",
+						onclick: {
+							let id = source.id.clone(); let calendars = calendars.clone();
+							move |_| save.call(Change::MoveSource(calendars.clone(), id.clone(), true))
+						}, "Up"
+					}
+					button { class: "btn", r#type: "button", disabled: index + 1 == count,
+						aria_label: "Move {source.name} down",
+						onclick: {
+							let id = source.id.clone(); let calendars = calendars.clone();
+							move |_| save.call(Change::MoveSource(calendars.clone(), id.clone(), false))
+						}, "Down"
 					}
 				}
 			}
-			if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
 		}
+		if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
 	}
 }
 

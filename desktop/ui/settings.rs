@@ -150,13 +150,7 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			.into(),
 			metrics
 		),
-		section_with_info(
-			"Calendar view order",
-			CALENDAR_ORDER_INFO,
-			calendar_order(state, metrics),
-			metrics
-		),
-		section("Google Calendar", calendar(state, metrics), metrics),
+		section("Calendar", calendar(state, metrics), metrics),
 		section_with_info("Tasks", TASKS_INFO, tasks(state, metrics), metrics),
 		section_with_info(
 			"Distraction habits",
@@ -922,6 +916,20 @@ fn sleep<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 }
 
 fn calendar<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+	column![
+		subsection("Google Calendar", google_calendar(state, metrics), metrics),
+		subsection_with_info(
+			"Calendar view order",
+			CALENDAR_ORDER_INFO,
+			calendar_order(state, metrics),
+			metrics,
+		),
+	]
+	.spacing(metrics.spacing * 2.0)
+	.into()
+}
+
+fn google_calendar<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let settings = &state.config.calendar;
 	let connected = state.calendar.is_signed_in();
 
@@ -1406,6 +1414,29 @@ mod tests {
 				.collect();
 			assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 		}
+	}
+
+	#[test]
+	fn calendar_section_nests_google_calendar_before_calendar_view_order() {
+		use iced_test::{Simulator, core::Settings};
+
+		let mut state = State::blank();
+		state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
+		let size = iced::Size::new(420.0, 2400.0);
+		let metrics = Metrics::of(size);
+
+		let mut ui = Simulator::with_size(Settings::default(), size, calendar(&state, &metrics));
+		let positions: Vec<_> = [
+			"Google Calendar",
+			"OAuth client ID",
+			"Default calendar for new events",
+			"Calendar view order",
+			"Personal",
+		]
+		.into_iter()
+		.map(|label| ui.find(label).unwrap().bounds().y)
+		.collect();
+		assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 	}
 
 	#[test]

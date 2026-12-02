@@ -176,11 +176,11 @@ pub(super) fn SettingsPage() -> Element {
 				section { class: "settings-section", aria_label: "Notes",
 					notes::NotesSettings { config }
 				}
-				CalendarOrder { config, calendars: calendars.clone() }
 				section {
 					class: "settings-section",
-					aria_label: "Google Calendar",
-					h3 { class: "settings-heading", "Google Calendar" }
+					aria_label: "Calendar",
+					h3 { class: "settings-heading", "Calendar" }
+					h4 { class: "settings-subheading", "Google Calendar" }
 					form {
 						class: "client-form settings-form",
 						onsubmit: move |event| {
@@ -231,6 +231,7 @@ pub(super) fn SettingsPage() -> Element {
 							button { class: "btn primary", r#type: "submit", "Save" }
 						}
 					}
+					CalendarOrder { config, calendars: calendars.clone() }
 				}
 				Tasks { config, calendars }
 				DistractionHabits {}
@@ -614,8 +615,7 @@ mod tests {
 			"Reminders",
 			"Database sync",
 			"Notes",
-			"Calendar view order",
-			"Google Calendar",
+			"Calendar",
 			"Tasks",
 			"Distraction habits",
 			"Sleep",
@@ -628,6 +628,30 @@ mod tests {
 			assert!(position > previous, "{title} out of order in {html}");
 			previous = position;
 		}
+		assert!(
+			!html.contains("aria-label=\"Calendar view order\""),
+			"{html}"
+		);
+		assert!(!html.contains("aria-label=\"Google Calendar\""), "{html}");
+		let calendar_section = &html[html.find("aria-label=\"Calendar\"").unwrap()
+			..html.find("aria-label=\"Tasks\"").unwrap()];
+		let calendar_positions: Vec<_> = [
+			"<h3 class=\"settings-heading\">Calendar</h3>",
+			"<h4 class=\"settings-subheading\">Google Calendar</h4>",
+			"id=\"settings-client-id\"",
+			"<h4 class=\"settings-subheading\">Calendar view order</h4>",
+		]
+		.into_iter()
+		.map(|needle| {
+			calendar_section
+				.find(needle)
+				.unwrap_or_else(|| panic!("missing {needle} in {calendar_section}"))
+		})
+		.collect();
+		assert!(
+			calendar_positions.windows(2).all(|pair| pair[0] < pair[1]),
+			"{calendar_section}"
+		);
 		let sleep_section = &html[html.find("aria-label=\"Sleep\"").unwrap()
 			..html.find("aria-label=\"Travel\"").unwrap()];
 		assert!(
