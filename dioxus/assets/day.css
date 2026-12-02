@@ -1633,11 +1633,29 @@ textarea {
     color: var(--on-card);
 }
 
-/* Mutually exclusive choices shown as a row of buttons; the chosen one is filled. */
+.ai-settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.ai-settings-group .settings-subheading {
+    margin: 0;
+}
+
+.ai-settings-group + .ai-settings-group {
+    margin-top: 2px;
+}
+
 .settings-choices {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 4px;
+}
+
+.settings-choices .btn {
+    padding-inline: 8px;
+    font-size: 13px;
 }
 
 .reminder-category {
