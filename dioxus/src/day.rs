@@ -2754,7 +2754,7 @@ mod tests {
 
 		assert_eq!(boxes.len(), 1);
 		assert_eq!(boxes[0].event_id, "lecture");
-		assert_eq!(boxes[0].label, "20 min. bike ride");
+		assert_eq!(boxes[0].label, "20 min bike ride");
 		assert_eq!(boxes[0].minutes, 20);
 		assert_eq!(boxes[0].anchor_min, 9 * 60);
 	}

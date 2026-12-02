@@ -499,7 +499,7 @@ mod tests {
 
 		assert!(day.items[0].travel.is_none());
 		let travel = day.items[1].travel.as_ref().unwrap();
-		assert_eq!(travel.label, "20 min. bike ride");
+		assert_eq!(travel.label, "20 min bike ride");
 		assert_eq!(travel.minutes, 20);
 		assert!(!travel.half_width);
 

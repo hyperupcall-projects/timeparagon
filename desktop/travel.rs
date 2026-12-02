@@ -1496,7 +1496,7 @@ mod tests {
 		};
 		let _ = update(&mut state, Action::Routed(key, Ok(route)));
 		assert_eq!(summary(&state, leg), Summary::Ready(route));
-		assert_eq!(short_label(&state, leg), "5 min. walk");
+		assert_eq!(short_label(&state, leg), "5 min walk");
 
 		// Publish the freshly computed route before changing display settings.
 		let _ = reconcile(&mut state);
@@ -1507,7 +1507,7 @@ mod tests {
 				crate::config::DistanceUnit::Miles,
 			)),
 		);
-		assert_eq!(short_label(&state, leg), "5 min. walk");
+		assert_eq!(short_label(&state, leg), "5 min walk");
 		assert_eq!(summary(&state, leg), Summary::Ready(route));
 		assert_eq!(state.config.travel.routes, cached);
 

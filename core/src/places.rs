@@ -225,14 +225,14 @@ pub fn duration_label(seconds: u32) -> String {
 	}
 }
 
-/// A timeline trip, such as "16 min. walk", with distance left for its details.
+/// A timeline trip, such as "16 min walk", with distance left for its details.
 pub fn travel_label(seconds: u32, mode: TravelMode) -> String {
 	let method = match mode {
 		TravelMode::Walk => "walk",
 		TravelMode::Bike => "bike ride",
 		TravelMode::Car => "drive",
 	};
-	format!("{}. {method}", duration_label(seconds))
+	format!("{} {method}", duration_label(seconds))
 }
 
 /// Convert a meter distance for display without changing the stored route.
