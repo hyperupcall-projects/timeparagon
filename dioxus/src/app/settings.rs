@@ -1,5 +1,7 @@
 //! Settings drafts and theme preference; field edits subscribe only this form.
 use super::*;
+mod sections;
+use sections::{CalendarOrder, DistractionHabits, Tasks};
 use timeparagon_core::calendar::time_format::{self, TimeFormat};
 use timeparagon_core::config::{Config, WeekRange};
 use timeparagon_core::places::DistanceUnit;
@@ -102,6 +104,9 @@ pub(super) fn SettingsPage() -> Element {
 		start: start_full_sync,
 	} = use_context::<FullSync>();
 	use_hook(move || full_sync_error.set(None));
+	let calendars = try_use_context::<calendar_state::DayData>()
+		.map(|data| (data.calendar_sources)())
+		.unwrap_or_default();
 	let error = settings_error().map(|message| {
 		rsx! {
 			p { class: "error-text", "{message}" }
@@ -171,6 +176,7 @@ pub(super) fn SettingsPage() -> Element {
 				section { class: "settings-section", aria_label: "Notes",
 					notes::NotesSettings { config }
 				}
+				CalendarOrder { config, calendars: calendars.clone() }
 				section {
 					class: "settings-section",
 					aria_label: "Google Calendar",
@@ -225,6 +231,26 @@ pub(super) fn SettingsPage() -> Element {
 							button { class: "btn primary", r#type: "submit", "Save" }
 						}
 					}
+				}
+				Tasks { config, calendars }
+				DistractionHabits {}
+
+				section { class: "settings-section", aria_label: "Sleep",
+					sleep::SleepSettings { config }
+				}
+				section { class: "settings-section", aria_label: "Sleep Alarms",
+					crate::sleep_alarms::SleepAlarms { config }
+				}
+				section { class: "settings-section", aria_label: "Travel",
+					crate::travel::TravelSettings { config }
+				}
+				section { class: "settings-section", aria_label: "AI",
+					ai_input::ModelSettings { config }
+				}
+				section { class: "settings-section", aria_label: "Account integrations",
+					h3 { class: "settings-heading", "Account integrations" }
+					h4 { class: "settings-subheading", "Google" }
+					p { class: "hint", "Use your connected Google account for Calendar, Tasks and People." }
 					// Always offered: a token on disk may still have been
 					// expired or revoked by Google, and this is the way back.
 					p { class: "hint",
@@ -250,18 +276,6 @@ pub(super) fn SettingsPage() -> Element {
 							}
 						}
 					}
-				}
-				section { class: "settings-section", aria_label: "Sleep",
-					sleep::SleepSettings { config }
-				}
-				section { class: "settings-section", aria_label: "Sleep Alarms",
-					crate::sleep_alarms::SleepAlarms { config }
-				}
-				section { class: "settings-section", aria_label: "Travel",
-					crate::travel::TravelSettings { config }
-				}
-				section { class: "settings-section", aria_label: "AI",
-					ai_input::ModelSettings { config }
 				}
 				section { class: "settings-section", aria_label: "Application",
 					h3 { class: "settings-heading", "Application" }
@@ -541,8 +555,8 @@ mod tests {
 		rsx! { div { class: "app", navigation::Topbar {} calendar_view::PageContent {} } }
 	}
 
-	fn google_section(html: &str) -> &str {
-		html.split_once("aria-label=\"Google Calendar\"")
+	fn account_section(html: &str) -> &str {
+		html.split_once("aria-label=\"Account integrations\"")
 			.unwrap()
 			.1
 			.split_once("</section>")
@@ -564,7 +578,7 @@ mod tests {
 			);
 			dom.rebuild_in_place();
 			let html = dioxus_ssr::render(&dom);
-			let section = google_section(&html);
+			let section = account_section(&html);
 			assert!(section.contains(">Connect Google</button>"), "{section}");
 			assert_eq!(
 				section.contains(revoked),
@@ -602,11 +616,15 @@ mod tests {
 			"Reminders",
 			"Database sync",
 			"Notes",
+			"Calendar view order",
 			"Google Calendar",
+			"Tasks",
+			"Distraction habits",
 			"Sleep",
 			"Sleep Alarms",
 			"Travel",
 			"AI",
+			"Account integrations",
 			"Application",
 		] {
 			let position = html.find(&format!("aria-label=\"{title}\"")).unwrap();

@@ -98,8 +98,8 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let content = column![
 		section("Preferences", preferences(state, metrics), metrics),
 		section(
-			"Desktop appearance",
-			desktop_appearance(state, metrics),
+			"Desktop preferences",
+			desktop_preferences(state, metrics),
 			metrics
 		),
 		section(
@@ -148,12 +148,6 @@ pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 			]
 			.spacing(metrics.spacing)
 			.into(),
-			metrics
-		),
-		section_with_info(
-			"Keyboard shortcuts",
-			SHORTCUTS_INFO,
-			shortcuts(state, metrics),
 			metrics
 		),
 		section_with_info(
@@ -427,7 +421,7 @@ fn preferences<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> 
 	.into()
 }
 
-fn desktop_appearance<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+fn desktop_preferences<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	column![
 		subsection("Reserve space", reserve_space(state, metrics), metrics),
 		subsection_with_info(
@@ -439,6 +433,12 @@ fn desktop_appearance<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Me
 		subsection("Borders", borders(state, metrics), metrics),
 		subsection("Dock", dock(state, metrics), metrics),
 		subsection("Side panel", panel(state, metrics), metrics),
+		subsection_with_info(
+			"Keyboard shortcuts",
+			SHORTCUTS_INFO,
+			shortcuts(state, metrics),
+			metrics
+		),
 	]
 	.spacing(metrics.spacing * 2.0)
 	.into()
@@ -1545,7 +1545,7 @@ mod tests {
 		let mut ui = Simulator::with_size(
 			Settings::default(),
 			size,
-			desktop_appearance(&state, &metrics),
+			desktop_preferences(&state, &metrics),
 		);
 		assert!(ui.find(iced::widget::Id::from("dock-hour-lines")).is_err());
 	}
@@ -1595,7 +1595,7 @@ mod tests {
 	}
 
 	#[test]
-	fn desktop_appearance_keeps_subsections_in_order() {
+	fn desktop_preferences_keeps_subsections_in_order() {
 		use iced_test::{Simulator, core::Settings};
 
 		let state = State::blank();
@@ -1604,7 +1604,7 @@ mod tests {
 		let mut ui = Simulator::with_size(
 			Settings::default(),
 			size,
-			desktop_appearance(&state, &metrics),
+			desktop_preferences(&state, &metrics),
 		);
 
 		let positions: Vec<_> = [
@@ -1613,6 +1613,7 @@ mod tests {
 			"Borders",
 			"Dock",
 			"Side panel",
+			"Keyboard shortcuts",
 		]
 		.into_iter()
 		.map(|label| ui.find(label).unwrap().bounds().y)

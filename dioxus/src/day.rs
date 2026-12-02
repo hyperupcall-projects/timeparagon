@@ -751,21 +751,10 @@ fn view_bounds(day: NaiveDate, hour: u32) -> (DateTime<Local>, DateTime<Local>) 
 }
 
 fn source_order(snapshot: &Snapshot, settings: &CalendarSettings) -> Vec<String> {
-	let mut sources: Vec<String> = snapshot
-		.calendars
-		.iter()
-		.filter(|calendar| !calendar.is_task_list())
-		.map(|calendar| calendar.id.clone())
-		.collect();
-	sources.push(CalendarSettings::GOOGLE_TASKS_ID.to_owned());
-	sources.sort_by_key(|id| {
-		settings
-			.source_order
-			.iter()
-			.position(|ordered| ordered == id)
-			.unwrap_or(usize::MAX)
-	});
-	sources
+	calendar::display_sources(&snapshot.calendars, settings)
+		.into_iter()
+		.map(|source| source.id)
+		.collect()
 }
 
 fn is_time_block(
@@ -2413,6 +2402,44 @@ mod tests {
 		assert_eq!(model.timed[0].columns, 2);
 		assert_eq!(model.timed[1].columns, 2);
 		assert_ne!(model.timed[0].column, model.timed[1].column);
+	}
+
+	#[test]
+	fn calendar_order_controls_the_left_to_right_overlap_columns() {
+		let mut snapshot = Snapshot {
+			revision: 0,
+			calendars: vec![calendar("work", "Work"), calendar("personal", "Personal")],
+			events: vec![
+				event("a", "work", "A", at(9, 0), at(10, 0)),
+				event("b", "personal", "B", at(9, 0), at(10, 0)),
+			],
+			day: day(),
+			fetched_at: at(10, 0),
+			notice: None,
+		};
+		let mut settings = settings();
+		for (first, second) in [("work", "personal"), ("personal", "work")] {
+			settings.source_order = vec![first.into(), second.into()];
+			let model = build_model(&snapshot, &settings);
+			let left = model
+				.timed
+				.iter()
+				.find(|item| item.event.calendar_id == first)
+				.unwrap();
+			let right = model
+				.timed
+				.iter()
+				.find(|item| item.event.calendar_id == second)
+				.unwrap();
+			assert!(left.column < right.column);
+		}
+		// Task lists and Sleep must use the same source IDs as the settings page.
+		snapshot
+			.calendars
+			.push(calendar("tasks:custom", "Custom tasks"));
+		settings.source_order = vec![calendar::sleep::SOURCE_ID.into(), "tasks:custom".into()];
+		let order = source_order(&snapshot, &settings);
+		assert_eq!(&order[..2], &[calendar::sleep::SOURCE_ID, "tasks:custom"]);
 	}
 
 	#[test]
