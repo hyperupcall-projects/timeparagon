@@ -510,10 +510,10 @@ fn plan_split_button_remembers_and_opens_the_selected_period() -> Result<(), Err
 		let mut state = state();
 		let size = Size::new(width, 900.0);
 		for (option, view, label) in [
-			("Week", CalendarView::Week, "Plan Week"),
-			("2 Weeks", CalendarView::TwoWeek, "Plan 2 Weeks"),
-			("Month", CalendarView::Month, "Plan Month"),
-			("Day", CalendarView::Day, "Plan Day"),
+			("Week view", CalendarView::Week, "Week view"),
+			("2 Weeks view", CalendarView::TwoWeek, "2 Weeks view"),
+			("Month view", CalendarView::Month, "Month view"),
+			("Day view", CalendarView::Day, "Day view"),
 		] {
 			let before = (state.screen, state.view);
 			open_plan(&mut state, size)?;
@@ -578,10 +578,10 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 			Screen::Settings,
 		] {
 			for (label, view) in [
-				("Day", CalendarView::Day),
-				("Week", CalendarView::Week),
-				("2 Weeks", CalendarView::TwoWeek),
-				("Month", CalendarView::Month),
+				("Day view", CalendarView::Day),
+				("Week view", CalendarView::Week),
+				("2 Weeks view", CalendarView::TwoWeek),
+				("Month view", CalendarView::Month),
 			] {
 				let mut state = state();
 				state.view = CalendarView::Day;
@@ -590,7 +590,7 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 				show_do_and_plan(&mut state, size)?;
 				let mut ui = render_main(&state, size);
 				let do_tab = ui.find("Schedule")?.bounds();
-				let plan = ui.find("Plan Day")?.bounds();
+				let plan = ui.find("Day view")?.bounds();
 				assert!(do_tab.x + do_tab.width <= plan.x);
 				assert_eq!(do_tab.y, plan.y);
 				let menu_anchor = ui
@@ -601,6 +601,12 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 				drop(ui);
 				open_plan(&mut state, size)?;
 				let mut ui = render_main(&state, size);
+				let switch = ui.find(iced::widget::Id::new("plan-switch"))?.bounds();
+				let menu = ui.find(iced::widget::Id::new("plan-menu"))?.bounds();
+				assert!(
+					(menu.x - switch.x).abs() < 1.0,
+					"plan menu {menu:?} should meet the button {switch:?} at {width}px on {screen:?}"
+				);
 				let item = click_plan_option(&mut ui, label)?;
 				assert!(item.x >= 0.0 && item.x + item.width <= width);
 				assert!(item.y > menu_anchor.y + menu_anchor.height);
@@ -714,7 +720,7 @@ fn first_overview_click_opens_schedule_through_window_startup() -> Result<(), Er
 			state.calendar.set_day(date(14), date(15));
 			open_plan(&mut state, Size::new(320.0, 900.0))?;
 			let mut panel = render_main(&state, Size::new(320.0, 900.0));
-			click_plan_option(&mut panel, if monthly { "Month" } else { "Week" })?;
+			click_plan_option(&mut panel, if monthly { "Month view" } else { "Week view" })?;
 			// Apply every emitted message to check the full navigation path.
 			let messages: Vec<_> = panel.into_messages().collect();
 			for message in messages {
@@ -802,7 +808,7 @@ fn plan_day_subtabs_keep_the_day_and_have_no_schedule() -> Result<(), Error> {
 		] {
 			let mut panel = render_main(&state, size);
 			assert!(
-				panel.find("Plan Day").is_ok()
+				panel.find("Day view").is_ok()
 					|| panel.find(iced::widget::Id::new("nav-do-plan")).is_ok()
 			);
 			let subtabs = panel.find(iced::widget::Id::new("plan-tabs"))?.bounds();
@@ -888,9 +894,9 @@ fn weekly_picker_emits_hover_and_selection_and_tabs_remain_reachable() -> Result
 		drop(ui);
 		open_plan(&mut state, Size::new(width, 700.0))?;
 		let mut ui = render_main(&state, Size::new(width, 700.0));
-		let week = ui.find("Week")?.bounds();
+		let week = ui.find("Week view")?.bounds();
 		assert!(week.x >= 0.0 && week.x + week.width <= width);
-		click_plan_option(&mut ui, "Week")?;
+		click_plan_option(&mut ui, "Week view")?;
 		assert!(ui.into_messages().any(|m| matches!(
 			m,
 			Message::Calendar(CalendarMessage::CalendarModeSelected(true))

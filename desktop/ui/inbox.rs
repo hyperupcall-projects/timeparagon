@@ -1442,7 +1442,7 @@ mod tests {
 			assert!(main.find("Cancel").is_ok(), "{view:?}");
 			for hidden in [
 				"Schedule",
-				"Plan Day",
+				"Day view",
 				"Settings",
 				"Multimedia entry",
 				"Reply to Sam",

@@ -82,12 +82,19 @@ textarea {
     display: none;
 }
 
-/* The Plan button: the period it plans, and the menu that changes it. */
+/* The Plan button: the period it plans, and the menu that changes it.
+   The menu hangs from this anchor so its left edge meets the button's. */
+.plan-anchor {
+    position: relative;
+    flex: none;
+    display: flex;
+}
+
 .plan-switch {
     flex: none;
     display: flex;
     align-items: stretch;
-    min-height: 38px;
+    min-height: 44px;
     background: var(--card);
     color: var(--on-card);
     border: 1px solid var(--edge);
@@ -113,9 +120,15 @@ textarea {
     cursor: pointer;
 }
 
+/* A thumb-sized target: the chevron is the part people miss. */
 .plan-toggle {
-    padding: 0 8px;
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
     border-left: 1px solid var(--hairline);
+    font-size: 22px;
+    line-height: 1;
 }
 
 .plan-main:active,
@@ -146,8 +159,16 @@ textarea {
 }
 
 .plan-menu {
-    top: 48px;
-    left: 10px;
+    top: calc(100% + 4px);
+    left: 0;
+    width: max-content;
+    min-width: 100%;
+    max-width: calc(100vw - 16px);
+}
+
+.plan-menu .nav-tab {
+    width: 100%;
+    text-align: left;
 }
 
 .actions-menu {
@@ -4182,8 +4203,7 @@ textarea {
 /* A phone keeps every tab on one line with tighter spacing. */
 @media (max-width: 480px) {
     .nav-card .nav-tab,
-    .plan-main,
-    .plan-toggle {
+    .plan-main {
         padding: 0 5px;
         font-size: 13px;
     }
@@ -4200,8 +4220,7 @@ textarea {
     }
 
     .nav-card .nav-tab,
-    .plan-main,
-    .plan-toggle {
+    .plan-main {
         padding: 0 3px;
         font-size: 12px;
     }

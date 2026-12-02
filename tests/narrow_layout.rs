@@ -478,7 +478,7 @@ fn the_tab_text_keeps_its_size() {
 			.iter()
 			.map(|&width| {
 				let mut ui = render(&state, Size::new(width, 500.0));
-				let plan = ui.find("Plan Day").unwrap().bounds();
+				let plan = ui.find("Day view").unwrap().bounds();
 				let inbox = ui.find("Unfinished").unwrap().bounds();
 				(plan.width, inbox.width)
 			})
@@ -510,7 +510,7 @@ fn the_calendar_icon_shows_schedule_and_plan() -> Result<(), Error> {
 	let menu = nav(&mut ui, "do-plan-menu");
 	assert!(menu.y >= icon.y + icon.height, "the popup covers the bar");
 	assert!(menu.x >= 0.0 && menu.x + menu.width <= size.width);
-	ui.click("Plan Schedule")?;
+	ui.click("Schedule view")?;
 	for message in ui.into_messages() {
 		let _ = app::update(&mut state, message);
 	}
@@ -2161,7 +2161,8 @@ fn the_calendar_has_a_backlog_control_and_no_todos_menu() -> Result<(), Error> {
 		let _ = app::update(&mut state, message);
 	}
 	let mut ui = render(&state, Size::new(260.0, 600.0));
-	ui.click("Day")?;
+	let menu = ui.find(iced::widget::Id::new("plan-menu"))?.bounds();
+	ui.click(text_in("Day view", menu))?;
 	for message in ui.into_messages() {
 		let _ = app::update(&mut state, message);
 	}

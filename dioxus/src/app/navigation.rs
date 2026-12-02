@@ -234,21 +234,24 @@ pub(super) fn Topbar() -> Element {
 					plan_menu_open.set(false);
 					page.set(Page::Do);
 				})}
-				div { class: if plan_active { "plan-switch active" } else { "plan-switch" },
-					button {
-						class: "plan-main",
-						aria_pressed: (page() == Page::Plan).to_string(),
-						onclick: move |_| plan_nav.choose(plan_view()),
-						"{plan_view().label()}"
+				div { class: "plan-anchor",
+					div { class: if plan_active { "plan-switch active" } else { "plan-switch" },
+						button {
+							class: "plan-main",
+							aria_pressed: (page() == Page::Plan).to_string(),
+							onclick: move |_| plan_nav.choose(plan_view()),
+							"{plan_view().label()}"
+						}
+						button {
+							class: "plan-toggle",
+							title: "Choose what to plan",
+							aria_label: "Choose what to plan",
+							aria_expanded: plan_menu_open().to_string(),
+							onclick: move |_| plan_menu_open.set(!plan_menu_open()),
+							"▾"
+						}
 					}
-					button {
-						class: "plan-toggle",
-						title: "Choose what to plan",
-						aria_label: "Choose what to plan",
-						aria_expanded: plan_menu_open().to_string(),
-						onclick: move |_| plan_menu_open.set(!plan_menu_open()),
-						"▾"
-					}
+					{plan_menu}
 				}
 				{nav_tab("Tasks", page() == Page::Tasks, "", move |_| {
 					plan_menu_open.set(false);
@@ -279,7 +282,6 @@ pub(super) fn Topbar() -> Element {
 			if page() == Page::Tasks {
 				div { class: "nav-row task-tabs", {task_tabs} }
 			}
-			{plan_menu}
 		}
 	}
 }

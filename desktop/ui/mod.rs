@@ -430,10 +430,17 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		// Adding/removing a wrapper resets the state of all its descendants.
 		// Keep one stack with the calendar first, and append active dialogs.
 		let mut layers = vec![base.into()];
+		let nav_folded = nav_fit(state, &nav_metrics).folded;
 		match state.popup {
+			// The menu hangs off the Plan button. On a narrow bar that button
+			// lives in the Do/Plan popup, so the popup stays up underneath it.
+			Some(Popup::ViewMenu) if nav_folded => {
+				layers.push(do_plan_menu(state, &nav_metrics));
+				layers.push(view_menu(state, &nav_metrics));
+			}
 			Some(Popup::ViewMenu) => layers.push(view_menu(state, &nav_metrics)),
 			// The bar may have widened enough to show Do and Plan itself.
-			Some(Popup::DoPlanMenu) if nav_fit(state, &nav_metrics).folded => {
+			Some(Popup::DoPlanMenu) if nav_folded => {
 				layers.push(do_plan_menu(state, &nav_metrics));
 			}
 			Some(Popup::MoreMenu) => layers.push(more_menu::view(state, &nav_metrics)),
@@ -626,12 +633,17 @@ pub fn calendar_view_label(_state: &State) -> &'static str {
 
 /// The Plan button names the overview currently selected.
 pub fn plan_view_label(state: &State) -> &'static str {
-	match state.plan_view {
-		CalendarView::Day => "Plan Day",
-		CalendarView::Week => "Plan Week",
-		CalendarView::TwoWeek => "Plan 2 Weeks",
-		CalendarView::Month => "Plan Month",
-		CalendarView::Schedule => "Plan Schedule",
+	planning_period_label(state.plan_view)
+}
+
+/// Button and menu wording for a planning period.
+fn planning_period_label(view: CalendarView) -> &'static str {
+	match view {
+		CalendarView::Day => "Day view",
+		CalendarView::Week => "Week view",
+		CalendarView::TwoWeek => "2 Weeks view",
+		CalendarView::Month => "Month view",
+		CalendarView::Schedule => "Schedule view",
 	}
 }
 
@@ -963,6 +975,7 @@ fn do_and_plan<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> 
 		.height(tab_height(metrics))
 		.align_y(Center),
 	)
+	.id("plan-switch")
 	.style(view_button_style(active));
 	row![do_tab, plan]
 		.spacing(tab_gap(metrics))
@@ -1104,35 +1117,70 @@ fn view_menu<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		.on_press(Message::Navigation(NavigationMessage::ViewMenuToggled));
 
 	let mut panel = column![].spacing(2.0).width(Fill);
-	for (label, view) in [
-		("Day", CalendarView::Day),
-		("Week", CalendarView::Week),
-		("2 Weeks", CalendarView::TwoWeek),
-		("Month", CalendarView::Month),
-		("Schedule", CalendarView::Schedule),
+	for view in [
+		CalendarView::Day,
+		CalendarView::Week,
+		CalendarView::TwoWeek,
+		CalendarView::Month,
+		CalendarView::Schedule,
 	] {
 		let selected = state.plan_view == view;
 		let message = plan_view_message(view);
 		panel = panel.push(
-			button(text(label).size(metrics.label()).center().width(Fill))
-				.width(Fill)
-				.on_press(message)
-				.style(crate::ui::controls::nav(selected)),
+			button(
+				text(planning_period_label(view))
+					.size(metrics.label())
+					.align_x(Alignment::Start)
+					.width(Fill),
+			)
+			.width(Fill)
+			.on_press(message)
+			.style(crate::ui::controls::nav(selected)),
 		);
 	}
 
-	let width = (metrics.size.width - metrics.padding * 2.0).clamp(96.0, 180.0);
+	let width = plan_menu_width(metrics);
 	let card = container(panel)
 		.id("plan-menu")
 		.width(Length::Fixed(width))
-		.padding(6.0)
+		.padding(POPUP_PAD)
 		.style(crate::ui::controls::surface);
 
-	let layers: Vec<Element<'a, Message>> = vec![
-		dismiss.into(),
-		below_left_of_tabs(state, metrics, card.into()),
-	];
+	let folded = nav_fit(state, metrics).folded;
+	let mut left = plan_button_x(state, metrics);
+	let room = (metrics.size.width - width).max(0.0);
+	if left > room {
+		left = room;
+	}
+	// Under the Do/Plan popup when that popup is what holds the button.
+	let top = tabs_height(state, metrics)
+		+ metrics.spacing
+		+ if folded {
+			tab_height(metrics) + 2.0 * POPUP_PAD + metrics.spacing
+		} else {
+			0.0
+		};
+	let layers: Vec<Element<'a, Message>> = vec![dismiss.into(), below_nav(top, left, card.into())];
 	iced::widget::stack(layers).into()
+}
+
+/// Width of the Plan menu: wide enough for the longest "… view" label, and
+/// never wider than the window.
+fn plan_menu_width(metrics: &Metrics) -> f32 {
+	let longest = [
+		CalendarView::Day,
+		CalendarView::Week,
+		CalendarView::TwoWeek,
+		CalendarView::Month,
+		CalendarView::Schedule,
+	]
+	.into_iter()
+	.map(|view| calendar::text_width_of(planning_period_label(view), metrics.label()))
+	.fold(0.0_f32, f32::max);
+	// The row's own padding, plus the card padding on either side.
+	let wanted = longest + 20.0 + 2.0 * POPUP_PAD;
+	let limit = (metrics.size.width - 8.0).max(1.0);
+	wanted.min(limit)
 }
 
 /// Do and Plan, shown from the calendar icon when the bar has no room for them.
@@ -1141,26 +1189,41 @@ fn do_plan_menu<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message>
 		.on_press(Message::Navigation(NavigationMessage::DoPlanMenuToggled));
 	let card = container(do_and_plan(state, metrics))
 		.id("do-plan-menu")
-		.padding(6.0)
+		.padding(POPUP_PAD)
 		.style(crate::ui::controls::surface);
 	let layers: Vec<Element<'a, Message>> = vec![
 		dismiss.into(),
-		below_left_of_tabs(state, metrics, card.into()),
+		below_nav(
+			tabs_height(state, metrics) + metrics.spacing,
+			nav_fit(state, metrics).margin,
+			card.into(),
+		),
 	];
 	iced::widget::stack(layers).into()
 }
 
-/// Places a popup card under the left end of the navigation.
-fn below_left_of_tabs<'a>(
-	state: &State,
-	metrics: &Metrics,
-	card: Element<'a, Message>,
-) -> Element<'a, Message> {
+/// Padding inside a navigation popup card.
+const POPUP_PAD: f32 = 6.0;
+
+/// The Plan button's left edge: after Schedule in the bar, or after Schedule
+/// inside the Do/Plan popup when the bar is folded.
+fn plan_button_x(state: &State, metrics: &Metrics) -> f32 {
+	let fit = nav_fit(state, metrics);
+	let after_schedule = tab_width(calendar_view_label(state), metrics) + tab_gap(metrics);
+	if fit.folded {
+		fit.margin + POPUP_PAD + after_schedule
+	} else {
+		fit.margin + after_schedule
+	}
+}
+
+/// Places a popup card `left` pixels from the window edge, `top` pixels down.
+fn below_nav<'a>(top: f32, left: f32, card: Element<'a, Message>) -> Element<'a, Message> {
 	column![
-		Space::new().height(tabs_height(state, metrics) + metrics.spacing),
+		Space::new().height(top),
 		container(row![iced::widget::opaque(card), Space::new().width(Fill)])
 			.padding(Padding {
-				left: nav_fit(state, metrics).margin,
+				left,
 				..Default::default()
 			})
 			.width(Fill),

@@ -27,22 +27,18 @@ pub enum PlanView {
 impl PlanView {
 	pub const ALL: [Self; 3] = [Self::MultiDay, Self::Month, Self::Schedule];
 
-	/// The Plan button's label.
+	/// The Plan button's label, and the same wording in its menu.
 	pub fn label(self) -> &'static str {
 		match self {
-			Self::MultiDay => "Plan Multi-day",
-			Self::Month => "Plan Month",
-			Self::Schedule => "Plan Schedule",
+			Self::MultiDay => "Multi-day view",
+			Self::Month => "Month view",
+			Self::Schedule => "Schedule view",
 		}
 	}
 
 	/// The label in the Plan menu.
 	pub fn menu_label(self) -> &'static str {
-		match self {
-			Self::MultiDay => "Multi-day",
-			Self::Month => "Month",
-			Self::Schedule => "Schedule",
-		}
+		self.label()
 	}
 }
 
@@ -912,10 +908,10 @@ mod tests {
 
 	#[test]
 	fn the_plan_button_names_its_period() {
-		assert_eq!(PlanView::MultiDay.label(), "Plan Multi-day");
+		assert_eq!(PlanView::MultiDay.label(), "Multi-day view");
 		assert_eq!(
 			PlanView::ALL.map(PlanView::menu_label),
-			["Multi-day", "Month", "Schedule"]
+			["Multi-day view", "Month view", "Schedule view"]
 		);
 	}
 }
