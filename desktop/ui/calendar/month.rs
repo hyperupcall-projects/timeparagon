@@ -1,7 +1,8 @@
 //! The month grid and the small month picker.
 
 use super::*;
-use iced::widget::column;
+use iced::widget::{column, svg, tooltip};
+use timeparagon_core::calendar::holidays;
 
 /// How tall a day is in the month grid. At the default zoom the weeks share the
 /// window unless that would squeeze them; zooming scales from there, and the
@@ -530,39 +531,92 @@ pub(super) fn day_cell<'a>(
 	let is_selected = date == selected;
 	let is_today = date == today;
 	let in_preview = preview.is_some_and(|days| days.contains(&date));
+	let mut holidays = holidays::on(date);
+	let holiday = holidays.next();
+	let label = text(date.day().to_string())
+		.size(metrics.label())
+		.center()
+		.width(Fill);
+	let content: Element<'_, Message> = if let Some(holiday) = holiday {
+		let icon = svg(svg::Handle::from_memory(holiday.svg.as_bytes()))
+			.width(26)
+			.height(26)
+			.opacity(if is_selected {
+				0.27_f32
+			} else if in_month {
+				0.32
+			} else {
+				0.21
+			})
+			.style(move |theme, _| svg::Style {
+				color: Some(if is_selected {
+					crate::ui::controls::primary(theme, button::Status::Active).text_color
+				} else {
+					holiday.color
+				}),
+			});
+		stack![label.height(Fill)]
+			.push_under(container(icon).center_x(Fill).center_y(Fill))
+			.into()
+	} else {
+		label.into()
+	};
 
-	let cell = button(
-		text(date.day().to_string())
-			.size(metrics.label())
-			.center()
-			.width(Fill),
-	)
-	.width(Fill)
-	.height(32)
-	.padding(0)
-	.on_press(Message::Calendar(CalendarMessage::CalendarMonthDayPicked(
-		picker, date,
-	)))
-	.style(move |theme, status| {
-		if is_selected {
-			crate::ui::controls::primary(theme, status)
-		} else if in_preview {
-			crate::ui::controls::secondary(theme, status)
-		} else {
-			let mut style = crate::ui::controls::ghost(theme, status);
-			if is_today {
-				style.border = iced::Border {
-					color: theme.palette().primary,
-					width: 1.0,
-					radius: crate::ui::controls::RADIUS_SMALL.into(),
-				};
+	let cell = button(content)
+		.width(Fill)
+		.height(32)
+		.padding(0)
+		.on_press(Message::Calendar(CalendarMessage::CalendarMonthDayPicked(
+			picker, date,
+		)))
+		.style(move |theme, status| {
+			if is_selected {
+				crate::ui::controls::primary(theme, status)
+			} else if in_preview {
+				crate::ui::controls::secondary(theme, status)
+			} else {
+				let mut style = crate::ui::controls::ghost(theme, status);
+				if is_today {
+					style.border = iced::Border {
+						color: theme.palette().primary,
+						width: 1.0,
+						radius: crate::ui::controls::RADIUS_SMALL.into(),
+					};
+				}
+				if !in_month {
+					style.text_color = style.text_color.scale_alpha(0.4);
+				}
+				style
 			}
-			if !in_month {
-				style.text_color = style.text_color.scale_alpha(0.4);
-			}
-			style
-		}
-	});
+		});
+	let cell: Element<'_, Message> = if let Some(holiday) = holiday {
+		let details = column(std::iter::once(holiday).chain(holidays).map(|holiday| {
+			column![
+				text(holiday.name).size(metrics.label()).font(Font {
+					weight: Weight::Bold,
+					..Font::DEFAULT
+				}),
+				text(holiday.category)
+					.size(metrics.label() - 2.0)
+					.color(Color::from_rgb8(0xe0, 0xdb, 0xd3)),
+			]
+			.spacing(2)
+			.into()
+		}))
+		.spacing(6)
+		.max_width(220);
+		tooltip(cell, details, tooltip::Position::Top)
+			.gap(6)
+			.padding(8)
+			.style(|theme| container::Style {
+				background: Some(Color::from_rgb8(0x30, 0x2d, 0x29).into()),
+				text_color: Some(Color::WHITE),
+				..crate::ui::controls::surface(theme)
+			})
+			.into()
+	} else {
+		cell.into()
+	};
 	if preview.is_some() {
 		// Leaving a cell keeps its range: the gaps between cells are not a
 		// place to point at. Leaving the grid as a whole clears it.
@@ -570,7 +624,7 @@ pub(super) fn day_cell<'a>(
 			.on_enter(Message::Calendar(CalendarMessage::WeekHover(Some(date))))
 			.into()
 	} else {
-		cell.into()
+		cell
 	}
 }
 

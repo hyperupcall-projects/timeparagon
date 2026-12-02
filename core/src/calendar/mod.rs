@@ -11,6 +11,7 @@ pub mod event_options;
 pub mod first_day;
 pub mod google;
 pub mod hidden;
+pub mod holidays;
 pub mod identity;
 pub mod layout;
 pub mod meeting;

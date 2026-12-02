@@ -36,6 +36,7 @@ iced = { version = "0.14", default-features = false, features = [
     "advanced",
     # Decodes the window icon, which is embedded in the binary.
     "image",
+    "svg",
 ] }
 iced_layershell = { version = "=0.19.1", default-features = false, features = ["linux-theme-detection"] }
 # This backend's key mapping requires the beta.2 API; beta.4 is incompatible.

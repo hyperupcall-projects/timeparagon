@@ -44,6 +44,7 @@ use dioxus::prelude::*;
 #[cfg(target_os = "android")]
 use ::jni;
 use timeparagon_core::calendar::first_day::FirstDayOfWeek;
+use timeparagon_core::calendar::holidays;
 use timeparagon_core::calendar::search::Search;
 use timeparagon_core::calendar::time_format::{self, TimeFormat};
 use timeparagon_core::calendar::{self, Event};
@@ -504,15 +505,47 @@ pub(crate) fn month_picker(
 			class.push_str(" today");
 		}
 		let number = day.day();
+		let holidays = holidays::on(day);
+		let holiday = holidays.clone().next();
+		let label = holiday.map(|_| {
+			let mut label = number.to_string();
+			for holiday in holidays.clone() {
+				use std::fmt::Write;
+				let _ = write!(label, ", {}, {}", holiday.name, holiday.category);
+			}
+			label
+		});
+		if holiday.is_some() {
+			class.push_str(" month-holiday");
+		}
 		rsx! {
 			button {
 				key: "{day}",
 				class: "{class}",
+				aria_label: label,
 				onclick: move |_| {
 					open.set(false);
 					pick.pick(day, today);
 				},
-				"{number}"
+				if let Some(holiday) = holiday {
+					span {
+						class: "month-holiday-icon",
+						aria_hidden: "true",
+						style: "--holiday-ink: {css_color(holiday.color)}",
+						dangerous_inner_html: holiday.svg,
+					}
+					span { class: "month-holiday-number", "{number}" }
+					span { class: "month-holiday-tooltip", role: "tooltip", hidden: true,
+						for holiday in holidays {
+							span { key: "{holiday.name}",
+								strong { "{holiday.name}" }
+								small { "{holiday.category}" }
+							}
+						}
+					}
+				} else {
+					"{number}"
+				}
 			}
 		}
 	});
@@ -1434,6 +1467,38 @@ fn merged_log(
 mod tests {
 	use super::*;
 	use chrono::TimeZone;
+
+	#[test]
+	fn month_picker_shows_one_icon_for_a_date_with_two_holidays() {
+		fn picker() -> Element {
+			let today = NaiveDate::from_ymd_opt(2033, 6, 19).unwrap();
+			let shown = use_signal(|| calendar::first_of_month(today));
+			let open = use_signal(|| true);
+			let selected = use_signal(|| today);
+			month_picker(
+				"Choose a day".into(),
+				today,
+				Vec::new(),
+				true,
+				today,
+				FirstDayOfWeek::Sunday,
+				open,
+				shown,
+				Pick::Anchor(selected),
+			)
+		}
+		let mut dom = VirtualDom::new(picker);
+		dom.rebuild_in_place();
+		let html = dioxus_ssr::render(&dom);
+		let (_, cell) = html.split_once("aria-label=\"19, ").unwrap();
+		let (cell, _) = cell.split_once("</button>").unwrap();
+		assert_eq!(cell.matches("class=\"month-holiday-icon\"").count(), 1);
+		assert!(cell.contains("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+		assert!(cell.contains("<strong>Juneteenth National Independence Day</strong>"));
+		assert!(cell.contains("<strong>Father’s Day</strong>"));
+		assert!(cell.contains("<small>Federal holiday</small>"));
+		assert!(cell.contains("<small>Cultural holiday</small>"));
+	}
 
 	#[test]
 	fn separated_events_explicitly_reset_every_corner() {

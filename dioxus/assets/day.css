@@ -453,6 +453,74 @@ textarea {
     border-color: var(--accent-edge);
 }
 
+.month-holiday {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    user-select: none;
+    -webkit-touch-callout: none;
+}
+
+.month-holiday-icon,
+.month-holiday-number {
+    grid-area: 1 / 1;
+}
+
+.month-holiday-icon {
+    width: min(28px, calc(100% - 4px));
+    color: var(--holiday-ink);
+    opacity: .32;
+    pointer-events: none;
+}
+
+.month-holiday-icon svg {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.month-holiday-number {
+    position: relative;
+}
+
+.month-day.outside .month-holiday-icon {
+    opacity: .21;
+}
+
+.month-day.today .month-holiday-icon {
+    color: currentColor;
+    opacity: .27;
+}
+
+.month-holiday-tooltip {
+    position: fixed;
+    z-index: 1;
+    display: grid;
+    gap: 6px;
+    width: max-content;
+    max-width: min(240px, calc(100vw - 16px));
+    padding: 7px 10px;
+    border: 1px solid #ffffff33;
+    border-radius: var(--radius-control);
+    background: #302d29;
+    color: white;
+    box-shadow: var(--shadow-menu);
+    text-align: start;
+    font-size: 13px;
+    pointer-events: none;
+}
+
+.month-holiday-tooltip[hidden] {
+    display: none;
+}
+
+.month-holiday-tooltip small {
+    display: block;
+    margin-top: 2px;
+    color: #e0dbd3;
+    font-size: 11px;
+}
+
 /* ---------------------------------------------------------------- banners */
 
 .banner {

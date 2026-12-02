@@ -355,6 +355,29 @@ fn the_month_picker_shows_the_month_and_picks_a_day() -> Result<(), Error> {
 	Ok(())
 }
 
+#[test]
+fn the_month_picker_can_pick_a_holiday_after_hovering() -> Result<(), Error> {
+	let mut state = state();
+	state.screen = Screen::Calendar;
+	state.calendar =
+		timeparagon::calendar::Store::with_snapshot(timeparagon::calendar::sample_snapshot());
+	state.calendar.month_open = true;
+	let mut ui = render(&state, Size::new(200.0, 700.0));
+
+	let date = ui.find("31")?.bounds().center();
+	ui.point_at(date);
+	ui.simulate([iced::Event::Mouse(iced::mouse::Event::CursorMoved {
+		position: date,
+	})]);
+	ui.click("31")?;
+	assert!(ui.into_messages().any(|message| matches!(
+		message,
+		Message::Calendar(CalendarMessage::CalendarMonthDayPicked(MonthPicker::Panel, day))
+			if day == chrono::NaiveDate::from_ymd_opt(2026, 10, 31).unwrap()
+	)));
+	Ok(())
+}
+
 /// The picker keeps its own size in a roomy panel rather than spreading out,
 /// and still opens from the panel while a range overview is up.
 #[test]

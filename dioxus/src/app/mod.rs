@@ -52,6 +52,9 @@ pub(super) fn Main() -> Element {
 /// Static composition: services and screens subscribe in their own scopes.
 #[component]
 fn Shell() -> Element {
+	use_effect(|| {
+		let _ = document::eval(include_str!("../month_picker.js"));
+	});
 	rsx! {
 		document::Title { "TimeParagon · Day" }
 		document::Style { {style::STYLESHEET.as_str()} }
