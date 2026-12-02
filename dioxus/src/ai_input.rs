@@ -581,7 +581,7 @@ pub fn ModelSettings(mut config: Signal<Config>) -> Element {
 		token.set(value);
 	});
 	let mut settings = config.read().voice.clone();
-	let field = |settings: &mut Settings, key: &'static str, label, placeholder, info| {
+	let field = |settings: &mut Settings, key: &'static str, label, placeholder: &str, info| {
 		let value = setting(settings, key);
 		let id = format!("settings-ai-{key}");
 		rsx! {
