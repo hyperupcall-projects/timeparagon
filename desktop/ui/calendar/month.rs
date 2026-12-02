@@ -275,7 +275,7 @@ pub(super) fn range_heading<'a>(
 	label: String,
 	metrics: &Metrics,
 ) -> Element<'a, Message> {
-	let title = button(text(label).size(metrics.label()))
+	let title = header_button(label, metrics)
 		.on_press(Message::Calendar(CalendarMessage::CalendarMonthToggled(
 			MonthPicker::Overview,
 		)))
@@ -283,7 +283,7 @@ pub(super) fn range_heading<'a>(
 	let steps = step_buttons(metrics);
 	let view = view_button(state, metrics);
 	let actions = actions_button(state, metrics);
-	if metrics.size.width < TWO_LINE_HEADER {
+	if header_lines(metrics, false) == 2 {
 		column![
 			row![title, steps, Space::new().width(Fill)]
 				.spacing(metrics.spacing)

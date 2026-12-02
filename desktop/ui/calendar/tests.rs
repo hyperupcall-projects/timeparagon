@@ -2,6 +2,43 @@ use super::*;
 use chrono::Timelike;
 
 #[test]
+fn calendar_toolbar_buttons_share_a_height() {
+	let state = State::blank();
+	let day_label = format!(
+		"{} ▾",
+		calendar::weekday_month_day_label(state.calendar.day)
+	);
+	let range_label = "Oct 26 – Nov 8, 2026 ▾";
+	for (width, height) in [(240.0, 20.0), (900.0, 24.0)] {
+		let size = Size::new(width, 120.0);
+		let metrics = Metrics::of(size);
+		for (toolbar, date_label) in [
+			(header(&state, &metrics, false), day_label.as_str()),
+			(
+				range_heading(&state, range_label.into(), &metrics),
+				range_label,
+			),
+		] {
+			let mut ui = iced_test::Simulator::with_size(Default::default(), size, toolbar);
+			let date = ui.find(date_label).unwrap().bounds();
+			assert_eq!(date.height, height);
+			for label in ["View", "Actions"] {
+				assert_eq!(ui.find(label).unwrap().bounds().height, height);
+			}
+			for step in [
+				crate::ui::step_icon::Step::Back,
+				crate::ui::step_icon::Step::Today,
+				crate::ui::step_icon::Step::Forward,
+			] {
+				let bounds = ui.find(iced::widget::Id::new(step.id())).unwrap().bounds();
+				assert_eq!(bounds.height, date.height);
+				assert_eq!(bounds.y, date.y);
+			}
+		}
+	}
+}
+
+#[test]
 fn creation_chooser_prefers_above_then_weekly_left_then_below() {
 	let viewport = Size::new(900.0, 600.0);
 	let card = Size::new(340.0, 90.0);

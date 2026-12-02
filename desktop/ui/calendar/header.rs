@@ -43,7 +43,7 @@ pub(super) fn header<'a>(
 	} else {
 		state.calendar.month_open
 	};
-	let month = button(text(format!("{label} ▾")).size(metrics.label()).center())
+	let month = header_button(format!("{label} ▾"), metrics)
 		.on_press(Message::Calendar(CalendarMessage::CalendarMonthToggled(
 			if weekly {
 				MonthPicker::Overview
@@ -85,9 +85,9 @@ pub(super) fn header<'a>(
 
 /// The narrowest a week view can be and still hold the range picker, View
 /// and Actions on one line, with back, today and forward beside the picker.
-pub(super) const SINGLE_LINE_HEADER: f32 = 500.0;
+const SINGLE_LINE_HEADER: f32 = 500.0;
 /// The narrowest a calendar can be and still hold its header on one line.
-pub(super) const TWO_LINE_HEADER: f32 = 360.0;
+const TWO_LINE_HEADER: f32 = 360.0;
 
 /// How many lines the header takes. The week view's picker carries a whole
 /// range, so its buttons split onto two lines sooner than the day view's.
@@ -98,6 +98,20 @@ pub(super) fn header_lines(metrics: &Metrics, weekly: bool) -> u8 {
 		TWO_LINE_HEADER
 	};
 	if metrics.size.width >= single { 1 } else { 2 }
+}
+
+fn header_button_height(metrics: &Metrics) -> f32 {
+	metrics.icon_button() - 6.0
+}
+
+pub(super) fn header_button<'a>(
+	label: impl iced::widget::text::IntoFragment<'a>,
+	metrics: &Metrics,
+) -> button::Button<'a, Message> {
+	let height = header_button_height(metrics);
+	button(text(label).size(metrics.label()).height(height).center())
+		.height(height)
+		.padding([0, 10])
 }
 
 /// A square button for stepping back, to today or forward, `size` across.
@@ -130,11 +144,10 @@ pub(super) fn step_button<'a>(
 }
 
 /// Back, today and forward beside the picker. They step by whatever the view
-/// shows: a day, a week, two weeks, a month or the schedule's page. A little
-/// smaller than the buttons around them, so the header still fits one line.
+/// shows: a day, a week, two weeks, a month or the schedule's page.
 pub(super) fn step_buttons<'a>(metrics: &Metrics) -> Element<'a, Message> {
 	use crate::ui::step_icon::Step;
-	let size = metrics.icon_button() - 6.0;
+	let size = header_button_height(metrics);
 	row![
 		step_button(
 			Step::Back,
@@ -160,9 +173,9 @@ pub(super) fn step_buttons<'a>(metrics: &Metrics) -> Element<'a, Message> {
 /// The vertical space the header row takes, so an overlay can start below
 /// it rather than over it.
 pub(super) fn header_offset(state: &State, metrics: &Metrics) -> f32 {
-	let lines = f32::from(header_lines(metrics, state.range_view_active()));
+	let lines = f32::from(header_lines(metrics, state.weekly()));
 
-	metrics.padding + (metrics.icon_button() + metrics.spacing) * lines
+	metrics.padding + (header_button_height(metrics) + metrics.spacing) * lines
 }
 
 /// Keep the heading's position stable when alarm setting mode changes.

@@ -418,7 +418,7 @@ pub(super) fn view_button<'a>(state: &State, metrics: &Metrics) -> Element<'a, M
 		Some(Popup::CalendarOther) => CalendarMessage::CalendarOtherToggled,
 		_ => CalendarMessage::CalendarMenuToggled,
 	});
-	button(text("View").size(metrics.label()).center())
+	header_button("View", metrics)
 		.on_press(message)
 		.style(if open || search.is_modified() {
 			crate::ui::controls::primary
@@ -430,7 +430,7 @@ pub(super) fn view_button<'a>(state: &State, metrics: &Metrics) -> Element<'a, M
 
 /// The Actions button, the way into Sync now and Set alarm.
 pub(super) fn actions_button<'a>(state: &State, metrics: &Metrics) -> Element<'a, Message> {
-	button(text("Actions").size(metrics.label()).center())
+	header_button("Actions", metrics)
 		.on_press(Message::Calendar(CalendarMessage::CalendarActionsToggled))
 		.style(
 			if state.popup == Some(Popup::CalendarActions) || state.alarms.mode {
