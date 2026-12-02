@@ -31,8 +31,11 @@ object SleepAlarms {
             // A Stop takes effect before the background writer reaches Google.
             val overrides = plan.getJSONArray("overrides")
             for (file in wakeupFiles(context)) {
-                overrides.put(JSONObject().put("date", file.nameWithoutExtension)
-                    .put("at", 0).put("finished", true))
+                val date = file.nameWithoutExtension
+                val override = (0 until overrides.length()).map { overrides.getJSONObject(it) }
+                    .lastOrNull { it.getString("date") == date }
+                    ?: JSONObject().put("date", date).also { overrides.put(it) }
+                override.put("stopped_at", runCatching { JSONObject(file.readText()).getLong("at") }.getOrDefault(0L))
             }
         }
     }.getOrNull()
@@ -64,7 +67,7 @@ object SleepAlarms {
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= 26) {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL, "Sleep Alarms", NotificationManager.IMPORTANCE_HIGH).apply {
+                NotificationChannel(CHANNEL, "Sleep alarms", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Ringing wake-up alarms; volume is set for each alarm in TimeParagon"
                     setBypassDnd(SleepAlarmAccess.dndAccess(context))
                     setSound(null, null) // The service plays each sound at its own volume.
@@ -79,20 +82,36 @@ object SleepAlarms {
                 .setData(Uri.fromParts("timeparagon-sleep-alarm", id, null))
                 .putExtra("id", id).putExtra("date", date).putExtra("at", at), FLAGS)
 
-    internal fun next(plan: JSONObject, alarm: JSONObject, now: Long, fired: Set<String>): Pair<String, Long>? {
+    internal fun next(
+        plan: JSONObject, alarm: JSONObject, now: Long, fired: Set<String>,
+        anchor: SleepAnchor = SleepAnchor.WAKE_ALARM,
+    ): Pair<String, Long>? {
         val weekly = plan.getJSONArray("weekly")
         val changes = plan.getJSONArray("changes")
         val overrides = plan.getJSONArray("overrides")
         return SleepAlarmSchedule.next(
-            alarm.getString("id"), alarm.optInt("offset_minutes"),
+            alarm.optString("id"), alarm.optInt("offset_minutes"),
             (0 until weekly.length()).map { weekly.getInt(it) },
             (0 until changes.length()).map { changes.getJSONObject(it).let { c ->
-                WakeChange(c.getString("from"), c.getInt("weekday"), c.getInt("previous"), c.getInt("minute"))
+                WakeChange(c.getString("from"), c.getInt("weekday"), c.getInt("previous"), c.getInt("minute"),
+                    c.optInt("previous_bedtime", -1).takeIf { it >= 0 }, c.optInt("bedtime", -1).takeIf { it >= 0 })
             } },
             (0 until overrides.length()).map { overrides.getJSONObject(it).let { o ->
-                WakeOverride(o.getString("date"), o.getLong("at"), o.optBoolean("finished"))
-            } }, now, fired,
+                WakeOverride(o.getString("date"), o.optLong("at", Long.MIN_VALUE).takeUnless { it == Long.MIN_VALUE },
+                    o.optBoolean("finished"), o.optLong("bedtime", Long.MIN_VALUE).takeUnless { it == Long.MIN_VALUE },
+                    o.optLong("stopped_at", Long.MIN_VALUE).takeUnless { it == Long.MIN_VALUE })
+            } }, now, fired, anchor,
+            plan.optJSONArray("bedtimes")?.let { values -> (0 until values.length()).map(values::getInt) }.orEmpty(),
         )
+    }
+
+    @Synchronized fun syncAutomations(context: Context) {
+        load(context)?.let { syncAutomations(context, it) }
+    }
+
+    private fun syncAutomations(context: Context, plan: JSONObject) {
+        runCatching { SleepAutomations.sync(context, plan) }
+            .onFailure { Log.w("SleepAlarms", "Could not sync sleep automations", it) }
     }
 
     /** Only one upcoming occurrence per rule is armed, then advanced on fire. */
@@ -108,6 +127,7 @@ object SleepAlarms {
         }
         prefs.edit().remove("scheduled").apply()
         val plan = load(context) ?: return
+        syncAutomations(context, plan)
         if (!exactAllowed(context)) return // Never silently substitute an inexact wake-up alarm.
         val now = System.currentTimeMillis()
         val cutoff = Calendar.getInstance().apply { add(Calendar.DATE, -3) }.let { SleepAlarmSchedule.date(it) }
@@ -166,6 +186,7 @@ class SleepAlarmReceiver : BroadcastReceiver() {
                     SleepAlarms.FIRE -> SleepAlarms.fire(context, intent)
                     SleepAlarms.TEST -> SleepAlarms.fire(context, intent, true)
                     SleepAlarms.STOP -> SleepAlarmService.stop(context)
+                    SleepAutomations.FIRE -> SleepAlarms.syncAutomations(context)
                     else -> SleepAlarms.sync(context)
                 }
             } catch (error: Exception) { Log.e("SleepAlarms", "Could not handle alarm", error) }

@@ -64,9 +64,13 @@ struct Collection {
 }
 
 /// Fields stored one row per item.
-const COLLECTIONS: [Collection; 8] = [
+const COLLECTIONS: [Collection; 9] = [
 	Collection {
 		path: "sleep_alarms.alarms",
+		items: Items::Keyed(&["id"]),
+	},
+	Collection {
+		path: "sleep_automations.rules",
 		items: Items::Keyed(&["id"]),
 	},
 	Collection {

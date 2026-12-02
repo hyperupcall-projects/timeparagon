@@ -63,13 +63,15 @@ with editors and other tools opening in sheets:
   times for 6 to 9 hours and the target, and **Wake up**. Android also shows an ongoing
   notification with a running clock, replaced by how long you slept once it is
   finished.
-- **Settings → Sleep → Sleep Alarms**, below the weekly schedule: multiple wake-up
+- **Settings → Sleep → Sleep alarms**, below the weekly schedule: multiple wake-up
   alarms with settings shared with the desktop and ringing on the phone. Each
   can ring before/on/after wake-up, with a device alarm tone or audio file and
   its own volume. Setup offers the required notification/exact-alarm
   access. Native Android scheduling works with the app closed and restores
   alarms after reboot. A ringing alarm shows a full-screen **Dismiss alarm**
-  button on the lock screen when full-screen access is allowed. See [Sleep Alarms](../docs/sleep-alarms.md).
+  button on the lock screen when full-screen access is allowed. See [Sleep alarms](../docs/sleep-alarms.md).
+- **Sleep automations** schedules Android mode changes separately for **Go to bed**
+  and **Wake up**. Choose **TimeParagon Bedtime**, **Alarms only**, or **Off**.
 - Reminders for events, tasks, time blocks, habits, sleep and travel, with
   multiple alarms and individual timing, sounds and enable switches (see [docs/reminders.md](../docs/reminders.md)).
 - Travel (**More → Travel**), with the desktop's Travel page: the saved locations,

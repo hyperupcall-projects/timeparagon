@@ -45,6 +45,11 @@ class AlarmPermissionActivity : Activity() {
 
     private fun advance() {
         if (waiting) return
+        if (intent.getStringExtra("automations") == "true") {
+            if (requestSchedulingAccess()) return
+            complete()
+            return
+        }
         SleepAlarms.ensureChannel(this)
         val notifications = getSystemService(NotificationManager::class.java)
         if (!notificationAsked && !notifications.areNotificationsEnabled()) {
@@ -62,15 +67,7 @@ class AlarmPermissionActivity : Activity() {
                     .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
                     .putExtra(Settings.EXTRA_CHANNEL_ID, SleepAlarms.CHANNEL))) return
         }
-        if (!exactAsked && !SleepAlarms.exactAllowed(this) && Build.VERSION.SDK_INT >= 31) {
-            exactAsked = true
-            if (openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-                    .setData(Uri.parse("package:$packageName")))) return
-        }
-        if (!dndAsked && !SleepAlarmAccess.dndAccess(this)) {
-            dndAsked = true
-            if (openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))) return
-        }
+        if (requestSchedulingAccess()) return
         if (SleepAlarmAccess.dndAccess(this)) {
             SleepAlarmAccess.allowAlarms(this)
             SleepAlarms.ensureChannel(this)
@@ -85,6 +82,23 @@ class AlarmPermissionActivity : Activity() {
             if (openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
                     .setData(Uri.parse("package:$packageName")))) return
         }
+        complete()
+    }
+
+    private fun requestSchedulingAccess(): Boolean {
+        if (!exactAsked && !SleepAlarms.exactAllowed(this) && Build.VERSION.SDK_INT >= 31) {
+            exactAsked = true
+            if (openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                    .setData(Uri.parse("package:$packageName")))) return true
+        }
+        if (!dndAsked && !SleepAlarmAccess.dndAccess(this)) {
+            dndAsked = true
+            if (openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))) return true
+        }
+        return false
+    }
+
+    private fun complete() {
         Thread { runCatching { SleepAlarms.sync(applicationContext); Reminders.writeDeviceInfo(applicationContext) } }.start()
         finish()
     }

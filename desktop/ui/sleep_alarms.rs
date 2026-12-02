@@ -1,10 +1,11 @@
-//! Shared phone alarm settings in the desktop settings page.
+//! Shared phone alarm and automation settings in the desktop settings page.
 
 use iced::widget::{
 	Space, button, column, container, mouse_area, rich_text, row, span, stack, text,
 };
 use iced::{Center, Element, Fill};
 use timeparagon_core::reminders::Sound;
+use timeparagon_core::sleep_alarms::{PhoneMode, SleepAnchor};
 
 use crate::app::{Message, State};
 use crate::sleep_alarms::Action;
@@ -20,33 +21,15 @@ fn msg(action: Action) -> Message {
 
 pub fn settings_section<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let mut body = column![].spacing(metrics.spacing);
-	let italic = iced::Font {
-		style: iced::font::Style::Italic,
-		..iced::Font::DEFAULT
-	};
 	for alarm in &state.config.sleep_alarms.alarms {
-		let id = alarm.id;
-		let mut spans = vec![
-			span("At "),
-			span(alarm.timing_label()).font(italic),
-			span(", play "),
-			span(alarm.sound.label()).font(italic),
-		];
-		if !alarm.enabled {
-			spans.push(span(" · Off"));
-		}
-		body = body.push(
-			row![
-				rich_text::<(), _, _, _>(spans)
-					.size(metrics.label())
-					.width(Fill),
-				button(text("Edit").size(metrics.label()))
-					.style(super::controls::secondary)
-					.on_press(msg(Action::Edit(id))),
-			]
-			.spacing(metrics.spacing)
-			.align_y(Center),
-		);
+		body = body.push(summary_row(
+			alarm.timing_label(),
+			", play ",
+			alarm.sound.label().to_owned(),
+			alarm.enabled,
+			Action::Edit(alarm.id),
+			metrics,
+		));
 	}
 	body.push(
 		button(text("Add sleep alarm").size(metrics.label()))
@@ -56,15 +39,84 @@ pub fn settings_section<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, 
 	.into()
 }
 
+pub fn automation_section<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+	let mut groups = column![].spacing(metrics.spacing * 2.0);
+	for anchor in SleepAnchor::ALL {
+		let mut group = column![text(anchor.label()).size(metrics.label()).font(iced::Font {
+			weight: iced::font::Weight::Bold,
+			..iced::Font::DEFAULT
+		})]
+		.spacing(metrics.spacing);
+		for rule in state
+			.config
+			.sleep_automations
+			.rules
+			.iter()
+			.filter(|rule| rule.anchor == anchor)
+		{
+			group = group.push(summary_row(
+				rule.timing_label(),
+				", set mode to ",
+				rule.mode.label().to_owned(),
+				rule.enabled,
+				Action::EditAutomation(rule.id),
+				metrics,
+			));
+		}
+		groups = groups.push(
+			group.push(
+				button(text("Add sleep automation").size(metrics.label()))
+					.style(super::controls::primary)
+					.on_press(msg(Action::AddAutomation(anchor))),
+			),
+		);
+	}
+	groups.into()
+}
+
+fn summary_row<'a>(
+	timing: String,
+	action: &'static str,
+	target: String,
+	enabled: bool,
+	edit: Action,
+	metrics: &Metrics,
+) -> Element<'a, Message> {
+	let italic = iced::Font {
+		style: iced::font::Style::Italic,
+		..iced::Font::DEFAULT
+	};
+	let mut spans = vec![
+		span("At "),
+		span(timing).font(italic),
+		span(action),
+		span(target).font(italic),
+	];
+	if !enabled {
+		spans.push(span(" · Off"));
+	}
+	row![
+		rich_text::<(), _, _, _>(spans)
+			.size(metrics.label())
+			.width(Fill),
+		button(text("Edit").size(metrics.label()))
+			.style(super::controls::secondary)
+			.on_press(msg(edit)),
+	]
+	.spacing(metrics.spacing)
+	.align_y(Center)
+	.into()
+}
+
 #[derive(Clone, Copy, PartialEq)]
-struct Direction(i32);
+struct Direction(i32, SleepAnchor);
 
 impl std::fmt::Display for Direction {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.write_str(match self.0 {
 			-1 => "Minutes before",
 			1 => "Minutes after",
-			_ => "On wake up",
+			_ => self.1.on_time_label(),
 		})
 	}
 }
@@ -73,39 +125,78 @@ pub fn editor_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Me
 	let Some(editor) = &state.sleep_alarm_editor else {
 		return Space::new().into();
 	};
-	let Some(alarm) = state
-		.config
-		.sleep_alarms
-		.alarms
-		.iter()
-		.find(|alarm| alarm.id == editor.id)
-	else {
-		return Space::new().into();
+	let (title, anchor, enabled, offset, fields) = if editor.automation {
+		let Some(rule) = state
+			.config
+			.sleep_automations
+			.rules
+			.iter()
+			.find(|rule| rule.id == editor.id)
+		else {
+			return Space::new().into();
+		};
+		(
+			format!("Sleep automation · {}", rule.anchor.label()),
+			rule.anchor,
+			rule.enabled,
+			rule.offset_minutes,
+			column![choice(
+				"Phone mode",
+				PhoneMode::ALL.to_vec(),
+				Some(rule.mode),
+				|mode| msg(Action::Mode(mode)),
+				metrics
+			)],
+		)
+	} else {
+		let Some(alarm) = state
+			.config
+			.sleep_alarms
+			.alarms
+			.iter()
+			.find(|alarm| alarm.id == editor.id)
+		else {
+			return Space::new().into();
+		};
+		let mut sounds = Sound::builtin_choices();
+		if !sounds.contains(&alarm.sound) {
+			sounds.push(alarm.sound.clone());
+		}
+		("Sleep alarm".to_owned(), SleepAnchor::WakeUp, alarm.enabled, alarm.offset_minutes,
+			column![
+				choice("Sound", sounds, Some(alarm.sound.clone()), |sound| msg(Action::Sound(sound)), metrics),
+				field(
+					format!("Volume · {}%", alarm.volume),
+					super::controls::slider(0..=100_u8, alarm.volume.min(100), |volume| msg(Action::Volume(volume))).into(),
+					metrics,
+				),
+				text("Alarms ring on your phone after settings sync. Choose phone sounds, audio files and test alarms there.")
+					.size(metrics.label())
+					.style(text::secondary),
+			])
 	};
-	let mut sounds = Sound::builtin_choices();
-	if !sounds.contains(&alarm.sound) {
-		sounds.push(alarm.sound.clone());
-	}
 	let mut body = column![
 		switch(
 			"Enabled",
-			alarm.enabled,
+			enabled,
 			|enabled| msg(Action::Enabled(enabled)),
 			metrics
 		),
 		choice(
-			"Relative to wake up",
-			vec![Direction(-1), Direction(0), Direction(1)],
-			Some(Direction(alarm.offset_minutes.signum())),
+			anchor.relative_label(),
+			[-1, 0, 1]
+				.map(|direction| Direction(direction, anchor))
+				.to_vec(),
+			Some(Direction(offset.signum(), anchor)),
 			|direction| msg(Action::Direction(direction.0)),
 			metrics
 		),
 	]
 	.spacing(metrics.spacing)
 	.width(Fill);
-	if alarm.offset_minutes != 0 {
+	if offset != 0 {
 		body = body.push(field(
-			"Minutes from wake up",
+			anchor.minutes_label(),
 			super::controls::text_input("1–1440", &editor.minutes)
 				.on_input(|value| msg(Action::Minutes(value)))
 				.size(metrics.label())
@@ -124,34 +215,21 @@ pub fn editor_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Me
 			);
 		}
 	}
-	body = body
-		.push(choice(
-			"Sound",
-			sounds,
-			Some(alarm.sound.clone()),
-			|sound| msg(Action::Sound(sound)),
-			metrics,
-		))
-		.push(field(
-			format!("Volume · {}%", alarm.volume),
-			super::controls::slider(0..=100_u8, alarm.volume.min(100), |volume| msg(Action::Volume(volume))).into(),
-			metrics,
-		))
-		.push(
-			text("Alarms ring on your phone after settings sync. Choose phone sounds, audio files and test alarms there.")
-				.size(metrics.label())
-				.style(text::secondary),
-		);
-	let id = alarm.id;
+	body = body.push(fields.spacing(metrics.spacing).width(Fill));
+	let delete = if editor.automation {
+		Action::DeleteAutomation(editor.id)
+	} else {
+		Action::Delete(editor.id)
+	};
 	let chrome = metrics.icon_button() * 4.0 + metrics.spacing * 3.0 + metrics.padding * 4.0 + 10.0;
 	let panel = column![
-		text("Sleep alarm").size(metrics.label() + 1.0),
+		text(title).size(metrics.label() + 1.0),
 		container(super::controls::scrollable(body).width(Fill))
 			.max_height((metrics.size.height - chrome).max(80.0)),
 		row![
 			button(text("Delete").size(metrics.label()))
 				.style(super::controls::danger)
-				.on_press(msg(Action::Delete(id))),
+				.on_press(msg(delete)),
 			Space::new().width(Fill),
 			button(text("Done").size(metrics.label()))
 				.style(super::controls::primary)
@@ -238,6 +316,40 @@ mod tests {
 			let _ = app::update(&mut state, action);
 			assert!(state.config.sleep_alarms.alarms.is_empty());
 		}
+	}
+
+	#[test]
+	fn sleep_automation_mode_and_timing_sync_independently_of_wake_up_rule() {
+		let directory = tempfile::tempdir().unwrap();
+		let path = directory.path().join("settings.sqlite3");
+		let mut state = State::new(Config::default(), Catalog::built_in());
+		let _ = app::update(&mut state, msg(Action::AddAutomation(SleepAnchor::Bedtime)));
+		let _ = app::update(&mut state, msg(Action::Direction(-1)));
+		let _ = app::update(&mut state, msg(Action::Minutes("20".into())));
+		let metrics = Metrics::of(iced::Size::new(180.0, 700.0));
+		let mut ui = Simulator::with_size(
+			Settings::default(),
+			metrics.size,
+			editor_overlay(&state, &metrics),
+		);
+		ui.click("TimeParagon Bedtime").unwrap();
+		let change = ui.into_messages().next().unwrap();
+		let _ = app::update(&mut state, change);
+		let _ = app::update(&mut state, msg(Action::AddAutomation(SleepAnchor::WakeUp)));
+		timeparagon_core::settings::save(&path, &Config::default(), &state.config).unwrap();
+		let phone =
+			timeparagon_core::settings::load::<timeparagon_core::config::Config>(&path, |_| {})
+				.unwrap()
+				.value;
+		let [bedtime, wake_up] = phone.sleep_automations.rules.as_slice() else {
+			panic!("expected both sleep automations");
+		};
+		assert_eq!(bedtime.anchor, SleepAnchor::Bedtime);
+		assert_eq!(bedtime.timing_label(), "T-20m");
+		assert_eq!(bedtime.mode, PhoneMode::AlarmsOnly);
+		assert_eq!(wake_up.anchor, SleepAnchor::WakeUp);
+		assert_eq!(wake_up.timing_label(), "T-0");
+		assert_eq!(wake_up.mode, PhoneMode::Off);
 	}
 
 	#[test]

@@ -30,16 +30,133 @@ impl Default for Alarm {
 impl Alarm {
 	/// Time relative to wake-up (T), e.g. "T-20m", "T-0" or "T+5m".
 	pub fn timing_label(&self) -> String {
-		match self.offset_minutes {
-			0 => "T-0".to_owned(),
-			minutes if minutes < 0 => format!("T-{}m", minutes.unsigned_abs()),
-			minutes => format!("T+{minutes}m"),
-		}
+		timing_label(self.offset_minutes)
 	}
 
 	pub fn summary(&self) -> String {
 		format!("At {}, play {}", self.timing_label(), self.sound.label())
 	}
+}
+
+fn timing_label(offset_minutes: i32) -> String {
+	match offset_minutes {
+		0 => "T-0".to_owned(),
+		minutes if minutes < 0 => format!("T-{}m", minutes.unsigned_abs()),
+		minutes => format!("T+{minutes}m"),
+	}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SleepAnchor {
+	Bedtime,
+	WakeUp,
+}
+
+impl SleepAnchor {
+	pub const ALL: [Self; 2] = [Self::Bedtime, Self::WakeUp];
+
+	pub fn label(self) -> &'static str {
+		match self {
+			Self::Bedtime => "Go to bed",
+			Self::WakeUp => "Wake up",
+		}
+	}
+
+	pub fn on_time_label(self) -> &'static str {
+		match self {
+			Self::Bedtime => "At bedtime",
+			Self::WakeUp => "On wake up",
+		}
+	}
+
+	pub fn relative_label(self) -> &'static str {
+		match self {
+			Self::Bedtime => "Relative to bedtime",
+			Self::WakeUp => "Relative to wake up",
+		}
+	}
+
+	pub fn minutes_label(self) -> &'static str {
+		match self {
+			Self::Bedtime => "Minutes from bedtime",
+			Self::WakeUp => "Minutes from wake up",
+		}
+	}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneMode {
+	Bedtime,
+	AlarmsOnly,
+	Off,
+}
+
+impl PhoneMode {
+	pub const ALL: [Self; 3] = [Self::Bedtime, Self::AlarmsOnly, Self::Off];
+
+	pub fn label(self) -> &'static str {
+		match self {
+			Self::Bedtime => "TimeParagon Bedtime",
+			Self::AlarmsOnly => "Alarms only",
+			Self::Off => "Off",
+		}
+	}
+}
+
+impl std::fmt::Display for PhoneMode {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(self.label())
+	}
+}
+
+pub const AUTOMATIONS_INFO: &str = "Choose a mode for Go to bed or Wake up. Timing follows your sleep schedule and recorded sleep times. Off clears TimeParagon’s modes. Android’s built-in Bedtime mode belongs to Digital Wellbeing. These settings sync and run on Android 10 or later with Modes access.";
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Automation {
+	pub id: u64,
+	pub enabled: bool,
+	pub anchor: SleepAnchor,
+	pub offset_minutes: i32,
+	pub mode: PhoneMode,
+}
+
+impl Automation {
+	pub fn timing_label(&self) -> String {
+		timing_label(self.offset_minutes)
+	}
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Automations {
+	pub rules: Vec<Automation>,
+}
+
+impl Automations {
+	pub fn add(&mut self, anchor: SleepAnchor) -> u64 {
+		let id = next_id(self.rules.iter().map(|rule| rule.id));
+		self.rules.push(Automation {
+			id,
+			enabled: true,
+			anchor,
+			offset_minutes: 0,
+			mode: match anchor {
+				SleepAnchor::Bedtime => PhoneMode::Bedtime,
+				SleepAnchor::WakeUp => PhoneMode::Off,
+			},
+		});
+		id
+	}
+}
+
+fn next_id(ids: impl Iterator<Item = u64>) -> u64 {
+	let now = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.unwrap_or_default()
+		.as_micros() as u64;
+	now.max(ids.max().unwrap_or(0).saturating_add(1))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -54,18 +171,7 @@ impl Settings {
 	}
 
 	pub fn add(&mut self) -> u64 {
-		let now = std::time::SystemTime::now()
-			.duration_since(std::time::UNIX_EPOCH)
-			.unwrap_or_default()
-			.as_micros() as u64;
-		let id = now.max(
-			self.alarms
-				.iter()
-				.map(|alarm| alarm.id)
-				.max()
-				.unwrap_or(0)
-				.saturating_add(1),
-		);
+		let id = next_id(self.alarms.iter().map(|alarm| alarm.id));
 		self.alarms.push(Alarm {
 			id,
 			..Alarm::default()

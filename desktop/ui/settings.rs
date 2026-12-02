@@ -905,9 +905,15 @@ fn sleep<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	column![
 		schedule,
 		subsection_with_info(
-			"Sleep Alarms",
+			"Sleep alarms",
 			super::sleep_alarms::INFO,
 			super::sleep_alarms::settings_section(state, metrics),
+			metrics,
+		),
+		subsection_with_info(
+			"Sleep automations",
+			timeparagon_core::sleep_alarms::AUTOMATIONS_INFO,
+			super::sleep_alarms::automation_section(state, metrics),
 			metrics,
 		),
 	]
@@ -1390,12 +1396,16 @@ mod tests {
 		let monday = ui.find("Mon").unwrap().bounds();
 		let tuesday = ui.find("Tue").unwrap().bounds();
 		assert!(monday.y + monday.height <= tuesday.y);
-		let alarms = ui.find("Sleep Alarms").unwrap().bounds();
+		let alarms = ui.find("Sleep alarms").unwrap().bounds();
 		let saturday = ui.find("Sat").unwrap().bounds();
 		assert!(
 			saturday.y < alarms.y,
-			"Sleep Alarms comes after the schedule"
+			"Sleep alarms comes after the schedule"
 		);
+		let automations = ui.find("Sleep automations").unwrap().bounds();
+		let bedtime = ui.find("Go to bed").unwrap().bounds();
+		let wake = ui.find("Wake up").unwrap().bounds();
+		assert!(alarms.y < automations.y && automations.y < bedtime.y && bedtime.y < wake.y);
 	}
 
 	#[test]

@@ -63,7 +63,7 @@ Of course, there's also week, 2-week, and month views:
 		- Track time slept per night.
 		- Set DnD-bypassing wake-up alarms with custom sounds.
 		- Track sleep quality (TODO).
-		- Automatically set mode to DnD (TODO).
+		- Switch Android notification modes around bedtime and wake-up.
 - **Capture and manage tasks**:
 	- Manage the same task metadata as Google Tasks, plus projects, tags, priorities, projects, notes, and estimated duration.
 	- Create tasks:

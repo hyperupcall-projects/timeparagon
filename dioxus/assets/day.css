@@ -5312,6 +5312,8 @@ textarea {
     min-width: 0;
 }
 .sleep-alarm-list:empty { display: none; }
+.sleep-automation-group { display: grid; gap: 6px; }
+.sleep-automation-group h5 { margin: 2px 0 0; font-size: 13px; }
 .sleep-alarm-row {
     display: flex;
     align-items: center;
@@ -5332,6 +5334,7 @@ textarea {
 .sleep-alarm-row[data-enabled="false"] .sleep-alarm-summary,
 .sleep-alarm-off { color: var(--muted); }
 .sleep-alarm-off { font-size: 12px; }
+.sleep-automation-group .sleep-alarm-summary { white-space: normal; overflow-wrap: anywhere; }
 .sleep-alarm-row .btn { flex: none; }
 .sleep-alarm-actions { margin-top: 0; }
 .sleep-alarm-editor { width: min(420px, 100%); }

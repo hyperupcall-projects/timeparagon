@@ -656,9 +656,17 @@ mod tests {
 			..html.find("aria-label=\"Travel\"").unwrap()];
 		assert!(
 			sleep_section.contains("sleep-schedule")
-				&& sleep_section.contains("About Sleep Alarms"),
+				&& sleep_section.contains("About Sleep alarms"),
 			"{sleep_section}"
 		);
+		let positions = [
+			"About Sleep alarms",
+			"About Sleep automations",
+			"Add sleep automation for Go to bed",
+			"Add sleep automation for Wake up",
+		]
+		.map(|label| sleep_section.find(label).unwrap());
+		assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 		assert!(!sleep_section.contains("class=\"hint\""), "{sleep_section}");
 		let travel_section = &html
 			[html.find("aria-label=\"Travel\"").unwrap()..html.find("aria-label=\"AI\"").unwrap()];

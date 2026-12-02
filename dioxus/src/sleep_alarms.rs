@@ -11,7 +11,7 @@ use chrono::{Datelike, Timelike};
 use dioxus::prelude::*;
 #[cfg(any(target_os = "android", test))]
 use serde::Deserialize;
-use timeparagon_core::sleep_alarms::{Alarm, Settings};
+use timeparagon_core::sleep_alarms::{Alarm, Settings, SleepAnchor};
 use timeparagon_core::{calendar::sleep, config::Config, reminders::Sound};
 
 /// Persist a wall-clock weekly schedule and dated changes, rather than a finite
@@ -30,12 +30,13 @@ fn plan(
 			let wake = if running {
 				sleep::prediction_start(&event) + (event.end - event.start)
 			} else {
-				event.end
+				record.actual_end.unwrap_or(event.end)
 			};
 			Some(serde_json::json!({
 				"date": record.wake_date.to_string(),
 				"finished": record.actual_end.is_some(),
 				"at": wake.timestamp_millis(),
+				"bedtime": sleep::prediction_start(&event).timestamp_millis(),
 			}))
 		})
 		.collect();
@@ -47,6 +48,7 @@ fn plan(
 			serde_json::json!({
 				"from": change.from.to_string(), "weekday": change.from.weekday().num_days_from_monday(),
 				"previous": minute(change.previous.wakeup), "minute": minute(change.times.wakeup),
+				"previous_bedtime": minute(change.previous.bedtime), "bedtime": minute(change.times.bedtime),
 			})
 		})
 		.collect();
@@ -57,6 +59,8 @@ fn plan(
 			"volume": alarm.volume.min(100), "sound": crate::reminders::sound_plan(&alarm.sound),
 		})).collect::<Vec<_>>(),
 		"weekly": config.calendar.sleep_schedule.map(|times| minute(times.wakeup)),
+		"bedtimes": config.calendar.sleep_schedule.map(|times| minute(times.bedtime)),
+		"automations": config.sleep_automations.rules,
 		"changes": changes, "overrides": overrides,
 	})
 }
@@ -334,7 +338,7 @@ fn access_problems(state: &crate::reminders::DeviceInfo) -> Vec<&'static str> {
 		problems.push("Alarms & reminders access is off, so alarms will not be scheduled. Allow it in Android’s settings under Apps → Special app access → Alarms & reminders.");
 	}
 	if state.alarm_channel_enabled == Some(false) {
-		problems.push("The Sleep Alarms notification channel is off. Turn it on in TimeParagon’s notification settings in Android.");
+		problems.push("The Sleep alarms notification channel is off. Turn it on in TimeParagon’s notification settings in Android.");
 	}
 	if state.alarm_dnd_access != Some(true) {
 		problems.push("Modes access (Do Not Disturb access) is off. Allow it for TimeParagon in Android’s settings under Apps → Special app access so alarms can ring through Do Not Disturb.");
@@ -382,11 +386,14 @@ fn AlarmAccessWarning(state: crate::reminders::DeviceInfo) -> Element {
 	}
 }
 
-/// The Sleep Alarms subsection of Settings.
+/// The scheduling subsections below the weekly sleep schedule.
 #[component]
 pub fn SleepAlarms(config: Signal<Config>) -> Element {
 	let device = use_device_info();
-	rsx! { AlarmSection { config, device: device() } }
+	rsx! {
+		AlarmSection { config, device: device() }
+		crate::sleep_automations::SleepAutomations { config, device: device() }
+	}
 }
 
 #[component]
@@ -497,7 +504,7 @@ const INFO: &str = "Alarm settings sync between devices. Alarms ring on your pho
 
 #[component]
 fn AlarmHeading() -> Element {
-	rsx! { crate::sleep::InfoTitle { title: "Sleep Alarms", info: INFO, sub: true } }
+	rsx! { crate::sleep::InfoTitle { title: "Sleep alarms", info: INFO, sub: true } }
 }
 
 #[component]
@@ -528,7 +535,6 @@ fn AlarmEditor(
 	device: Option<crate::reminders::DeviceInfo>,
 ) -> Element {
 	let id = alarm.id;
-	let direction = alarm.offset_minutes.signum();
 	let mut choices = Sound::builtin_choices();
 	choices.extend(
 		device
@@ -577,25 +583,8 @@ fn AlarmEditor(
 						span { class: "source-name", "Enabled" }
 						span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
 					}
-					div { class: "alarm-field",
-						span { "Relative to wake up" }
-						div { class: "sleep-alarm-timing",
-							select { class: "client-input", aria_label: "Relative to wake up", value: "{direction}",
-								onchange: move |event: FormEvent| { if let Ok(direction) = event.value().parse::<i32>() {
-									on_change.call(Box::new(move |alarm| alarm.offset_minutes = direction * alarm.offset_minutes.abs().max(1)));
-								} },
-								option { value: "-1", selected: direction == -1, "Minutes before" }
-								option { value: "0", selected: direction == 0, "On wake up" }
-								option { value: "1", selected: direction == 1, "Minutes after" }
-							}
-							if direction != 0 {
-								input { class: "client-input", r#type: "number", min: "1", max: "1440", step: "1", aria_label: "Minutes from wake up", value: "{alarm.offset_minutes.abs()}",
-									onchange: move |event: FormEvent| { if let Ok(minutes) = event.value().parse::<i32>() {
-										on_change.call(Box::new(move |alarm| alarm.offset_minutes = direction * minutes.clamp(1, 1440)));
-									} },
-								}
-							}
-						}
+					SleepTiming { anchor: SleepAnchor::WakeUp, minutes: alarm.offset_minutes,
+						on_change: move |offset| on_change.call(Box::new(move |alarm| alarm.offset_minutes = offset))
 					}
 					label { class: "alarm-field",
 						span { "Sound" }
@@ -621,6 +610,38 @@ fn AlarmEditor(
 				div { class: "editor-footer",
 					button { class: "btn danger", r#type: "button", onclick: move |_| on_delete.call(()), "Delete" }
 					button { class: "btn primary", r#type: "button", onclick: move |_| on_close.call(()), "Done" }
+				}
+			}
+		}
+	}
+}
+
+#[component]
+pub(super) fn SleepTiming(
+	anchor: SleepAnchor,
+	minutes: i32,
+	on_change: EventHandler<i32>,
+) -> Element {
+	let minutes = minutes.clamp(-1440, 1440);
+	let direction = minutes.signum();
+	rsx! {
+		div { class: "alarm-field",
+			span { "{anchor.relative_label()}" }
+			div { class: "sleep-alarm-timing",
+				select { class: "client-input", aria_label: anchor.relative_label(), value: "{direction}",
+					onchange: move |event| { if let Ok(direction @ -1..=1) = event.value().parse::<i32>() {
+						on_change.call(direction * minutes.abs().max(1));
+					} },
+					option { value: "-1", selected: direction == -1, "Minutes before" }
+					option { value: "0", selected: direction == 0, "{anchor.on_time_label()}" }
+					option { value: "1", selected: direction == 1, "Minutes after" }
+				}
+				if direction != 0 {
+					input { class: "client-input", r#type: "number", min: "1", max: "1440", step: "1", aria_label: anchor.minutes_label(), value: "{minutes.abs()}",
+						onchange: move |event| { if let Ok(minutes) = event.value().parse::<i32>() {
+							on_change.call(direction * minutes.clamp(1, 1440));
+						} },
+					}
 				}
 			}
 		}
@@ -814,7 +835,7 @@ mod tests {
 		blocked.alarm_dnd_allowed = Some(false);
 		let html = render(true, Some(blocked.clone()));
 		save_preview("list-warning.html", &html);
-		let heading = html.find("About Sleep Alarms").unwrap();
+		let heading = html.find("About Sleep alarms").unwrap();
 		let warning = html.find("Sleep alarms may not ring").unwrap();
 		assert!(
 			heading < warning && warning < html.find("sleep-alarm-list").unwrap(),
@@ -1016,7 +1037,7 @@ mod tests {
 		dispatch(
 			&dom,
 			"change",
-			listener(&editor, "change", 0),
+			labelled(&editor, "Relative to wake up"),
 			SerializedFormData::new("1".into(), Vec::new()),
 		);
 		dom.render_immediate_to_vec();
@@ -1166,19 +1187,28 @@ mod tests {
 		let settings = Settings {
 			alarms: vec![Alarm::default()],
 		};
-		let config = Config::default();
+		let mut config = Config::default();
+		config.sleep_automations.add(SleepAnchor::Bedtime);
+		config.sleep_automations.add(SleepAnchor::WakeUp);
 		let running = plan(&settings, &config, vec![event.clone()]);
 		assert_eq!(running["overrides"][0]["at"], at(9).timestamp_millis());
+		assert_eq!(running["overrides"][0]["bedtime"], at(1).timestamp_millis());
 		assert_eq!(running["overrides"][0]["finished"], false);
+		assert_eq!(running["automations"][0]["anchor"], "bedtime");
+		assert_eq!(running["automations"][0]["mode"], "bedtime");
+		assert_eq!(running["automations"][1]["anchor"], "wake_up");
+		assert_eq!(running["automations"][1]["mode"], "off");
 		sleep::apply_timer(
 			&mut event,
 			sleep::Timer::Finish,
 			at(7) + Duration::minutes(45),
 		)
 		.unwrap();
+		let finished = plan(&settings, &config, vec![event]);
+		assert_eq!(finished["overrides"][0]["finished"], true);
 		assert_eq!(
-			plan(&settings, &config, vec![event])["overrides"][0]["finished"],
-			true
+			finished["overrides"][0]["at"],
+			(at(7) + Duration::minutes(45)).timestamp_millis()
 		);
 	}
 

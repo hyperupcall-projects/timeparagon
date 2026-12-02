@@ -35,6 +35,33 @@ fun main() {
     check(next("2030-11-04 07:00")?.second == at("2030-11-04 08:00"))
     println("Sleep alarm recurrence: 16 checks passed")
 
+    fun automation(now: String, anchor: SleepAnchor, offset: Int = 0,
+        changes: List<WakeChange> = emptyList(), overrides: List<WakeOverride> = emptyList(),
+        fired: Set<String> = emptySet()): Pair<String, Long>? =
+        SleepAlarmSchedule.next("1", offset, List(7) { 480 }, changes, overrides, at(now), fired,
+            anchor, List(7) { 23 * 60 })
+    val bed = SleepAnchor.BEDTIME
+    val wake = SleepAnchor.WAKE_UP
+    check(automation("2030-11-03 22:00", bed, -20) == ("2030-11-04" to at("2030-11-03 22:40")))
+    check(automation("2030-11-03 22:00", bed, 90) == ("2030-11-04" to at("2030-11-04 00:30")))
+    val bedtimeChange = changes.map { it.copy(previousBedtime = 23 * 60, bedtime = 60) }
+    check(automation("2030-11-03 22:00", bed, changes = bedtimeChange) ==
+        ("2030-11-04" to at("2030-11-04 01:00")))
+    val running = WakeOverride("2030-11-04", at("2030-11-04 07:00"), false, at("2030-11-03 22:00"))
+    check(automation("2030-11-03 21:59", bed, overrides = listOf(running))?.second == at("2030-11-03 22:00"))
+    check(automation("2030-11-04 06:00", wake, overrides = listOf(running))?.second == at("2030-11-04 07:00"))
+    val stopped = running.copy(stoppedAt = at("2030-11-04 06:30"))
+    check(automation("2030-11-04 06:30", wake, 10, overrides = listOf(stopped))?.second == at("2030-11-04 06:40"))
+    check(next("2030-11-04 06:30", overrides = listOf(stopped))?.first == "2030-11-05")
+    val earlyStop = running.copy(stoppedAt = at("2030-11-03 21:00"))
+    check(automation("2030-11-04 06:00", wake, overrides = listOf(earlyStop))?.second == at("2030-11-04 07:00"))
+    val finished = running.copy(at = at("2030-11-04 06:00"), finished = true)
+    check(automation("2030-11-04 05:59", wake, overrides = listOf(finished))?.second == at("2030-11-04 06:00"))
+    check(automation("2030-11-04 05:59", bed, 500, overrides = listOf(finished))?.first == "2030-11-05")
+    check(automation("2030-11-04 05:59", wake, overrides = listOf(finished),
+        fired = setOf("1:2030-11-04"))?.first == "2030-11-05")
+    println("Sleep automation recurrence: 11 checks passed")
+
     val ringing = SleepAlarmRinging()
     check(ringing.stop().isEmpty())
     ringing.start("1:test", null)

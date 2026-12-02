@@ -1,6 +1,6 @@
-# Sleep Alarms
+# Sleep alarms
 
-**Sleep Alarms** is a subsection of **Settings → Sleep**, below the weekly
+**Sleep alarms** is a subsection of **Settings → Sleep**, below the weekly
 schedule, in both apps.
 Alarm settings sync between desktop and phone through database sync. Alarms
 ring on the phone, following its sleep schedule or current sleep target;
@@ -89,7 +89,7 @@ access and exact-alarm access. These checks describe the current settings;
 they cannot predict a future mode with different restrictions. There is no
 permission-check button: the phone's access is checked automatically while
 Settings is open, and again when you return from Android's settings. When an
-enabled alarm lacks access, a warning under **Sleep Alarms** lists what is
+enabled alarm lacks access, a warning under **Sleep alarms** lists what is
 missing and how to fix it in Android's settings; the alarm editor shows the same
 warning. It disappears once everything is confirmed.
 Android 13+ grants the existing calendar-app `USE_EXACT_ALARM` declaration;
@@ -121,7 +121,7 @@ alarm screen, or use **Stop** directly. See Android's
 [time-sensitive notifications](https://developer.android.com/develop/ui/views/notifications/time-sensitive).
 
 On Android 14 or later, use **Allow full-screen alarms** under **Settings → Sleep →
-Sleep Alarms** if access is off. The notification's **Stop** action works with
+Sleep alarms** if access is off. The notification's **Stop** action works with
 full-screen access off. See
 [Android 14's full-screen intent restrictions](https://developer.android.com/about/versions/14/behavior-changes-14#secure-fsi-notifications).
 
@@ -143,7 +143,7 @@ alarm screen. Also verify reboot restoration, revoked exact access,
 and finishing or editing a night before its pending alarm fires. Test with
 Do Not Disturb enabled, silent and vibrate ringer modes, and an active bedtime
 mode while the screen is locked and the app closed. With alarms disallowed
-or Total silence enabled, verify that the warning under Sleep Alarms reports
+or Total silence enabled, verify that the warning under Sleep alarms reports
 the restriction and that re-enabling an alarm opens DND settings; allow alarms
 and repeat the sound test. Revoke DND
 access and verify that it shows in the warning and is not reported ready. Mute
@@ -159,3 +159,23 @@ alarm with the app closed (also while offline), then verify the original Stop
 time appears as actual wake-up after syncing. Verify that test alarms,
 timeouts, and Stop with nothing ringing do not finish sleep, and that later
 alarms for the finished night stay cancelled.
+
+## Sleep automations
+
+Under **Settings → Sleep → Sleep automations**, use **Add sleep automation** in
+**Go to bed** or **Wake up**. For example, set **TimeParagon Bedtime** at
+*T-20m* under **Go to bed**, and set **Off** at *T-0* under **Wake up**. Use
+**Edit** to change the mode, move the action before or after its sleep time, or
+disable or delete it. The settings sync between desktop and phone.
+
+The automations follow the weekly sleep schedule, edits to individual nights,
+and recorded sleep times. Finishing sleep or stopping a real wake-up alarm can
+move a pending wake-up automation to the recorded wake-up time. Each rule runs
+at most once for the night.
+
+On Android 10 and later, **TimeParagon Bedtime** applies a Do Not Disturb rule
+that allows alarms. **Alarms only** uses Android's alarms-only filter.
+**Off** clears TimeParagon's rules. Digital Wellbeing controls Android's
+built-in Bedtime mode. Use **Allow sleep automations** if **Modes access** or
+**Alarms & reminders** access is missing. Android runs the schedule while the
+app is closed and may defer closely spaced changes while idle.

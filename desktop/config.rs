@@ -48,6 +48,7 @@ pub struct Config {
 	)]
 	pub reminders: timeparagon_core::reminders::ReminderSettings,
 	pub sleep_alarms: timeparagon_core::sleep_alarms::Settings,
+	pub sleep_automations: timeparagon_core::sleep_alarms::Automations,
 	pub database_sync: DatabaseSyncSettings,
 	/// Where the notes are kept. Left out of the file while unset.
 	#[serde(

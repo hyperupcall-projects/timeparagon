@@ -369,6 +369,7 @@ object Reminders {
                     ?.let { it.importance != NotificationManager.IMPORTANCE_NONE } == true)
             .put("alarm_full_screen_allowed", dev.kofler.timeparagon.sleepalarms.SleepAlarmAccess.fullScreenAllowed(context))
             .put("alarm_dnd_access", dev.kofler.timeparagon.sleepalarms.SleepAlarmAccess.dndAccess(context))
+            .put("sleep_automations_supported", Build.VERSION.SDK_INT >= 29)
             .put("alarm_dnd_allowed", dev.kofler.timeparagon.sleepalarms.SleepAlarmAccess.dndAllowsAlarms(context) ?: JSONObject.NULL)
             .put("alarm_sounds", alarmSounds(context))
             .put("sounds", sounds)

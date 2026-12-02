@@ -36,6 +36,7 @@ pub struct Config {
 	pub brain_dump: crate::brain_dump::Dumps,
 	pub reminders: crate::reminders::ReminderSettings,
 	pub sleep_alarms: crate::sleep_alarms::Settings,
+	pub sleep_automations: crate::sleep_alarms::Automations,
 }
 
 /// A setting of this device read on its own, or empty when it is not set or

@@ -31,6 +31,7 @@ mod search;
 mod setup;
 mod sleep;
 mod sleep_alarms;
+mod sleep_automations;
 mod style;
 mod time_span;
 mod travel;
