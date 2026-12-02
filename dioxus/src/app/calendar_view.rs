@@ -422,13 +422,52 @@ fn activity_label(sending: usize, loading: bool, issue: Option<String>) -> Strin
 	}
 }
 
+/// Logs is tinted when a failed line newer than `seen` is waiting and the
+/// log itself is closed.
+fn logs_tinted(open: bool, log: &[calendar::operations::LogEntry], seen: u64) -> bool {
+	!open
+		&& log
+			.iter()
+			.any(|entry| entry.failed && entry.sequence > seen)
+}
+
+/// While the log is open, the newest failure in it has been looked at.
+fn failure_seen(open: bool, log: &[calendar::operations::LogEntry], seen: u64) -> Option<u64> {
+	if !open {
+		return None;
+	}
+	let latest = log
+		.iter()
+		.filter(|entry| entry.failed)
+		.map(|entry| entry.sequence)
+		.max()
+		.unwrap_or(0);
+	(latest > seen).then_some(latest)
+}
+
+fn activity_class(busy: bool, attention: bool, unseen_error: bool) -> &'static str {
+	match (busy, attention, unseen_error) {
+		(true, _, true) => "panel-activity busy error",
+		(true, _, false) => "panel-activity busy",
+		(false, true, true) => "panel-activity attention error",
+		(false, true, false) => "panel-activity attention",
+		(false, false, true) => "panel-activity error",
+		(false, false, false) => "panel-activity",
+	}
+}
+
 /// The foot of every page, as on the desktop: what is happening in the
 /// background, or Logs when nothing is, which opens the log either way, and
 /// the button that creates something new. Choosing a time or an alarm's
 /// minute brings a bar of its own, which takes the footer's place.
 #[component]
 pub(super) fn PanelFooter() -> Element {
-	let SyncState { google_sending, .. } = use_context::<SyncState>();
+	let SyncState {
+		google_sending,
+		google_log,
+		mut seen_log_failure,
+		..
+	} = use_context::<SyncState>();
 	let Panels {
 		show_create,
 		create_capture,
@@ -445,6 +484,14 @@ pub(super) fn PanelFooter() -> Element {
 		loaded: data,
 		..
 	} = use_context::<DayData>();
+	// Opening the log, from this button or from More, clears the tint. A
+	// failure that arrives while the log is already open is on show, so it
+	// does not tint the button after the log closes.
+	use_effect(move || {
+		if let Some(seen) = failure_seen(show_log(), &google_log(), seen_log_failure()) {
+			seen_log_failure.set(seen);
+		}
+	});
 	if alarm_placement().is_some() || draft_range().is_some() {
 		return rsx! {};
 	}
@@ -454,6 +501,7 @@ pub(super) fn PanelFooter() -> Element {
 	let attention = issue.is_some();
 	let label = activity_label(sending, loading, issue);
 	let busy = sending > 0 || loading;
+	let unseen_error = logs_tinted(show_log(), &google_log(), seen_log_failure());
 	let can_create = snapshot_memo.read().is_some();
 
 	let mut media_capture = create_capture;
@@ -463,7 +511,7 @@ pub(super) fn PanelFooter() -> Element {
 	rsx! {
 		footer { id: "panel-footer", class: "panel-footer",
 			button {
-				class: if busy { "panel-activity busy" } else if attention { "panel-activity attention" } else { "panel-activity" },
+				class: "{activity_class(busy, attention, unseen_error)}",
 				aria_label: "{label}. Open the log",
 				onclick: move |_| show_log.set(true),
 				{logs_icon()}
@@ -525,6 +573,7 @@ fn logs_icon() -> Element {
 #[cfg(test)]
 mod tests {
 	use super::activity_label;
+	use timeparagon_core::calendar::operations::LogEntry;
 
 	#[test]
 	fn the_footer_says_logs_unless_work_is_under_way() {
@@ -538,5 +587,34 @@ mod tests {
 		let issue = || Some("Sync failed".to_owned());
 		assert_eq!(activity_label(0, false, issue()), "⚠ Sync failed");
 		assert_eq!(activity_label(0, true, issue()), "Loading...");
+	}
+
+	fn failed(sequence: u64) -> LogEntry {
+		LogEntry {
+			sequence,
+			at: chrono::Local::now(),
+			text: "Save refused".into(),
+			failed: true,
+		}
+	}
+
+	#[test]
+	fn a_failed_log_line_tints_logs_until_the_log_is_opened() {
+		let log = vec![failed(3)];
+		assert!(super::logs_tinted(false, &log, 0));
+		assert!(!super::logs_tinted(true, &log, 0));
+		assert_eq!(super::failure_seen(false, &log, 0), None);
+		assert_eq!(super::failure_seen(true, &log, 0), Some(3));
+		assert!(!super::logs_tinted(false, &log, 3));
+		assert_eq!(super::failure_seen(true, &log, 3), None);
+
+		let later = vec![failed(3), failed(4)];
+		assert!(super::logs_tinted(false, &later, 3));
+		assert_eq!(super::failure_seen(true, &later, 3), Some(4));
+		assert_eq!(
+			super::activity_class(false, false, true),
+			"panel-activity error"
+		);
+		assert_eq!(super::activity_class(false, false, false), "panel-activity");
 	}
 }

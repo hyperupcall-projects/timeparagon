@@ -1006,6 +1006,26 @@ pub fn footer_neutral(t: &Theme, s: button::Status) -> button::Style {
 	}
 }
 
+/// The Logs button after a failure was written into the log and not yet
+/// opened: the same segment, with its fill pulled a little toward red.
+pub fn footer_alert(t: &Theme, s: button::Status) -> button::Style {
+	let mut style = footer_neutral(t, s);
+	if s == button::Status::Disabled {
+		return style;
+	}
+	if let Some(iced::Background::Color(background)) = style.background {
+		style.background = Some(
+			look::tint(
+				background,
+				t.extended_palette().danger.base.color,
+				look::TODAY_TINT,
+			)
+			.into(),
+		);
+	}
+	style
+}
+
 /// Flat segment in the bottom bar (Multimedia / Manual entry). Same surface as
 /// the Logs button; the label stays in the accent ink.
 pub fn footer_entry(t: &Theme, s: button::Status) -> button::Style {
@@ -2079,6 +2099,45 @@ mod tests {
 				..
 			}
 		));
+	}
+
+	#[test]
+	fn a_failure_pulls_the_logs_button_a_little_toward_red() {
+		let catalog = crate::theme::Catalog::built_in();
+		for name in ["Light", "Dark"] {
+			let theme = &catalog.get(name).unwrap().theme;
+			let danger = theme.extended_palette().danger.base.color;
+			for status in [
+				button::Status::Active,
+				button::Status::Hovered,
+				button::Status::Pressed,
+			] {
+				let plain = color_of(footer_neutral(theme, status));
+				let alert = color_of(footer_alert(theme, status));
+				assert!(
+					distance(alert, danger) < distance(plain, danger),
+					"{name} {status:?}: alert {alert:?} is no closer to red than {plain:?}"
+				);
+				assert!(
+					distance(alert, plain) < distance(alert, danger),
+					"{name} {status:?}: tint is too strong ({alert:?} vs {plain:?})"
+				);
+			}
+		}
+	}
+
+	fn color_of(style: button::Style) -> Color {
+		match style.background {
+			Some(iced::Background::Color(color)) => color,
+			other => panic!("button fill was {other:?}"),
+		}
+	}
+
+	fn distance(a: Color, b: Color) -> f32 {
+		let dr = a.r - b.r;
+		let dg = a.g - b.g;
+		let db = a.b - b.b;
+		(dr * dr + dg * dg + db * db).sqrt()
 	}
 
 	#[test]

@@ -58,6 +58,9 @@ pub struct Activity {
 	google_sequence: u64,
 	/// The popup listing the log is open.
 	pub open: bool,
+	/// A failure was written into the log while it was closed. The Logs
+	/// button stays slightly red until [`Self::toggle_log`] opens the log.
+	pub unseen_failure: bool,
 }
 
 impl Activity {
@@ -122,12 +125,23 @@ impl Activity {
 			.map_or(IDLE_LABEL, |item| item.label.as_str())
 	}
 
-	/// Notes that something happened.
+	/// Notes that something happened. A failure while the log is closed
+	/// leaves the Logs button slightly red until the log is opened.
 	pub fn record(&mut self, text: impl Into<String>, failed: bool) {
 		self.record_at(crate::clock::now(), text.into(), failed);
 	}
 
+	/// The Logs button was pressed. The log opens or closes, and its fill
+	/// goes back to the ordinary color.
+	pub fn toggle_log(&mut self) {
+		self.unseen_failure = false;
+		self.open = !self.open;
+	}
+
 	fn record_at(&mut self, at: DateTime<Local>, text: String, failed: bool) {
+		if failed && !self.open {
+			self.unseen_failure = true;
+		}
 		if let Some(last) = self.log.back_mut()
 			&& last.text == text
 			&& last.failed == failed
@@ -291,5 +305,38 @@ mod tests {
 		assert_eq!(log.len(), 2);
 		assert_eq!(log[0].text, "Saved 1 change to Google");
 		assert_eq!(log[1].repeats, 2);
+	}
+
+	#[test]
+	fn a_failure_tints_logs_until_the_log_is_opened() {
+		let mut activity = Activity::default();
+		activity.record("Saved 1 change to Google", false);
+		assert!(!activity.unseen_failure);
+
+		activity.record("Google sync failed: offline", true);
+		assert!(activity.unseen_failure);
+		// A later success does not mean the failure was looked at.
+		activity.record("Saved 1 change to Google", false);
+		assert!(activity.unseen_failure);
+		// The same failure again, still unread, stays tinted.
+		activity.record("Google sync failed: offline", true);
+		assert!(activity.unseen_failure);
+
+		activity.toggle_log();
+		assert!(activity.open);
+		assert!(!activity.unseen_failure);
+
+		// Looking at the log already, so a new failure does not tint the button.
+		activity.record("Google sync failed: still offline", true);
+		assert!(!activity.unseen_failure);
+
+		activity.toggle_log();
+		assert!(!activity.open);
+		activity.record("Google sync failed: still offline", true);
+		assert!(activity.unseen_failure);
+
+		activity.toggle_log();
+		assert!(activity.open);
+		assert!(!activity.unseen_failure);
 	}
 }

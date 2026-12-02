@@ -16,6 +16,9 @@ pub(super) struct SyncState {
 	pub nearby_events: Signal<Vec<Event>>,
 	pub database_sync_status: Signal<String>,
 	pub database_sync_log: Signal<Vec<timeparagon_core::database_sync::LogEntry>>,
+	/// The newest failed log line the log has been open to show. A later
+	/// failure tints Logs until the log is opened again.
+	pub seen_log_failure: Signal<u64>,
 }
 
 pub(super) fn use_session() -> Session {
@@ -32,6 +35,7 @@ pub(super) fn use_sync_state() -> SyncState {
 	let nearby_events = use_signal(Vec::<calendar::Event>::new);
 	let database_sync_status = use_signal(timeparagon_core::database_sync::status);
 	let database_sync_log = use_signal(Vec::<timeparagon_core::database_sync::LogEntry>::new);
+	let seen_log_failure = use_signal(|| 0u64);
 	use_context_provider(|| calendar_data::Changes(local_edits));
 	use_context_provider(|| habits::EventNames(habit_names));
 	SyncState {
@@ -42,6 +46,7 @@ pub(super) fn use_sync_state() -> SyncState {
 		nearby_events,
 		database_sync_status,
 		database_sync_log,
+		seen_log_failure,
 	}
 }
 

@@ -2700,6 +2700,15 @@ textarea {
     background: var(--pressed);
 }
 
+/* A failure is in the log and has not been opened yet. */
+.panel-activity.error {
+    background: color-mix(in srgb, var(--danger) 15%, var(--card));
+}
+
+.panel-activity.error:active {
+    background: color-mix(in srgb, var(--danger) 15%, var(--pressed));
+}
+
 .panel-add:enabled:active {
     background: var(--pressed);
 }

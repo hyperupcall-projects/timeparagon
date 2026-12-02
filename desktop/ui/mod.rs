@@ -1381,7 +1381,8 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 }
 
 /// The foot of the panel's left side: what is happening in the background,
-/// or "Logs" when nothing is. It opens the log either way.
+/// or "Logs" when nothing is. It opens the log either way. A failure left
+/// unread tints the button until that press.
 fn activity_button<'a>(
 	state: &State,
 	font_size: f32,
@@ -1390,6 +1391,7 @@ fn activity_button<'a>(
 	pad: [u16; 2],
 ) -> Element<'a, Message> {
 	let busy = state.activity.busy();
+	let unseen = state.activity.unseen_failure;
 	let label = text(state.activity.label().to_owned())
 		.size(font_size)
 		.wrapping(text::Wrapping::None);
@@ -1413,7 +1415,13 @@ fn activity_button<'a>(
 		.width(Fill)
 		.height(Fill)
 		.padding(pad)
-		.style(crate::ui::controls::footer_neutral)
+		.style(move |theme: &iced::Theme, status| {
+			if unseen {
+				crate::ui::controls::footer_alert(theme, status)
+			} else {
+				crate::ui::controls::footer_neutral(theme, status)
+			}
+		})
 		.on_press(Message::Navigation(NavigationMessage::ActivityLogToggled)),
 	)
 	.id("activity-status")
