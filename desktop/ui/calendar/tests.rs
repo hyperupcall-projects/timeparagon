@@ -119,7 +119,7 @@ fn the_new_event_popup_confirms_or_cancels_the_chosen_time() {
 		assert!(ui.find(removed).is_err(), "unexpected {removed}");
 	}
 	assert!(ui.find("Cancel").is_ok());
-	ui.click("Confirm Time").unwrap();
+	ui.click("Confirm time").unwrap();
 	assert!(ui.into_messages().any(|message| matches!(
 		message,
 		Message::EventDraft(EventDraftMessage::EventDraftConfirmed)
@@ -132,7 +132,7 @@ fn the_new_event_popup_confirms_or_cancels_the_chosen_time() {
 		Size::new(800.0, 600.0),
 		draft_overlay(&state, &metrics, true),
 	);
-	assert!(hidden.find("Confirm Time").is_err());
+	assert!(hidden.find("Confirm time").is_err());
 	assert!(hidden.find("Cancel").is_err());
 }
 
@@ -3189,8 +3189,10 @@ fn the_draft_block_moves_and_resizes_with_matching_cursors() {
 		canvas
 	};
 	let drag_between = |from: Point, to: Point| -> Vec<Message> {
-		let element: Element<'_, Message> =
-			canvas_widget(draft_canvas()).width(600).height(1440).into();
+		let element: Element<'_, Message> = layered_canvas(draft_canvas())
+			.width(600)
+			.height(1440)
+			.into();
 		let mut ui = iced_test::Simulator::with_size(
 			iced_test::core::Settings::default(),
 			Size::new(600.0, 1440.0),
@@ -3866,4 +3868,76 @@ fn saving_the_hidden_toggle_applies_only_after_success_and_closes_the_event() {
 	assert!(state.config.calendar.event_hidden(&target));
 	assert!(state.calendar.open_event.is_none());
 	assert!(state.calendar.edit_draft.is_none());
+}
+
+#[test]
+fn the_draft_block_renders_opaque_above_other_blocks_with_a_gray_border() {
+	let make_canvas = |with_block: bool| {
+		let mut canvas = canvas_with_one_block();
+		canvas.can_create = false;
+		canvas.draft_open = true;
+		canvas.draft_selection = Some((60, 180));
+		if with_block {
+			canvas.blocks[0].title = "Underlying Event Title That Must Not Show".into();
+			canvas.blocks[0].when = "1:00AM – 3:00AM".into();
+			canvas.blocks[0].start_min = 60;
+			canvas.blocks[0].end_min = 180;
+			canvas.blocks[0].color = Color::from_rgb8(0xE5, 0x39, 0x35);
+		} else {
+			canvas.blocks.clear();
+		}
+		canvas
+	};
+	let render = |canvas: DayCanvas, theme: &Theme| {
+		let size = Size::new(300.0, 240.0);
+		let element: Element<'_, Message> = layered_canvas(canvas)
+			.width(size.width)
+			.height(size.height)
+			.into();
+		let mut ui =
+			iced_test::Simulator::with_size(iced_test::core::Settings::default(), size, element);
+		let directory = tempfile::tempdir().unwrap();
+		ui.snapshot(theme)
+			.unwrap()
+			.matches_image(directory.path().join("draft"))
+			.unwrap();
+		let path = std::fs::read_dir(directory.path())
+			.unwrap()
+			.next()
+			.unwrap()
+			.unwrap()
+			.path();
+		iced::advanced::graphics::image::load(&iced::advanced::image::Handle::from_path(path))
+			.unwrap()
+	};
+
+	let rect = make_canvas(true).draft_rect(60, 180, 300.0);
+	for theme in [Theme::Light, Theme::Dark] {
+		let overlapping = render(make_canvas(true), &theme);
+		let alone = render(make_canvas(false), &theme);
+		let scale = overlapping.width() as f32 / 300.0;
+
+		let x0 = ((rect.x + 4.0) * scale).ceil() as u32;
+		let x1 = ((rect.x + rect.width - 4.0) * scale).floor() as u32;
+		let y0 = ((rect.y + 4.0) * scale).ceil() as u32;
+		let y1 = ((rect.y + rect.height - 4.0) * scale).floor() as u32;
+		for y in y0..y1 {
+			for x in x0..x1 {
+				assert_eq!(
+					overlapping.get_pixel(x, y).0,
+					alone.get_pixel(x, y).0,
+					"underlying block leaked into draft interior at ({x}, {y}) in {theme:?}"
+				);
+			}
+		}
+
+		// The border along the top edge is neutral gray rather than accent blue.
+		let bx = ((rect.x + rect.width / 2.0) * scale).round() as u32;
+		let by = (rect.y * scale).round() as u32;
+		let [r, g, b, _] = overlapping.get_pixel(bx, by).0;
+		assert!(
+			(r as i16 - g as i16).abs() <= 6 && (g as i16 - b as i16).abs() <= 6,
+			"expected gray draft border at ({bx}, {by}) in {theme:?}, got rgb({r}, {g}, {b})"
+		);
+	}
 }

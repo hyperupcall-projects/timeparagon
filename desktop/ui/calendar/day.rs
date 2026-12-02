@@ -282,7 +282,7 @@ pub(super) fn day_canvas<'a>(
 		Some(block.id.clone())
 	});
 
-	canvas_widget(DayCanvas {
+	layered_canvas(DayCanvas {
 		time_format: state.config.appearance.time_format,
 		blocks,
 		travel,

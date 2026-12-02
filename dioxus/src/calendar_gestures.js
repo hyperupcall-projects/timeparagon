@@ -112,10 +112,28 @@ function lift(preview, grid, description, fields) {
     render();
     navigator.vibrate?.(20);
 }
-const clock = (minutes, grid = selected.grid) => {
+const clockParts = (minutes, grid = selected.grid) => {
     const total = ((minutes + +grid.dataset.hourStart * 60) % 1440 + 1440) % 1440;
-    const date = new Date(2000, 0, 1, Math.floor(total / 60), total % 60);
-    return date.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', hour12: grid.dataset.clock === '12'});
+    const hour = Math.floor(total / 60), minute = total % 60;
+    const pad = n => String(n).padStart(2, '0');
+    const mode = grid.dataset.clock;
+    if (mode === '24') return [`${pad(hour)}:${pad(minute)}`, ''];
+    const twelve = (hour + 11) % 12 + 1;
+    const pm = hour >= 12;
+    if (mode === 'compact') {
+        return [minute === 0 ? String(twelve) : `${twelve}:${pad(minute)}`, pm ? 'p' : 'a'];
+    }
+    return [`${twelve}:${pad(minute)}`, pm ? 'PM' : 'AM'];
+};
+const clock = (minutes, grid = selected.grid) => {
+    const [time, period] = clockParts(minutes, grid);
+    return time + period;
+};
+const clockRange = (start, end, grid = selected.grid) => {
+    const [startTime, startPeriod] = clockParts(start, grid);
+    const [endTime, endPeriod] = clockParts(end, grid);
+    const left = startPeriod === endPeriod ? startTime : startTime + startPeriod;
+    return `${left} – ${endTime}${endPeriod}`;
 };
 const placingAlarm = () => document.querySelector('.alarm-placement-bar');
 function alarmAt(grid, y) {
@@ -135,7 +153,7 @@ function render() {
     s.preview.style.top = start / 1440 * s.grid.clientHeight + 'px';
     s.preview.style.height = Math.max(22, (end - start) / 1440 * s.grid.clientHeight) + 'px';
     s.when.classList[s.start + s.startDelta < 45 ? 'add' : 'remove']('below');
-    s.when.textContent = clock(s.start + s.startDelta) + ' – ' + clock(s.end + s.endDelta);
+    s.when.textContent = clockRange(s.start + s.startDelta, s.end + s.endDelta);
     if (!s.draft) renderCorners();
 }
 function clearCorners() {

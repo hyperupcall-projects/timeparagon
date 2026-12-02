@@ -31,7 +31,7 @@ pub(crate) fn creation_title_input<'a>(
 ///
 /// On timed grids (`timed_grid == true`), there is no full-screen backdrop so
 /// the user can move and resize the draft block directly underneath until they
-/// press Cancel or Confirm Time.
+/// press Cancel or Confirm time.
 pub(super) fn draft_overlay<'a>(
 	state: &'a State,
 	metrics: &Metrics,
@@ -58,7 +58,7 @@ pub(super) fn draft_overlay<'a>(
 				.on_press(Message::EventDraft(EventDraftMessage::EventDraftCancelled))
 				.style(crate::ui::controls::secondary),
 			button(
-				text("Confirm Time")
+				text("Confirm time")
 					.size(metrics.label())
 					.center()
 					.width(Fill)

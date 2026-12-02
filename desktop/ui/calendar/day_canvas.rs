@@ -845,6 +845,7 @@ impl canvas::Program<Message> for DayCanvas {
 		});
 
 		let mut overlay = Frame::new(renderer, bounds.size());
+		let mut top: Option<Frame> = None;
 		// A task in the air can land anywhere on the grid, so tinting the whole
 		// day in the theme's primary color reads as one big drop target.
 		if self.external_drag && !self.alarm_mode {
@@ -864,9 +865,10 @@ impl canvas::Program<Message> for DayCanvas {
 				self.draw_block_drop(&mut overlay, theme, block);
 			}
 			if let Some(preview) = &self.drop_preview {
-				self.draw_block(&mut overlay, preview);
+				let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
+				self.draw_block(frame, preview);
 				let rect = self.block_rect(preview, bounds.width);
-				overlay.stroke(
+				frame.stroke(
 					&Path::rounded_rectangle(
 						Point::new(rect.x, rect.y),
 						Size::new(rect.width, rect.height),
@@ -909,8 +911,9 @@ impl canvas::Program<Message> for DayCanvas {
 		} else if self.draft_selection.is_some()
 			&& let Some(draft_drag) = state.draft_drag()
 		{
+			let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
 			self.draw_create(
-				&mut overlay,
+				frame,
 				theme,
 				draft_drag.preview_start,
 				draft_drag.preview_end,
@@ -918,22 +921,30 @@ impl canvas::Program<Message> for DayCanvas {
 			);
 		} else if let Some((start, end)) = self.draft_selection {
 			self.set_create_anchor(bounds, start, end);
-			self.draw_create(&mut overlay, theme, start, end, true);
+			let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
+			self.draw_create(frame, theme, start, end, true);
 		} else if let Some(create) = state.create() {
 			let (start, end) = self.create_range(&create);
-			self.draw_create(&mut overlay, theme, start, end, false);
+			let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
+			self.draw_create(frame, theme, start, end, false);
 		} else if let Some((start, end)) = self.selection {
-			self.draw_create(&mut overlay, theme, start, end, false);
+			let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
+			self.draw_create(frame, theme, start, end, false);
 		} else if let Some(drag) = drag {
 			let joined = dragging
 				.and_then(|index| corners.as_ref().map(|corners| corners[index]))
 				.unwrap_or_default();
-			self.draw_drag(&mut overlay, &drag, joined);
+			let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
+			self.draw_drag(frame, &drag, joined);
 		} else if let Some(target) = hover {
 			self.draw_hover(&mut overlay, target);
 		}
 
-		vec![grid, overlay.into_geometry()]
+		let mut layers = vec![grid, overlay.into_geometry()];
+		if let Some(frame) = top {
+			layers.push(frame.into_geometry());
+		}
+		layers
 	}
 }
 
@@ -1717,8 +1728,8 @@ impl DayCanvas {
 		});
 	}
 
-	/// Draws the new-event preview: a translucent block labelled with the span
-	/// being drawn, outlined in the accent color while it can be adjusted.
+	/// Draws the new-event preview: an opaque neutral block labelled with the
+	/// span being drawn, outlined in gray so it sits cleanly above other blocks.
 	pub(super) fn draw_create(
 		&self,
 		frame: &mut Frame,
@@ -1735,26 +1746,17 @@ impl DayCanvas {
 		);
 
 		let palette = theme.extended_palette();
-		let (fill, outline, width) = if adjustable {
-			let fill = if palette.is_dark {
-				Color::WHITE.scale_alpha(0.18)
-			} else {
-				Color::from_rgb8(0xEE, 0xEE, 0xF0)
-			};
-			(fill, palette.primary.base.color, 2.0)
-		} else if palette.is_dark {
-			(
-				Color::WHITE.scale_alpha(0.14),
-				Color::WHITE.scale_alpha(0.35),
-				1.0,
+		let fill = if palette.is_dark {
+			let alpha = if adjustable { 0.18 } else { 0.14 };
+			timeparagon_core::theme::over(
+				palette.background.base.color,
+				Color::WHITE.scale_alpha(alpha),
 			)
 		} else {
-			(
-				Color::from_rgb8(0xEE, 0xEE, 0xF0),
-				Color::BLACK.scale_alpha(0.22),
-				1.0,
-			)
+			Color::from_rgb8(0xEE, 0xEE, 0xF0)
 		};
+		let outline = crate::ui::controls::PENDING_BORDER;
+		let width = if adjustable { 2.0 } else { 1.0 };
 		frame.fill(&shape, fill);
 		frame.stroke(
 			&shape,
@@ -2099,5 +2101,172 @@ fn draw_completion_checkbox(
 				..Stroke::default()
 			},
 		);
+	}
+}
+
+/// Like `iced::widget::canvas`, except each geometry after the first is drawn
+/// in its own renderer layer.
+///
+/// Under `iced_wgpu`, every `Geometry` in one layer batches all triangle meshes
+/// before all text, which makes text from underlying grid blocks paint over an
+/// opaque overlay block (such as the temporary draft block or a dragged event).
+/// Putting overlay geometries into separate layers guarantees that underlying
+/// blocks and their text finish rendering before the overlay paints on top.
+pub(super) struct LayeredCanvas<P> {
+	width: Length,
+	height: Length,
+	program: P,
+	last_mouse_interaction: Option<mouse::Interaction>,
+}
+
+pub(super) fn layered_canvas<P: canvas::Program<Message>>(program: P) -> LayeredCanvas<P> {
+	LayeredCanvas {
+		width: Length::Fixed(100.0),
+		height: Length::Fixed(100.0),
+		program,
+		last_mouse_interaction: None,
+	}
+}
+
+impl<P> LayeredCanvas<P> {
+	pub(super) fn width(mut self, width: impl Into<Length>) -> Self {
+		self.width = width.into();
+		self
+	}
+
+	pub(super) fn height(mut self, height: impl Into<Length>) -> Self {
+		self.height = height.into();
+		self
+	}
+}
+
+impl<P: canvas::Program<Message>> iced::advanced::Widget<Message, Theme, iced::Renderer>
+	for LayeredCanvas<P>
+{
+	fn tag(&self) -> iced::advanced::widget::tree::Tag {
+		struct Tag<T>(T);
+		iced::advanced::widget::tree::Tag::of::<Tag<P::State>>()
+	}
+
+	fn state(&self) -> iced::advanced::widget::tree::State {
+		iced::advanced::widget::tree::State::new(P::State::default())
+	}
+
+	fn size(&self) -> Size<Length> {
+		Size {
+			width: self.width,
+			height: self.height,
+		}
+	}
+
+	fn layout(
+		&mut self,
+		_tree: &mut iced::advanced::widget::Tree,
+		_renderer: &iced::Renderer,
+		limits: &iced::advanced::layout::Limits,
+	) -> iced::advanced::layout::Node {
+		iced::advanced::layout::atomic(limits, self.width, self.height)
+	}
+
+	fn update(
+		&mut self,
+		tree: &mut iced::advanced::widget::Tree,
+		event: &iced::Event,
+		layout: iced::advanced::Layout<'_>,
+		cursor: mouse::Cursor,
+		renderer: &iced::Renderer,
+		_clipboard: &mut dyn iced::advanced::Clipboard,
+		shell: &mut iced::advanced::Shell<'_, Message>,
+		viewport: &Rectangle,
+	) {
+		let bounds = layout.bounds();
+		let state = tree.state.downcast_mut::<P::State>();
+		let is_redraw_request = matches!(
+			event,
+			iced::Event::Window(iced::window::Event::RedrawRequested(_))
+		);
+
+		if let Some(action) = self.program.update(state, event, bounds, cursor) {
+			let (message, redraw_request, event_status) = action.into_inner();
+			shell.request_redraw_at(redraw_request);
+			if let Some(message) = message {
+				shell.publish(message);
+			}
+			if event_status == iced::event::Status::Captured {
+				shell.capture_event();
+			}
+		}
+
+		if shell.redraw_request() != iced::window::RedrawRequest::NextFrame {
+			let mouse_interaction =
+				self.mouse_interaction(tree, layout, cursor, viewport, renderer);
+			if is_redraw_request {
+				self.last_mouse_interaction = Some(mouse_interaction);
+			} else if self
+				.last_mouse_interaction
+				.is_some_and(|last| last != mouse_interaction)
+			{
+				shell.request_redraw();
+			}
+		}
+	}
+
+	fn mouse_interaction(
+		&self,
+		tree: &iced::advanced::widget::Tree,
+		layout: iced::advanced::Layout<'_>,
+		cursor: mouse::Cursor,
+		_viewport: &Rectangle,
+		_renderer: &iced::Renderer,
+	) -> mouse::Interaction {
+		let bounds = layout.bounds();
+		let state = tree.state.downcast_ref::<P::State>();
+		self.program.mouse_interaction(state, bounds, cursor)
+	}
+
+	fn draw(
+		&self,
+		tree: &iced::advanced::widget::Tree,
+		renderer: &mut iced::Renderer,
+		theme: &Theme,
+		_style: &iced::advanced::renderer::Style,
+		layout: iced::advanced::Layout<'_>,
+		cursor: mouse::Cursor,
+		viewport: &Rectangle,
+	) {
+		use iced::advanced::Renderer as _;
+		use iced::advanced::graphics::geometry::Renderer as _;
+
+		let bounds = layout.bounds();
+		if bounds.width < 1.0 || bounds.height < 1.0 {
+			return;
+		}
+		let Some(clip) = bounds.intersection(viewport) else {
+			return;
+		};
+
+		let state = tree.state.downcast_ref::<P::State>();
+		let layers = self.program.draw(state, renderer, theme, bounds, cursor);
+		let translation = iced::Vector::new(bounds.x, bounds.y);
+		let mut layers = layers.into_iter();
+
+		if let Some(base) = layers.next() {
+			renderer.with_translation(translation, |renderer| {
+				renderer.draw_geometry(base);
+			});
+		}
+		for layer in layers {
+			renderer.with_layer(clip, |renderer| {
+				renderer.with_translation(translation, |renderer| {
+					renderer.draw_geometry(layer);
+				});
+			});
+		}
+	}
+}
+
+impl<'a, P: canvas::Program<Message> + 'a> From<LayeredCanvas<P>> for Element<'a, Message> {
+	fn from(canvas: LayeredCanvas<P>) -> Element<'a, Message> {
+		Element::new(canvas)
 	}
 }

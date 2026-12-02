@@ -378,7 +378,7 @@ fn schedule_grid(
 						div { key: "{model.day}", class: "grid planner-day-grid", aria_label: model.day.to_string(),
 							"data-calendar-day": model.day.to_string(),
 							"data-hour-start": model.hour_start,
-							"data-clock": if time_format == TimeFormat::TwelveHour { "12" } else { "24" },
+							"data-clock": crate::calendar_gestures::clock_attr(time_format),
 							for row in 0..48 {
 								div { class: if row % 2 == 0 { "hour-line" } else { "hour-line half-hour" }, style: "top:{crate::scaled_px(row as f32 * HOUR_HEIGHT / 2.0)};" }
 							}

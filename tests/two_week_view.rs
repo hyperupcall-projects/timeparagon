@@ -189,7 +189,7 @@ fn pressing_an_empty_cell_drafts_an_event_on_that_day() {
 	assert!(state.calendar.draft.is_some());
 	let mut ui = render(&state, Size::new(1400.0, 1000.0));
 	assert!(ui.find("Add title").is_err());
-	for label in ["Cancel", "Confirm Time"] {
+	for label in ["Cancel", "Confirm time"] {
 		assert!(ui.find(label).is_ok(), "missing {label}");
 	}
 	drop(ui);

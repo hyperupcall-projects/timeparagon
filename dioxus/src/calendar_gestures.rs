@@ -2,7 +2,7 @@
 //! timed grids.
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 use dioxus::prelude::*;
-use timeparagon_core::calendar::time_format::{self, TimeFormat};
+use timeparagon_core::calendar::time_format::TimeFormat;
 use timeparagon_core::calendar::{self, Event};
 
 use crate::{day, editor::worker};
@@ -41,9 +41,18 @@ impl TimeRange {
 #[derive(Clone, Copy)]
 pub struct DraftRange(pub Signal<Option<TimeRange>>);
 
+/// Attribute value passed to `calendar_gestures.js` for live time labels.
+pub fn clock_attr(time_format: TimeFormat) -> &'static str {
+	match time_format {
+		TimeFormat::TwelveHour => "12",
+		TimeFormat::Compact => "compact",
+		TimeFormat::TwentyFourHour => "24",
+	}
+}
+
 /// A nonmodal footer leaves the grid free to scroll and zoom around the range.
 #[component]
-pub fn RangeControls(time_format: TimeFormat, on_confirm: EventHandler<TimeRange>) -> Element {
+pub fn RangeControls(on_confirm: EventHandler<TimeRange>) -> Element {
 	let DraftRange(mut draft) = use_context::<DraftRange>();
 	let open = use_memo(move || draft().is_some());
 	use_effect(move || {
@@ -56,14 +65,8 @@ pub fn RangeControls(time_format: TimeFormat, on_confirm: EventHandler<TimeRange
 	let Some(range) = draft() else {
 		return rsx! {};
 	};
-	let start = time_format::clock(range.start, time_format);
-	let end = time_format::clock(range.end, time_format);
 	rsx! {
 		div { class: "placement-bar range-draft-bar", role: "region", aria_label: "Choose a time",
-			div { class: "placement-summary", aria_live: "polite",
-				strong { "{start} – {end} · {range.start.format(\"%a, %b %-d\")}" }
-				span { class: "hint", "Drag to move it, or drag the handles to change when it starts and ends." }
-			}
 			div { class: "placement-actions",
 				button { class: "btn", onclick: move |_| draft.set(None), "Cancel" }
 				button { class: "btn primary", onclick: move |_| on_confirm.call(range), "Confirm time" }
@@ -350,18 +353,29 @@ mod tests {
 	}
 
 	#[test]
-	fn the_bar_shows_the_range_and_asks_for_confirmation() {
+	fn clock_attribute_distinguishes_all_time_formats() {
+		assert_eq!(clock_attr(TimeFormat::TwelveHour), "12");
+		assert_eq!(clock_attr(TimeFormat::Compact), "compact");
+		assert_eq!(clock_attr(TimeFormat::TwentyFourHour), "24");
+	}
+
+	#[test]
+	fn the_bar_shows_only_cancel_and_confirm_time() {
 		fn app() -> Element {
 			let day = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
 			let range = TimeRange::from_grid(day, 0, 540, 615);
 			let draft = use_signal(move || range);
 			use_context_provider(|| DraftRange(draft));
-			rsx! { RangeControls { time_format: TimeFormat::TwelveHour, on_confirm: |_| {} } }
+			rsx! { RangeControls { on_confirm: |_| {} } }
 		}
 		let mut dom = VirtualDom::new(app);
 		dom.rebuild_in_place();
 		let html = dioxus_ssr::render(&dom);
-		assert!(html.contains("9:00AM – 10:15AM · Tue, Nov 17"), "{html}");
+		assert!(html.contains("Cancel"), "{html}");
+		assert!(html.contains("Confirm time"), "{html}");
+		assert!(!html.contains("placement-summary"), "{html}");
+		assert!(!html.contains("Drag to move"), "{html}");
+		assert!(!html.contains("Nov 17"), "{html}");
 		assert!(!html.contains("modal-backdrop"));
 	}
 }

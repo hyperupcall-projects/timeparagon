@@ -399,7 +399,6 @@ pub(super) fn DayScreen() -> Element {
 			}
 			alarms::PlacementControls { config }
 			calendar_gestures::RangeControls {
-				time_format,
 				on_confirm: move |range| {
 					create_range.set(Some(range));
 					draft_range.set(None);

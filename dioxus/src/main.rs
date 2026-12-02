@@ -713,7 +713,7 @@ fn timeline(
 						div { class: "grid", style: "height: {grid_height};",
 							"data-calendar-day": model.day.to_string(),
 							"data-hour-start": model.hour_start,
-							"data-clock": if time_format == TimeFormat::TwelveHour { "12" } else { "24" },
+							"data-clock": calendar_gestures::clock_attr(time_format),
 							{lines.into_iter()}
 							alarms::AlarmLines { day: model.day, hour_start: model.hour_start }
 							{events.into_iter()}

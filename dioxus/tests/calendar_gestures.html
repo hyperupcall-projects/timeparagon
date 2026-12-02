@@ -129,6 +129,24 @@
             source.style.setProperty('--event-corners', rounded);
             corners(source, [6, 6, 6, 6], 'Layout patch resets all formerly square corners');
         }
+        {
+            for (const [clockMode, startMin, expected] of [
+                ['compact', 900, '3 – 4p'],
+                ['compact', 690, '11:30a – 12:30p'],
+                ['12', 900, '3:00 – 4:00PM'],
+                ['24', 180, '03:00 – 04:00'],
+            ]) {
+                days[0].dataset.clock = clockMode;
+                fixture();
+                contact('start', days[0], days[0], startMin, true);
+                await delay(450);
+                const label = preview()?.querySelector('.calendar-drag-time')?.textContent;
+                assert(label === expected, `Expected ${clockMode} range "${expected}", got "${label}"`);
+                contact('end', days[0], days[0], startMin, true);
+                window.__calendarGesture.dismissDraft();
+            }
+            days[0].dataset.clock = '24';
+        }
         result.dataset.status = 'passed';
         result.textContent = 'PASS: mouse drag, touch drag across days, partial joins, travel, resize, cancel, save and corner reset';
     } catch (error) {
