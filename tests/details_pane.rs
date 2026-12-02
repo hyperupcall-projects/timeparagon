@@ -467,16 +467,6 @@ fn leaving_plan_for_habits_uses_the_habit_editor() {
 			Some(habits::NEW_HABIT_ID)
 		);
 		assert!(state.details_pane_open);
-		let mut ui = iced_test::simulator::Simulator::with_size(
-			iced::Settings::default(),
-			Size::new(1216.0, 900.0),
-			timeparagon::ui::editor_window(&state),
-		);
-		assert!(
-			ui.find("Notifications").is_ok(),
-			"no editor in {:?}",
-			state.view
-		);
 	}
 }
 

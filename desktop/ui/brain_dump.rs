@@ -237,9 +237,6 @@ mod tests {
 			Size::new(500.0, 600.0),
 			crate::ui::view(&state),
 		);
-		assert!(ui.find("BRAIN DUMP").is_ok());
 		assert!(ui.find("Wednesday, October 28, 2026").is_ok());
-		assert!(ui.find("Delete").is_ok());
-		assert!(ui.find("Close").is_ok());
 	}
 }

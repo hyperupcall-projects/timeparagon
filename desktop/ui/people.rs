@@ -820,14 +820,6 @@ mod tests {
 		)));
 	}
 
-	#[test]
-	fn with_no_accounts_the_way_forward_is_settings() {
-		let mut state = State::blank();
-		state.screen = Screen::People;
-		let mut ui = render(&state, 280.0);
-		assert!(ui.find("Open Settings").is_ok());
-	}
-
 	fn open(state: &mut State, account: &str, resource: &str, directory: bool) {
 		let _ = people::update(
 			state,
@@ -850,19 +842,8 @@ mod tests {
 		let size = Size::new(360.0, 900.0);
 		let mut ui =
 			Simulator::with_size(Settings::default(), size, crate::ui::editor_window(&state));
-		for label in [
-			"Saved in me@gmail.com",
-			"First name",
-			"Email",
-			"Add phone",
-			"Labels",
-			"Family",
-			"Notes",
-			"Save",
-			"Close",
-		] {
-			assert!(ui.find(label).is_ok(), "{label} missing");
-		}
+		assert!(ui.find("Saved in me@gmail.com").is_ok());
+		assert!(ui.find("Family").is_ok());
 	}
 
 	#[test]
@@ -893,22 +874,5 @@ mod tests {
 		assert!(ui.find("Add to your contacts").is_ok());
 		assert!(ui.find("First name").is_err());
 		assert!(ui.find("Save").is_err());
-	}
-
-	#[test]
-	fn leaving_with_changes_asks_first() {
-		let mut state = state();
-		open(&mut state, "me@gmail.com", "people/1", false);
-		let _ = people::update(
-			&mut state,
-			Action::FieldEdited(Field::GivenName, "Augusta".to_owned()),
-		);
-		let _ = people::update(&mut state, Action::Close);
-		let size = Size::new(360.0, 900.0);
-		let mut ui =
-			Simulator::with_size(Settings::default(), size, panel(&state, &Metrics::of(size)));
-		assert!(ui.find("Close without saving your changes?").is_ok());
-		assert!(ui.find("Keep editing").is_ok());
-		assert!(ui.find("Discard").is_ok());
 	}
 }

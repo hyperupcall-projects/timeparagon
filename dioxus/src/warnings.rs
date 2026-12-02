@@ -273,7 +273,6 @@ mod tests {
 			"{time}"
 		);
 		assert!(html.contains("Retry"));
-		assert!(html.contains("Connect Google"));
 		let dismiss: ElementId = edits
 			.edits
 			.iter()

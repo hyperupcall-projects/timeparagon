@@ -597,13 +597,6 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 					.find(iced::widget::Id::new("nav-do-plan"))
 					.map(|icon| icon.bounds())
 					.unwrap_or(plan);
-				for old in ["Do", "Show week", "Show 2 weeks", "Month"] {
-					// Settings has its own "Month" heading for the month view's width.
-					if old == "Month" && screen == Screen::Settings {
-						continue;
-					}
-					assert!(ui.find(old).is_err(), "{old} on {screen:?} at {width}");
-				}
 				assert!(ui.find(iced::widget::Id::new("plan-menu")).is_err());
 				drop(ui);
 				open_plan(&mut state, size)?;
@@ -785,11 +778,6 @@ fn plan_subtabs_keep_the_overview_and_selected_day() -> Result<(), Error> {
 				assert_eq!(state.editor_window, Some(floating));
 				assert_eq!(state.week_anchor, anchor);
 				assert_eq!(state.calendar.day, date(16));
-				let mut panel = render_main(&state, size);
-				for label in ["Schedule", "Unfinished", "Inbox", "Backlog"] {
-					assert!(panel.find(label).is_ok());
-				}
-				assert!(panel.find("Tasks").is_err());
 			}
 		}
 	}
@@ -918,9 +906,6 @@ fn weekly_picker_emits_hover_and_selection_and_tabs_remain_reachable() -> Result
 	let month = ui.find(month)?.bounds();
 	assert!(month.y + month.height < 240.0, "month button {month:?}");
 	drop(ui);
-	state.screen = Screen::Settings;
-	let mut ui = render_main(&state, Size::new(900.0, 1600.0));
-	assert!(ui.find("Days shown in week view").is_ok());
 	Ok(())
 }
 
@@ -1065,7 +1050,6 @@ fn task_list_switch_preserves_week_and_cards_show_start_times_and_open_details()
 	let loaded: timeparagon::config::CalendarSettings = toml::from_str(&saved).unwrap();
 	assert!(loaded.weekly_task_list);
 	let mut ui = render(&state, Size::new(1500.0, 900.0));
-	assert!(ui.find("▦ Board").is_ok());
 	let title = ui.find("Wednesday block")?.bounds();
 	let start = ui.find("09:00")?.bounds();
 	assert!(

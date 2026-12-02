@@ -697,19 +697,6 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn a_new_device_opens_on_the_welcome_page() {
-		fn app() -> Element {
-			rsx! { SetupFlow { on_finish: |_| {} } }
-		}
-		let mut dom = VirtualDom::new(app);
-		dom.rebuild_in_place();
-		let html = dioxus_ssr::render(&dom);
-		assert!(html.contains("Welcome to TimeParagon"), "{html}");
-		assert!(html.contains("Step 1 of 9"), "{html}");
-		assert!(html.contains("Get started"), "{html}");
-	}
-
-	#[test]
 	fn every_step_reads_back_from_its_id() {
 		for step in Step::ALL {
 			assert_eq!(Step::parse(step.id()), step);

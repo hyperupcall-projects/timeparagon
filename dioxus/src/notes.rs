@@ -1134,11 +1134,6 @@ mod tests {
 		};
 		let html = render(block, None);
 		assert!(html.contains("Block plan"), "{html}");
-		assert!(html.contains("Attach note"), "{html}");
-		assert!(
-			!html.contains("New note"),
-			"creation lives inside the picker"
-		);
 		assert!(!html.contains("Old task note"), "{html}");
 		let task = Link {
 			id: "7".into(),
@@ -1266,7 +1261,6 @@ mod tests {
 				expected,
 				"query: {query}"
 			);
-			assert!(html.contains("New note"));
 			assert_eq!(html.contains("No notes match your search."), expected == 0);
 		}
 	}

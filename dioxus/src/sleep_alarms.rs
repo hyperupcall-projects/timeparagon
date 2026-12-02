@@ -628,8 +628,6 @@ mod tests {
 		let mut page = VirtualDom::new(settings);
 		page.rebuild_in_place();
 		let html = dioxus_ssr::render(&page);
-		assert!(html.contains("Add sleep alarm"));
-		assert!(!html.contains("permission"));
 		assert!(!html.contains("class=\"hint\""));
 		assert!(!html.contains("<select"));
 

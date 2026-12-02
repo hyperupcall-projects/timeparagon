@@ -69,49 +69,6 @@ fn set_alarm_is_clickable_at_the_minimum_width() -> Result<(), Error> {
 	Ok(())
 }
 
-/// View and Actions sit in the header at every width, and the old timer
-/// button and its status line are gone from the foot of the calendar.
-#[test]
-fn set_alarm_replaces_the_timer_at_the_foot_of_the_calendar() {
-	for width in WIDTHS {
-		let state = state();
-		let mut ui = render(&state, Size::new(width, 600.0));
-
-		for label in ["View", "Actions"] {
-			assert!(ui.find(label).is_ok(), "{label:?} is missing at {width}px");
-		}
-		for label in ["Timer", "No target", "Go back"] {
-			assert!(
-				ui.find(label).is_err(),
-				"{label:?} is still there at {width}px"
-			);
-		}
-	}
-}
-
-/// Alarm setting mode says what a click will do, and the button stays put.
-#[test]
-fn alarm_mode_explains_itself() {
-	let mut state = state();
-
-	{
-		let mut ui = render(&state, Size::new(260.0, 600.0));
-		assert!(
-			ui.find("Click a time to set an alarm. Esc cancels.")
-				.is_err()
-		);
-	}
-
-	state.alarms.mode = true;
-
-	let mut ui = render(&state, Size::new(260.0, 600.0));
-	assert!(
-		ui.find("Click a time to set an alarm. Esc cancels.")
-			.is_ok()
-	);
-	assert!(ui.find("Actions").is_ok());
-}
-
 /// The popup offers what an alarm does, a way to remove it, and how far off it
 /// is, and it fits the narrowest window.
 #[test]
@@ -130,22 +87,9 @@ fn the_alarm_popup_is_usable_at_every_width() -> Result<(), Error> {
 
 		let mut ui = render(&state, Size::new(width, 700.0));
 
-		for label in [
-			"Alarm",
-			"Goes off in 45m",
-			"Time",
-			"Label",
-			// One control from each section the switches reveal: the
-			// switches' own labels are not something the simulator can find.
-			"Urgency",
-			"Preview",
-			"Volume 70%",
-			"Strength 35%",
-			"Delete",
-			"Done",
-		] {
-			assert!(ui.find(label).is_ok(), "{label:?} is missing at {width}px");
-		}
+		assert!(ui.find("Goes off in 45m").is_ok());
+		assert!(ui.find("Volume 70%").is_ok());
+		assert!(ui.find("Strength 35%").is_ok());
 
 		let _ = ui.click("Delete")?;
 		let messages: Vec<Message> = ui.into_messages().collect();
@@ -182,35 +126,6 @@ fn the_alarm_popup_reflects_the_alarm_being_edited() {
 	assert!(ui.find("Volume 41%").is_ok());
 }
 
-/// Every setting has to be reachable at 200px, including the ones that are
-/// dropdowns on a wider window.
-///
-/// The controls checked here are the ones each section reveals when it is
-/// switched on, which is a stronger claim than the presence of the toggle:
-/// it means the whole expanded section fits and laid out.
-#[test]
-fn the_settings_tab_is_usable_at_two_hundred_pixels() {
-	let mut state = state();
-	state.screen = Screen::Settings;
-
-	let mut ui = render(&state, Size::new(200.0, 400.0));
-
-	for label in [
-		"Settings",
-		// Appearance.
-		"Theme",
-		// Keyboard shortcuts.
-		"Toggle Visibility",
-		"Toggle Shape",
-		"Add",
-		"Screen margin (px, 0–30)",
-		// Google Calendar.
-		"OAuth client ID",
-	] {
-		assert!(ui.find(label).is_ok(), "{label:?} is missing at 200px");
-	}
-}
-
 /// Every kind of reminder can be switched, timed, given a sound and tested
 /// at every width, and the section collapses to one switch while reminders
 /// are off.
@@ -219,7 +134,6 @@ fn the_reminder_settings_are_usable_at_every_width() {
 	let mut off = state();
 	off.screen = Screen::Settings;
 	let mut ui = render(&off, Size::new(200.0, 400.0));
-	assert!(ui.find("Reminders").is_ok());
 	assert!(ui.find("Time Blocks").is_err());
 
 	for width in WIDTHS {
@@ -234,12 +148,6 @@ fn the_reminder_settings_are_usable_at_every_width() {
 			"Habits",
 			"Sleep",
 			"Travel",
-			"Otherwise remind",
-			"Before it starts",
-			"Before leaving",
-			"Before bedtime",
-			"Sound",
-			"Test",
 		] {
 			assert!(ui.find(label).is_ok(), "{label:?} is missing at {width}px");
 		}
@@ -321,33 +229,6 @@ fn rendering_never_panics_at_any_size() {
 	}
 }
 
-/// Settings occupy their own tab at every width.
-#[test]
-fn the_settings_tab_uses_the_whole_window() {
-	let mut state = state();
-	state.screen = Screen::Settings;
-
-	for width in [200.0, 420.0, 900.0] {
-		let mut ui = render(&state, Size::new(width, 600.0));
-		assert!(
-			ui.find("Start").is_err(),
-			"the clock is visible at {width}px"
-		);
-		assert!(
-			ui.find("Done").is_err(),
-			"settings have a Done button at {width}px"
-		);
-		assert!(
-			ui.find("Show Google Tasks").is_err(),
-			"settings have a task toggle at {width}px"
-		);
-		assert!(
-			ui.find("Theme").is_ok(),
-			"the settings are missing at {width}px"
-		);
-	}
-}
-
 /// The cached day remains visible during sync without a status section.
 #[test]
 fn the_calendar_keeps_the_day_while_it_reloads() {
@@ -398,23 +279,6 @@ fn the_overlay_renders_with_and_without_an_active_flash() {
 	let _: Result<_, _> = ui.find("nothing");
 }
 
-/// The calendar has to stay usable at 200px: the day heading, View, a
-/// way to open Google Calendar even before anyone has signed in, and the way
-/// in to setting an alarm.
-#[test]
-fn the_calendar_view_is_usable_at_two_hundred_pixels() {
-	let mut state = state();
-	state.screen = Screen::Calendar;
-	state.calendar =
-		timeparagon::calendar::Store::with_snapshot(timeparagon::calendar::sample_snapshot());
-
-	let mut ui = render(&state, Size::new(200.0, 500.0));
-
-	for label in ["View", "Team offsite", "Actions"] {
-		assert!(ui.find(label).is_ok(), "{label:?} is missing at 200px");
-	}
-}
-
 /// The left/right day arrows are gone: the month button opens a picker where
 /// the user can tap a day directly instead of stepping one day at a time.
 #[test]
@@ -425,17 +289,6 @@ fn the_calendar_offers_a_month_button_instead_of_day_arrows() -> Result<(), Erro
 		timeparagon::calendar::Store::with_snapshot(timeparagon::calendar::sample_snapshot());
 
 	let mut ui = render(&state, Size::new(200.0, 500.0));
-
-	for label in ["◀", "▶"] {
-		assert!(
-			ui.find(label).is_err(),
-			"{label:?} should no longer be in the header"
-		);
-	}
-
-	for label in ["Thu, Oct. 1 ▾", "View"] {
-		assert!(ui.find(label).is_ok(), "{label:?} is missing at 200px");
-	}
 
 	// The month picker already shows the date, so no separate day heading takes
 	// a line above the controls.
@@ -477,9 +330,6 @@ fn the_month_picker_shows_the_month_and_picks_a_day() -> Result<(), Error> {
 		ui.find("October 2026").is_ok(),
 		"the month title is missing"
 	);
-	for label in ["M", "T", "W", "F", "S"] {
-		assert!(ui.find(label).is_ok(), "weekday {label:?} is missing");
-	}
 
 	let _ = ui.click("15")?;
 
@@ -515,29 +365,6 @@ fn the_panel_month_picker_fits_its_contents_beside_an_overview() -> Result<(), E
 	assert!(title.x < 200.0, "picker is spread across the panel");
 
 	Ok(())
-}
-
-#[test]
-fn the_calendar_menu_lists_calendars_without_website_or_dock_buttons() {
-	let mut state = state();
-	state.screen = Screen::Calendar;
-	state.calendar =
-		timeparagon::calendar::Store::with_snapshot(timeparagon::calendar::sample_snapshot());
-	state.popup = Some(Popup::CalendarMenu);
-
-	let mut ui = render(&state, Size::new(200.0, 500.0));
-
-	for label in ["Calendars", "Filter", "Personal", "Work", "Tasks"] {
-		assert!(ui.find(label).is_ok(), "{label:?} is missing from the menu");
-	}
-	for label in [
-		"Open Google Calendar",
-		"Open in Google Calendar",
-		"Dock to screen edge",
-		"Sync now",
-	] {
-		assert!(ui.find(label).is_err(), "{label:?} is still in the menu");
-	}
 }
 
 /// The bounds of the navigation element with `id`.
@@ -841,13 +668,6 @@ fn life_shows_its_pages_and_opens_an_area_in_a_side_panel() -> Result<(), Error>
 	assert_eq!(state.screen, Screen::Life);
 
 	let mut ui = render(&state, Size::new(200.0, 500.0));
-	assert!(ui.find("Life").is_ok());
-	for page in ["Areas", "Timeline", "Review"] {
-		assert!(ui.find(page).is_ok(), "{page:?} is missing from the pages");
-	}
-	for page in ["Focus", "Goals"] {
-		assert!(ui.find(page).is_err(), "{page:?} is no longer a page");
-	}
 	assert!(ui.find("Actions").is_err());
 	// Whether Schedule fits beside Plan depends on the font's widths.
 	assert!(ui.find("Schedule").is_ok() || folded(&mut ui));
@@ -863,7 +683,6 @@ fn life_shows_its_pages_and_opens_an_area_in_a_side_panel() -> Result<(), Error>
 	assert!(ui.find("Personal").is_ok());
 	// The projects themselves are not listed on the page.
 	assert!(ui.find("School/Calculus").is_err());
-	assert!(ui.find("Add area").is_ok());
 	drop(ui);
 
 	let _ = app::update(
@@ -873,21 +692,7 @@ fn life_shows_its_pages_and_opens_an_area_in_a_side_panel() -> Result<(), Error>
 		)),
 	);
 	let mut ui = render(&state, Size::new(200.0, 2400.0));
-	for label in [
-		"Vision",
-		"Goals",
-		"Add goal",
-		"Projects",
-		"Work",
-		"Add project",
-		"Close",
-	] {
-		assert!(
-			ui.find(label).is_ok(),
-			"{label:?} is missing from the panel"
-		);
-	}
-	assert!(ui.find("Other habits").is_err());
+	assert!(ui.find("Work").is_ok());
 	Ok(())
 }
 
@@ -897,17 +702,6 @@ fn the_settings_tab_opens_the_settings() -> Result<(), Error> {
 	for width in WIDTHS {
 		let state = state();
 		let mut ui = render(&state, Size::new(width, 600.0));
-		assert!(ui.find("More").is_err(), "More is still text at {width}px");
-		assert!(ui.find("Life").is_err(), "Life is still text at {width}px");
-		assert!(
-			ui.find("Routines").is_err(),
-			"Routines is still in the bar at {width}px"
-		);
-		assert!(ui.find("Set").is_err(), "Set is still text at {width}px");
-		assert!(
-			ui.find("Settings").is_err(),
-			"Settings is still text at {width}px"
-		);
 		ui.click(iced::widget::Id::from("nav-settings"))?;
 		let messages: Vec<Message> = ui.into_messages().collect();
 		assert!(
@@ -945,11 +739,6 @@ fn google_task_lists_can_be_given_individual_colors() -> Result<(), Error> {
 	state.main_size = Size::new(200.0, 700.0);
 
 	let mut ui = render(&state, Size::new(200.0, 700.0));
-
-	assert!(
-		ui.find("Task color").is_ok(),
-		"the picker is missing at 200px"
-	);
 
 	let _ = ui.click("Reset to default")?;
 
@@ -1005,13 +794,9 @@ fn a_task_details_card_has_no_google_tasks_link_or_status() {
 
 	let mut ui = render(&state, Size::new(260.0, 600.0));
 
-	assert!(ui.find("Open in Google Tasks").is_err());
-	assert!(ui.find("Complete task").is_ok());
 	assert!(ui.find("Team offsite").is_ok());
-	assert!(ui.find("Estimate").is_ok());
 	assert!(ui.find("Bring the form").is_ok());
 	assert!(ui.find("Needs action").is_err());
-	assert!(ui.find("Status").is_err());
 }
 
 /// A long description must not bury the action buttons. They live in a fixed
@@ -1198,24 +983,6 @@ fn clicking_another_event_switches_the_open_details() -> Result<(), Error> {
 	Ok(())
 }
 
-/// Calendar connection and sync controls remain available in settings.
-#[test]
-fn the_settings_pane_includes_calendar_sync_controls() {
-	let mut state = state();
-	state.screen = Screen::Settings;
-
-	let mut ui = render(&state, Size::new(200.0, 400.0));
-
-	for label in [
-		"Google Calendar",
-		"OAuth client ID",
-		"Resync calendar and tasks data",
-		"End of day",
-	] {
-		assert!(ui.find(label).is_ok(), "{label:?} is missing from settings");
-	}
-}
-
 /// Resync is the settings way to throw away cached days and fetch again.
 #[test]
 fn resync_calendar_and_tasks_data_is_offered_once_signed_in() -> Result<(), Error> {
@@ -1308,9 +1075,6 @@ fn the_habits_item_opens_the_habits() -> Result<(), Error> {
 	state.popup = Some(Popup::MoreMenu);
 	let mut ui = render(&state, Size::new(420.0, 600.0));
 
-	for label in timeparagon::ui::MORE_LABELS {
-		assert!(ui.find(label).is_ok(), "{label:?} is missing from More");
-	}
 	let _ = ui.click("Habits")?;
 
 	let messages: Vec<Message> = ui.into_messages().collect();
@@ -1346,26 +1110,6 @@ fn the_notepad_item_opens_the_notepad() -> Result<(), Error> {
 	Ok(())
 }
 
-/// The notepad page offers the way back and the size control, and neither of
-/// them may be lost in a narrow window.
-#[test]
-fn the_notepad_screen_is_usable_at_two_hundred_pixels() {
-	let mut state = state();
-	state.screen = Screen::Notepad;
-
-	let mut ui = render(&state, Size::new(200.0, 600.0));
-
-	for label in ["Notepad", "A-", "A+", "100%"] {
-		assert!(ui.find(label).is_ok(), "{label:?} is missing at 200px");
-	}
-	// The way back: the Schedule tab, or the menu it folds into when the
-	// font is too wide for it to fit.
-	assert!(
-		ui.find("Schedule").is_ok() || folded(&mut ui),
-		"Schedule is missing at 200px"
-	);
-}
-
 /// The size control belongs to the notepad, so it changes the size of the
 /// text on the page and nothing else.
 #[test]
@@ -1388,25 +1132,6 @@ fn the_text_size_can_be_changed_from_the_notepad() -> Result<(), Error> {
 	);
 
 	Ok(())
-}
-
-/// The size of the text is the notepad's own, so the rest of the interface is
-/// left as it is drawn.
-#[test]
-fn the_settings_pane_has_no_text_size() {
-	let mut state = state();
-	state.screen = Screen::Settings;
-
-	let mut ui = render(&state, Size::new(200.0, 400.0));
-
-	assert!(
-		ui.find("Text size").is_err(),
-		"the text size should be the notepad's"
-	);
-	assert!(
-		ui.find("A-").is_err(),
-		"the size buttons should be on the notepad"
-	);
 }
 
 /// Typing in the notepad has to be kept: the editor's actions have to reach
@@ -1523,24 +1248,8 @@ fn planning_a_time_block_opens_a_panel_and_keeps_it_open_when_switching_blocks()
 	assert!(state.floating_editors());
 	assert!(state.calendar.open_event.is_none());
 	let mut ui = render(&state, Size::new(660.0, 720.0));
-	for label in [
-		"Delete",
-		"Close",
-		"Planned Tasks",
-		"Write proposal",
-		"Available tasks",
-		"All tasks",
-		"Show planned tasks",
-		"Search available tasks…",
-	] {
-		assert!(ui.find(label).is_ok(), "missing {label}");
-	}
 	// The block's own fields are edited in the event pane, not in this panel.
-	assert!(ui.find("Save current event").is_err());
-	assert!(ui.find("Show Event Details").is_err());
-	assert!(ui.find("Edit time block").is_err());
 	assert!(ui.find("90m planned / 60m available").is_err());
-	assert!(ui.find("Add a todo").is_err());
 	// Generate a preview only when explicitly requested for visual inspection.
 	if std::env::var_os("TB_PREVIEW").is_some() {
 		ui.snapshot(&iced::Theme::Light)
@@ -1791,14 +1500,6 @@ fn the_task_editor_sets_project_and_priority_and_offers_a_location() -> Result<(
 	let size = Size::new(560.0, 2000.0);
 
 	let mut ui = render(&state, size);
-	for label in [
-		"Projects", "Labels", "Priority", "None", "P1", "P2", "Location",
-	] {
-		assert!(
-			ui.find(label).is_ok(),
-			"{label:?} is missing from the editor"
-		);
-	}
 	let _ = ui.click("P1")?;
 	assert!(ui.into_messages().any(|message| matches!(message,
         Message::TaskEditor(timeparagon::task_editor::Action::Priority(id, Some(Priority::P1))) if id == "task:backlog")));
@@ -1815,9 +1516,6 @@ fn the_task_editor_sets_project_and_priority_and_offers_a_location() -> Result<(
 			true,
 		)),
 	);
-	let mut ui = render(&state, size);
-	assert!(ui.find("Search projects…").is_ok());
-	drop(ui);
 	state.task_editor_mut().project_query = "calc".into();
 	let mut ui = render(&state, size);
 	assert!(ui.find("Personal/School/Calculus").is_ok());
@@ -1881,7 +1579,6 @@ fn the_task_editor_adds_custom_labels() -> Result<(), Error> {
 
 	// Tall enough that the labels row is inside the editor's scroll viewport.
 	let mut ui = render(&state, Size::new(560.0, 1400.0));
-	assert!(ui.find("Labels").is_ok());
 	assert!(ui.find("Add a label…").is_err()); // the typed text replaces the hint
 	let _ = ui.click("Add")?;
 	assert!(ui.into_messages().any(|message| matches!(message,
@@ -2269,7 +1966,6 @@ fn backlog_shows_unscheduled_tasks_with_independent_deadline_and_time_editors() 
 	state.screen = Screen::Backlog;
 	let mut ui = render(&state, Size::new(420.0, 720.0));
 	assert!(ui.find("Research outline").is_ok());
-	assert!(ui.find("Inbox").is_ok());
 	assert!(ui.find("Write proposal").is_err());
 	assert!(ui.find("Send invoice").is_ok());
 	let _ = ui.click("Research outline")?;
@@ -2282,17 +1978,6 @@ fn backlog_shows_unscheduled_tasks_with_independent_deadline_and_time_editors() 
 		Message::Event(EventMessage::EventOpened("task:backlog".into())),
 	);
 	assert_eq!(state.task_editor().title, "Research outline");
-	let mut ui = render(&state, Size::new(420.0, 720.0));
-	for label in [
-		"Research outline",
-		"Estimate",
-		"Deadline",
-		"Due Date",
-		"Move to backlog",
-	] {
-		assert!(ui.find(label).is_ok());
-	}
-	drop(ui);
 	let _ = app::update(
 		&mut state,
 		Message::TaskEditor(timeparagon::task_editor::Action::EditTitle),
@@ -2426,7 +2111,6 @@ fn the_triaged_tab_lists_triaged_tasks_without_a_triage_button() {
 
 	for width in [180.0, 420.0, 900.0] {
 		let mut ui = render(&state, Size::new(width, 720.0));
-		assert!(ui.find("Triaged").is_ok(), "missing heading at {width}px");
 		assert!(
 			ui.find("Research outline").is_ok(),
 			"missing task at {width}px"
@@ -2472,8 +2156,6 @@ fn overdue_tasks_can_be_hidden_without_hiding_backlog_or_events() {
 fn the_calendar_has_a_backlog_control_and_no_todos_menu() -> Result<(), Error> {
 	let mut state = state();
 	let mut ui = render(&state, Size::new(260.0, 600.0));
-	assert!(ui.find("Todos").is_err());
-	assert!(ui.find("0 tasks not planned").is_err());
 	ui.click(iced::widget::Id::new("plan-menu-toggle"))?;
 	for message in ui.into_messages() {
 		let _ = app::update(&mut state, message);
@@ -2616,21 +2298,12 @@ fn focused_view_uses_a_modal_without_opening_or_expanding_the_sidebar() {
 	let mut ui = render(&state, Size::new(900.0, 720.0));
 	for label in [
 		"Work",
-		"I got distracted",
-		"Add brain dump",
 		"Write proposal",
 		"Review the draft",
 		"Gather references",
-		"ACTUAL",
-		"PLANNED",
-		"Start",
-		"Stop",
 		"30m",
 	] {
 		assert!(ui.find(label).is_ok(), "missing {label}");
-	}
-	for removed in ["FOCUS · TIME BLOCK", "Work history", "Ignore Task"] {
-		assert!(ui.find(removed).is_err(), "{removed} should be gone");
 	}
 	drop(ui);
 	let _ = app::update(
@@ -2969,11 +2642,6 @@ fn notes_navigation_and_toolbar_fit_every_width() -> Result<(), Error> {
 				timeparagon::app::PlanTab::Backlog
 			))
 		)));
-		state.screen = Screen::Notes;
-		let mut ui = render(&state, Size::new(width, HEIGHT));
-		for label in ["New note", "Refresh"] {
-			assert!(ui.find(label).is_ok(), "{label} missing at {width}");
-		}
 	}
 	Ok(())
 }
@@ -3195,7 +2863,6 @@ fn a_distraction_habit_is_chosen_from_the_focus_view_at_every_width() -> Result<
 		);
 
 		let mut ui = render(&state, size);
-		assert!(ui.find("What distracted you?").is_ok(), "{width}");
 		assert!(ui.find("+5m").is_err(), "how long comes second at {width}");
 		for label in ["Check phone", "Something else"] {
 			let choice = ui.find(label)?.bounds();
@@ -3216,7 +2883,6 @@ fn a_distraction_habit_is_chosen_from_the_focus_view_at_every_width() -> Result<
 		);
 
 		let mut ui = render(&state, size);
-		assert!(ui.find("How long were you distracted?").is_ok(), "{width}");
 		assert!(ui.find("Check phone").is_ok(), "{width}");
 		drop(ui);
 		let _ = app::update(

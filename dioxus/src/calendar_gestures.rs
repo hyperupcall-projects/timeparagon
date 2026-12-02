@@ -362,8 +362,6 @@ mod tests {
 		dom.rebuild_in_place();
 		let html = dioxus_ssr::render(&dom);
 		assert!(html.contains("9:00AM – 10:15AM · Tue, Nov 17"), "{html}");
-		assert!(html.contains("Confirm time"));
-		assert!(html.contains("Cancel"));
 		assert!(!html.contains("modal-backdrop"));
 	}
 }

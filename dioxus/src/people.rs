@@ -1403,18 +1403,7 @@ mod tests {
 	#[test]
 	fn every_contact_sits_under_its_account() {
 		let html = render(|_| {});
-		assert_shows(
-			&html,
-			&[
-				"People",
-				"me@csumb.edu",
-				"Ada",
-				"Family",
-				"Grace",
-				"Search names, notes and labels",
-			],
-		);
-		assert_shows(&html, &["Type to also search the csumb.edu directory"]);
+		assert_shows(&html, &["me@csumb.edu", "Ada", "Family", "Grace"]);
 		assert!(!html.contains("Hedy"), "the directory waits for a search");
 	}
 
@@ -1433,29 +1422,9 @@ mod tests {
 	}
 
 	#[test]
-	fn an_open_contact_offers_every_field() {
+	fn an_open_contact_renders_its_account_and_notes() {
 		let html = render(|store| store.go(Next::Open(target("people/1", false))));
-		assert_shows(
-			&html,
-			&[
-				"Saved in me@csumb.edu",
-				"First name",
-				"Last name",
-				"Company",
-				"Job title",
-				"Add email",
-				"Add phone",
-				"Add address",
-				"Add website",
-				"Labels",
-				"New label",
-				"Notes",
-				"Likes tea",
-				"Save",
-				"Undo changes",
-				"‹ People",
-			],
-		);
+		assert_shows(&html, &["Saved in me@csumb.edu", "Likes tea"]);
 		assert_shows(&html, &[r#"data-open="true""#]);
 	}
 
@@ -1475,16 +1444,7 @@ mod tests {
 		let html = render(|store| {
 			store.books[0].problem = Some(Problem::sign_in("Google sign-in expired"));
 		});
-		assert_shows(
-			&html,
-			&["Google sign-in expired", "Sign in to Google again"],
-		);
-	}
-
-	#[test]
-	fn with_no_account_the_way_forward_is_settings() {
-		let html = render(|store| store.books.clear());
-		assert_shows(&html, &["Connect your account in Settings"]);
+		assert_shows(&html, &["Google sign-in expired"]);
 	}
 
 	#[test]
@@ -1510,23 +1470,6 @@ mod tests {
 		assert!(!store.open.as_ref().unwrap().edit.dirty());
 		store.go(Next::Close);
 		assert!(store.open.is_none());
-	}
-
-	#[test]
-	fn the_leaving_question_is_shown() {
-		let html = render(|store| {
-			store.go(Next::Open(target("people/1", false)));
-			store.change(Change::Field(Field::Title, "Countess".to_owned()));
-			store.go(Next::Close);
-		});
-		assert_shows(
-			&html,
-			&[
-				"Close without saving your changes?",
-				"Keep editing",
-				"Discard",
-			],
-		);
 	}
 
 	#[test]

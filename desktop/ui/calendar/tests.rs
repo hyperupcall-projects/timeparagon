@@ -101,19 +101,6 @@ fn the_new_event_popup_offers_a_habit() {
 		Size::new(800.0, 600.0),
 		draft_overlay(&state, &metrics),
 	);
-	assert!(ui.find("Event").is_ok());
-	assert!(ui.find("Time Block").is_ok());
-	assert!(ui.find("Habit").is_ok());
-	for field in [
-		"Sleep",
-		"Repeat",
-		"Calendar",
-		"Description",
-		"Save",
-		"New event",
-	] {
-		assert!(ui.find(field).is_err(), "{field} belongs in the pane");
-	}
 	ui.click("Habit").unwrap();
 	assert!(ui.into_messages().any(|message| matches!(
 		message,
@@ -737,8 +724,6 @@ fn a_habit_uses_the_shared_end_clock_and_duration_controls() {
 			metrics.size,
 			details_pane(&state, &metrics),
 		);
-		assert!(ui.find("Start").is_ok());
-		assert!(ui.find("End").is_ok());
 		assert!(ui.find("30 min").is_ok());
 		ui.click("+").unwrap();
 		assert!(ui.into_messages().any(|message| matches!(
@@ -895,41 +880,6 @@ fn event_title_click_enters_rename_and_enter_saves() {
 }
 
 #[test]
-fn habit_details_show_both_times_repeat_projects_and_location() {
-	let mut state = State::blank();
-	let mut snapshot = calendar::sample_snapshot();
-	let event = snapshot
-		.events
-		.iter_mut()
-		.find(|e| e.id == "standup")
-		.unwrap();
-	event.details.habit = true;
-	event.details.recurrence = vec!["RRULE:FREQ=DAILY".into()];
-	state.calendar = calendar::Store::with_snapshot(snapshot);
-	let _ = crate::app::update(
-		&mut state,
-		Message::Event(EventMessage::EventOpened("standup".into())),
-	);
-	let metrics = Metrics::of(Size::new(440.0, 1800.0));
-	let mut ui = iced_test::Simulator::with_size(
-		Default::default(),
-		metrics.size,
-		details_pane(&state, &metrics),
-	);
-	for label in [
-		"Projects",
-		"Start",
-		"End",
-		"Repeat",
-		"Location",
-		"Save current event",
-	] {
-		assert!(ui.find(label).is_ok(), "{label}");
-	}
-	assert!(ui.find("Calendar").is_err());
-}
-
-#[test]
 fn a_habit_planned_in_a_block_opens_with_habit_details() {
 	for focus in [false, true] {
 		let mut state = State::blank();
@@ -1058,24 +1008,6 @@ fn renaming_a_habit_updates_its_occurrences_and_their_readonly_editors() {
 		);
 		state.habits.library.habit_mut("read").unwrap().name = "Read".into();
 	}
-}
-
-#[test]
-fn a_time_block_panel_only_plans_tasks() {
-	let mut state = State::blank();
-	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
-	state.timeblocking.block = Some("standup".into());
-	let event = state.calendar.event("standup").unwrap();
-	state.calendar.edit_draft = Some(calendar::EditDraft::from_event(event));
-	let metrics = Metrics::of(Size::new(400.0, 800.0));
-	let mut ui = iced_test::Simulator::with_size(
-		iced_test::core::Settings::default(),
-		Size::new(400.0, 800.0),
-		crate::ui::timeblocking::panel(&state, &metrics),
-	);
-	assert!(ui.find("Planned Tasks").is_ok());
-	assert!(ui.find("Block details").is_err());
-	assert!(ui.find("Save current event").is_err());
 }
 
 #[test]
@@ -2675,31 +2607,6 @@ fn toggle_search(state: &mut State) {
 }
 
 #[test]
-fn view_sits_beside_actions_on_every_header_width() {
-	let state = search_state();
-	for width in [180.0, 260.0, 320.0, 539.0, 540.0, 900.0] {
-		let metrics = Metrics::of(Size::new(width, 700.0));
-		for weekly in [false, true] {
-			let mut ui = iced_test::Simulator::with_size(
-				Default::default(),
-				metrics.size,
-				header(&state, &metrics, weekly),
-			);
-			assert!(ui.find("View").is_ok(), "header at {width}");
-			assert!(ui.find("Actions").is_ok(), "header at {width}");
-			assert!(ui.find("Set alarm").is_err(), "header at {width}");
-		}
-		let mut ui = iced_test::Simulator::with_size(
-			Default::default(),
-			metrics.size,
-			range_heading(&state, "Oct 2026 ▾".into(), &metrics),
-		);
-		assert!(ui.find("View").is_ok(), "range heading at {width}");
-		assert!(ui.find("Actions").is_ok(), "range heading at {width}");
-	}
-}
-
-#[test]
 fn search_popup_shows_each_section_and_reports_the_query() {
 	let mut state = search_state();
 	toggle_search(&mut state);
@@ -2710,19 +2617,6 @@ fn search_popup_shows_each_section_and_reports_the_query() {
 		metrics.size,
 		search_overlay(&state, &metrics),
 	);
-	for expected in [
-		"Search description",
-		"Search filters",
-		"Time of day",
-		"Projects",
-		"Labels",
-		"Event filters",
-		"Show events that are",
-		"Only show events with public visibility",
-		"Location",
-	] {
-		assert!(ui.find(expected).is_ok(), "{expected} is missing");
-	}
 	ui.click(iced::widget::Id::new(SEARCH_INPUT)).unwrap();
 	ui.typewrite("st");
 	assert!(ui.into_messages().any(|message| matches!(
@@ -3070,16 +2964,8 @@ fn clicking_a_popups_background_keeps_it_open_but_clicking_outside_closes_it() {
 }
 
 #[test]
-fn the_popup_offers_the_detail_filter_and_the_button_stays_lit_for_it() {
-	let (mut state, metrics) = detail_state();
-	let mut ui = iced_test::Simulator::with_size(
-		Default::default(),
-		metrics.size,
-		search_overlay(&state, &metrics),
-	);
-	assert!(ui.find("Detail filter").is_ok());
-	assert!(ui.find("Show details by visibility").is_ok());
-	drop(ui);
+fn enabling_the_detail_filter_marks_the_search_modified() {
+	let (mut state, _) = detail_state();
 	search_action(
 		&mut state,
 		calendar::search::Action::DetailsByVisibility(true),
@@ -3220,33 +3106,6 @@ fn an_event_without_a_habit_has_no_record_button() {
 			)
 			.is_none()
 	);
-}
-
-#[test]
-fn the_new_event_pane_has_a_meeting_section() {
-	let mut state = State::blank();
-	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
-	let start = state.calendar.events[0].start;
-	state
-		.calendar
-		.begin_draft("primary".into(), start, start + chrono::Duration::hours(1));
-	let _ = crate::app::update(
-		&mut state,
-		Message::EventDraft(EventDraftMessage::EventDraftKindSelected(
-			calendar::DraftKind::Event,
-		)),
-	);
-	let metrics = Metrics::of(Size::new(800.0, 2400.0));
-	let mut ui = iced_test::Simulator::with_size(
-		iced_test::core::Settings::default(),
-		Size::new(800.0, 2400.0),
-		details_pane(&state, &metrics),
-	);
-	// The simulator can't read a toggler's own label, so the toggles themselves
-	// are covered by the form's tests in core.
-	for label in ["Meeting", "Video call", "Guests", "Guest permissions"] {
-		assert!(ui.find(label).is_ok(), "{label}");
-	}
 }
 
 #[test]

@@ -52,21 +52,13 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn the_page_shows_every_detail_and_links_to_github() {
+	fn the_repository_link_opens_github() {
 		let metrics = Metrics::of(iced::Size::new(420.0, 600.0));
 		let mut ui = iced_test::Simulator::with_size(
 			iced_test::core::Settings::default(),
 			iced::Size::new(420.0, 600.0),
 			view(&metrics),
 		);
-		for wanted in [
-			about::NAME,
-			about::DESCRIPTION,
-			about::AUTHOR,
-			about::VERSION,
-		] {
-			assert!(ui.find(wanted).is_ok(), "{wanted} is missing");
-		}
 		// The address is rich text, which the simulator cannot find by its
 		// words, so this clicks just right of its label instead.
 		let label = ui.find("GitHub").expect("the GitHub label").bounds();

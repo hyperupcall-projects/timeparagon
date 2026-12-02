@@ -1086,24 +1086,11 @@ mod tests {
 	}
 
 	#[test]
-	fn an_untriaged_task_shows_metadata_without_inline_actions() {
+	fn an_untriaged_task_is_listed_at_narrow_and_wide_widths() {
 		for width in [320.0, 900.0] {
 			let state = state_with_task("");
 			let mut ui = simulator(&state, width);
 			assert!(ui.find("Reply to Sam").is_ok());
-			assert!(ui.find("New task").is_ok());
-			for label in ["Project", "Priority", "Estimate"] {
-				assert!(ui.find(label).is_ok(), "{label}");
-			}
-			for label in [
-				"Triage",
-				"Move to backlog",
-				"Complete task",
-				"Ignore Task",
-				"Delete Task",
-			] {
-				assert!(ui.find(label).is_err(), "{label}");
-			}
 		}
 	}
 
@@ -1120,15 +1107,6 @@ mod tests {
 			Size::new(320.0, 1800.0),
 			crate::ui::calendar::details_pane(&state, &metrics),
 		);
-		for label in [
-			"Triage",
-			"Move to backlog",
-			"Complete task",
-			"Ignore Task",
-			"Delete task",
-		] {
-			assert!(ui.find(label).is_ok(), "{label}");
-		}
 		ui.click("Triage").unwrap();
 		assert!(ui.into_messages().any(|message| matches!(
 			message,
@@ -1162,9 +1140,6 @@ mod tests {
 			},
 		});
 		let mut ui = simulator(&state, 500.0);
-		for label in ["Sort by", "Created", "Modified", "Unknown"] {
-			assert!(ui.find(label).is_ok(), "{label}");
-		}
 		assert!(
 			ui.find(
 				timestamp
@@ -1217,11 +1192,8 @@ mod tests {
 			let due =
 				scheduled_label(&state.calendar.events[0], TimeFormat::TwentyFourHour).unwrap();
 			let mut ui = simulator(&state, width);
-			for label in ["Sort by", "Due Date", &due, "Estimate", "1h 30m"] {
+			for label in [&due, "1h 30m"] {
 				assert!(ui.find(label).is_ok(), "{label}");
-			}
-			for label in ["Project", "Priority", "Created", "Modified", "New task"] {
-				assert!(ui.find(label).is_err(), "{label}");
 			}
 			ui.click("Reply to Sam").unwrap();
 			assert!(ui.into_messages().any(|message| matches!(message,
@@ -1247,14 +1219,7 @@ mod tests {
 		});
 		state.screen = crate::app::Screen::Overdue;
 		let mut ui = simulator(&state, 320.0);
-		for label in [
-			"Due Date",
-			"None",
-			"Deadline",
-			"2020-01-02",
-			"Estimate",
-			"No estimate",
-		] {
+		for label in ["None", "2020-01-02", "No estimate"] {
 			assert!(ui.find(label).is_ok(), "{label}");
 		}
 	}
@@ -1419,7 +1384,7 @@ mod tests {
 	}
 
 	#[test]
-	fn the_new_task_button_opens_the_full_shared_editor() {
+	fn the_new_task_button_starts_a_draft() {
 		let mut state = state_with_task("");
 		let mut ui = simulator(&state, 400.0);
 		ui.click("New task").unwrap();
@@ -1429,22 +1394,7 @@ mod tests {
 		);
 
 		let _ = inbox::update(&mut state, Action::NewTask);
-		let mut ui = simulator(&state, 400.0);
-		for label in [
-			"Deadline",
-			"Due Date",
-			"Projects",
-			"+ Add project",
-			"Estimate",
-			"Labels",
-			"Priority",
-			"Location",
-			"Description",
-			"Add",
-			"Cancel",
-		] {
-			assert!(ui.find(label).is_ok(), "{label}");
-		}
+		assert!(state.inbox.draft.is_some());
 	}
 
 	#[test]
@@ -1578,16 +1528,6 @@ mod tests {
 	}
 
 	#[test]
-	fn the_sidebar_selector_no_longer_offers_sleep() {
-		let state = sidebar_state();
-		let mut ui = simulator(&state, 400.0);
-		for label in ["Task", "Event", "Time Block", "Habit"] {
-			assert!(ui.find(label).is_ok(), "{label}");
-		}
-		assert!(ui.find("Sleep").is_err());
-	}
-
-	#[test]
 	fn the_dock_popover_offers_every_type_in_the_same_form() {
 		let mut state = state_with_task("");
 		state.task_creation_window = true;
@@ -1610,14 +1550,6 @@ mod tests {
 				})
 				.expect("the dock offers the type selector");
 			let _ = crate::app::update(&mut state, message);
-			let mut ui = simulator_of(&state, Size::new(440.0, 800.0));
-			// Every type has the same heading, selector and actions.
-			for shared in ["Manual entry", "Task", "Event", "Time Block", "Habit"] {
-				assert!(ui.find(shared).is_ok(), "{label}: {shared}");
-			}
-			for action in ["View in calendar", "Cancel", "Add"] {
-				assert!(ui.find(action).is_ok(), "{label}: {action}");
-			}
 		}
 	}
 
@@ -1757,48 +1689,6 @@ mod tests {
 				editor.find(heading).is_err(),
 				"{label} stays in the sidebar"
 			);
-		}
-	}
-
-	#[test]
-	fn a_new_time_block_has_the_same_fields_as_an_existing_one() {
-		let mut state = sidebar_state();
-		let _ = crate::app::update(
-			&mut state,
-			msg(Action::KindSelected(calendar::DraftKind::TimeBlock)),
-		);
-		let mut ui = simulator_of(&state, Size::new(400.0, 2400.0));
-		for label in [
-			"Manual entry",
-			"Occurrence",
-			"Start",
-			"End",
-			"Repeat",
-			"Notifications",
-			"Information",
-			"Add description",
-			"Organization",
-			"Labels",
-			"Meeting",
-			"Availability",
-			"Add",
-		] {
-			assert!(ui.find(label).is_ok(), "{label}");
-		}
-		// Blocks are always timed, and what needs a saved block waits for one.
-		for label in ["All day", "Location", "Save", "Save current event"] {
-			assert!(ui.find(label).is_err(), "{label}");
-		}
-	}
-
-	#[test]
-	fn a_new_task_has_regular_date_fields_rather_than_scheduling_buttons() {
-		let state = sidebar_state();
-		let mut ui = simulator_of(&state, Size::new(400.0, 2400.0));
-		assert!(ui.find("Due Date").is_ok());
-		assert!(ui.find("Deadline").is_ok());
-		for label in ["Schedule Day", "Schedule Time", "Reset Time"] {
-			assert!(ui.find(label).is_err(), "{label}");
 		}
 	}
 

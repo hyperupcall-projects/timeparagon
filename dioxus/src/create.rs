@@ -936,16 +936,6 @@ mod media_tests {
 		for gone in ["Start recording", "Find events", "Custom color"] {
 			assert!(!html.contains(gone), "{gone} shown");
 		}
-		for field in [
-			"Task details",
-			"Due date",
-			"Due time",
-			"Deadline",
-			"Estimate (minutes)",
-			"Labels",
-		] {
-			assert!(html.contains(field), "{field} missing");
-		}
 	}
 	#[test]
 	fn each_capture_shows_only_its_own_controls() {

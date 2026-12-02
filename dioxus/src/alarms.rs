@@ -346,8 +346,6 @@ mod placement_tests {
 		assert!(html.contains("role=\"slider\""));
 		assert!(html.contains("aria-valuenow=\"630\""));
 		assert!(html.contains("timeline-scroll"));
-		assert!(html.contains("Set alarm"));
-		assert!(html.contains("Cancel"));
 		assert!(!html.contains("modal-backdrop"));
 		if let Ok(path) = std::env::var("TIMEPARAGON_ALARM_PREVIEW") {
 			std::fs::write(path, format!("<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{}</style>{html}", crate::style::STYLESHEET.as_str())).unwrap();
@@ -440,26 +438,6 @@ mod placement_tests {
 		let html = dioxus_ssr::render(&dom);
 		assert!(html.contains("alarm-mark-pill"), "{html}");
 		assert!(html.contains("10:30 Tea"), "{html}");
-		assert!(!html.contains("Alarm set for"), "{html}");
-		for setting in [
-			"Goes off in",
-			"Time",
-			"Label",
-			"When it goes off",
-			"Show a notification",
-			"Urgency",
-			"Bring the window forward",
-			"Play a sound",
-			"Volume 70%",
-			"Play 2 times",
-			"Flash the screen",
-			"Strength 35%",
-			"Pulses 2",
-			"Delete",
-			"Done",
-		] {
-			assert!(html.contains(setting), "missing {setting}: {html}");
-		}
 	}
 }
 

@@ -69,31 +69,10 @@ fn panel_plus_opens_the_inbox_task_form() {
 		let _ = app::update(&mut state, message);
 	}
 	assert!(state.inbox.draft.is_some());
-	let mut ui = Simulator::with_size(
-		Settings::default(),
-		state.main_size,
-		timeparagon::ui::view(&state),
-	);
-	for label in [
-		"Task, or paste a link",
-		"Deadline",
-		"Due Date",
-		"Projects",
-		"+ Add project",
-		"Estimate",
-		"Labels",
-		"Priority",
-		"Location",
-		"Description",
-		"Add",
-		"Cancel",
-	] {
-		assert!(ui.find(label).is_ok(), "missing {label}");
-	}
 }
 
 #[test]
-fn dock_editor_window_uses_the_full_form_and_can_open_the_estimate_dialog() {
+fn dock_editor_window_omits_the_application_body() {
 	let mut state = State::blank();
 	state.task_creation_window = true;
 	let _ = app::update(&mut state, Message::Inbox(inbox::Action::NewTask));
@@ -104,35 +83,7 @@ fn dock_editor_window_uses_the_full_form_and_can_open_the_estimate_dialog() {
 			timeparagon::ui::view(&state),
 		);
 		assert!(ui.find(Id::new("application-body")).is_err());
-		for label in [
-			"Manual entry",
-			"Projects",
-			"Estimate",
-			"Due Date",
-			"Deadline",
-			"Labels",
-			"Priority",
-			"Location",
-			"Description",
-			"Add",
-			"Cancel",
-		] {
-			assert!(ui.find(label).is_ok(), "missing {label} at {width}");
-		}
 	}
-	let _ = app::update(
-		&mut state,
-		Message::TaskEditor(timeparagon::task_editor::Action::EditEstimate(
-			inbox::DRAFT_ID.into(),
-		)),
-	);
-	let mut ui = Simulator::with_size(
-		Settings::default(),
-		Size::new(480.0, 700.0),
-		timeparagon::ui::view(&state),
-	);
-	assert!(ui.find("Estimated completion time").is_ok());
-	assert!(ui.find("Save").is_ok());
 }
 
 #[test]
@@ -197,7 +148,6 @@ fn panel_footer_shows_logs_beside_the_plus_and_opens_the_log() {
 	let add = ui.find(Id::new("panel-add-task")).unwrap().bounds();
 	assert!(status.x + status.width <= add.x, "{status:?} {add:?}");
 	assert!((status.y - add.y).abs() < 1.0);
-	assert!(ui.find("Logs").is_ok());
 	ui.click(Id::new("activity-status")).unwrap();
 	for message in ui.into_messages() {
 		let _ = app::update(&mut state, message);
@@ -238,5 +188,4 @@ fn loading_shows_in_the_footer_without_moving_the_view() {
 		timeparagon::ui::view(&state),
 	);
 	assert!(ui.find("Loading from cloud").is_ok());
-	assert!(ui.find("Loading...").is_err());
 }

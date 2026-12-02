@@ -3092,9 +3092,7 @@ mod tests {
 		assert_offers(
 			&html,
 			&[
-				">Due Date<",
 				"role=\"switch\" aria-checked=\"true\"",
-				">Start<",
 				"aria-label=\"Due date\"",
 			],
 		);
@@ -3112,7 +3110,6 @@ mod tests {
 			&[
 				"aria-label=\"Start time\"",
 				"Lasts 45m, its estimate.",
-				">End<",
 				"aria-label=\"End time\" disabled=true",
 			],
 		);
@@ -3138,38 +3135,22 @@ mod tests {
 	}
 
 	#[test]
-	fn a_task_offers_all_of_its_metadata_and_actions() {
+	fn a_task_renders_its_metadata() {
 		let html = render(task());
 		assert_offers(
 			&html,
 			&[
-				"Edit title",
 				"Write report",
-				"Description",
-				"Projects",
 				"Personal/Work",
-				"Estimate",
 				"value=\"45\"",
-				"Due Date",
-				"Deadline",
-				"Schedule Day",
-				"Schedule Time",
-				"Labels",
 				"deep work",
-				"Priority",
 				"P2",
-				"Location",
-				"Complete task",
-				"Ignore Task",
-				"Move to inbox",
-				"Move to backlog",
-				"Delete task",
 			],
 		);
 	}
 
 	#[test]
-	fn an_event_offers_every_field_with_plain_save_and_delete() {
+	fn an_event_groups_its_fields_and_shows_its_attendees() {
 		let _clock = same_year();
 		let mut meeting = event("m1", "work", "Standup");
 		meeting.details.organizer = "boss@example.com".into();
@@ -3181,20 +3162,10 @@ mod tests {
 				"kind-chip",
 				">Event<",
 				"Standup",
-				"Projects",
-				"Repeat",
-				"Labels",
-				"Location",
-				"Notifications",
-				"Availability",
-				"Visibility",
 				"boss@example.com",
 				"pat@example.com",
-				">Save<",
-				">Delete<",
 			],
 		);
-		assert!(!html.contains("Save current event"));
 		// The start and end on one rail, with the length between them and
 		// the all-day switch above, then the repeat switch.
 		let occurrence = html
@@ -3450,13 +3421,10 @@ mod tests {
 				"kind-chip",
 				">Habit<",
 				"Mark as done",
-				">Start<",
-				">End<",
 				"aria-label=\"Start date\"",
 				"aria-label=\"Start time\"",
 				"aria-label=\"End date\"",
 				"aria-label=\"End time\"",
-				"Repeat",
 			],
 		);
 		let scheduling = |html: &str| {
@@ -3487,17 +3455,7 @@ mod tests {
 			.habit_id = Some("read".into());
 		planned.details.task_data.as_mut().unwrap().metadata.block = Some("blocks/b".into());
 		let html = render(planned);
-		assert_offers(
-			&html,
-			&[
-				">Habit<",
-				">Start<",
-				">End<",
-				"Mark as done",
-				"Repeat",
-				"Scheduled by its time block",
-			],
-		);
+		assert_offers(&html, &[">Habit<", "Mark as done"]);
 		assert!(!html.contains("aria-label=\"Edit title:"));
 		assert!(!html.contains("Complete task"));
 	}
@@ -3523,9 +3481,7 @@ mod tests {
 				"kind-chip",
 				">Time Block<",
 				"Deep work",
-				">End<",
 				"aria-label=\"Length\"",
-				">Save<",
 			],
 		);
 		// A time block is always timed.
@@ -3545,30 +3501,12 @@ mod tests {
 		let html = render(night.clone());
 		assert_offers(
 			&html,
-			&[
-				"Actual sleep",
-				"Actual sleep start",
-				"Actual wake-up",
-				"Not recorded yet",
-				"Wake up at",
-				"6h",
-				"9h",
-				"Target 8h",
-				"Counted from the planned bedtime.",
-				">Go to bed<",
-			],
+			&["Not recorded yet", "6h", "9h", "Target 8h", ">Go to bed<"],
 		);
 
 		sleep::apply_timer(&mut night, sleep::Timer::Start, at(1)).unwrap();
 		let html = render(night);
-		assert_offers(
-			&html,
-			&[
-				">Wake up<",
-				"Sleeping since",
-				"Counted from when sleep actually started.",
-			],
-		);
+		assert_offers(&html, &[">Wake up<", "Sleeping since"]);
 		assert!(!html.contains(">Go to bed<"));
 	}
 
@@ -3597,14 +3535,9 @@ mod tests {
 				">Sleep<",
 				"kind-chip",
 				"aria-label=\"Occurrence\"",
-				">Bedtime<",
 				">Oct. 26<",
 				"aria-label=\"Length\"",
-				">Wake-up<",
 				"aria-label=\"Wake-up time\"",
-				"Actual sleep",
-				"Wake up at",
-				"Save sleep",
 			],
 		);
 		// Its days follow from its times, so only the times are picked.

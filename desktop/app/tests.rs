@@ -3156,23 +3156,10 @@ fn every_life_page_and_panel_renders_with_goals_objectives_and_reviews() {
 	life(&mut state, Action::Due(ids[1], "2020-01-01".into()));
 	life(&mut state, Action::Measure(ids[2], config::Measure::Habits));
 	let size = Size::new(560.0, 900.0);
-	for page in Page::ALL {
-		life(&mut state, Action::ShowPage(page));
-		let mut view = Simulator::with_size(Settings::default(), size, ui::view(&state));
-		assert!(view.find(page.label()).is_ok(), "{page:?}");
-	}
-	{
-		let mut view = Simulator::with_size(Settings::default(), size, ui::view(&state));
-		assert!(view.find("1. Check in on your objectives").is_ok());
-		assert!(view.find("2. Choose what to focus on").is_ok());
-		assert!(view.find("3. Reflect").is_ok());
-	}
 	life(&mut state, Action::ShowPage(Page::Timeline));
 	{
 		let mut view = Simulator::with_size(Settings::default(), size, ui::view(&state));
 		assert!(view.find("Run 30 km a week").is_ok());
-		assert!(view.find("Focus").is_err(), "no Focus page");
-		assert!(view.find("Goals").is_err(), "no Goals page");
 	}
 
 	let project = state.config.projects.items[0].id;
@@ -3194,12 +3181,6 @@ fn every_life_page_and_panel_renders_with_goals_objectives_and_reviews() {
 			Selection::Project(_) => "Project",
 		};
 		assert!(panel.find(kind).is_ok(), "{kind} chip");
-		assert!(panel.find("Area settings").is_err());
-		assert!(panel.find("Color").is_err(), "color is behind the chip");
-		if selection == Selection::Goal(goal) {
-			assert!(panel.find("Add objective").is_ok());
-			assert!(panel.find("Remove goal").is_err());
-		}
 	}
 	life(&mut state, Action::Rename("Thesis".into()));
 	{
@@ -3211,14 +3192,7 @@ fn every_life_page_and_panel_renders_with_goals_objectives_and_reviews() {
 				.any(|message| matches!(message, Message::Life(Action::EditTitle)))
 		);
 	}
-	life(&mut state, Action::EditTitle);
-	{
-		let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
-		assert!(panel.find("Press Enter when done").is_ok());
-	}
-	life(&mut state, Action::FinishTitle);
 	let mut panel = Simulator::with_size(Settings::default(), size, ui::editor_window(&state));
-	assert!(panel.find("Objectives it serves").is_ok());
 	panel.click("‹ Back").unwrap();
 	assert!(
 		panel

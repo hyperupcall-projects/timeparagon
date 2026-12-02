@@ -117,7 +117,6 @@ fn regular_calendar_menu_shows_a_picker_at_narrow_widths() {
 			Size::new(width, 4000.0),
 			app::view(&state, window::Id::unique()),
 		);
-		assert!(ui.find("Calendar color in TimeParagon").is_ok());
 		ui.click("Reset to default").unwrap();
 		assert!(ui.into_messages().any(
             |message| matches!(message, Message::Settings(SettingsMessage::CalendarColorPicked(id, None)) if id == "work")

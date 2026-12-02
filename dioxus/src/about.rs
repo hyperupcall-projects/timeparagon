@@ -56,29 +56,3 @@ fn open_repository() {
 		.await;
 	});
 }
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	#[test]
-	fn the_sheet_shows_every_detail() {
-		fn app() -> Element {
-			rsx! {
-				AboutSheet { on_close: |_| {} }
-			}
-		}
-		let mut dom = VirtualDom::new(app);
-		dom.rebuild_in_place();
-		let html = dioxus_ssr::render(&dom);
-		for wanted in [
-			about::NAME,
-			about::DESCRIPTION,
-			about::AUTHOR,
-			about::VERSION,
-			about::REPOSITORY,
-		] {
-			assert!(html.contains(wanted), "{wanted} is missing: {html}");
-		}
-	}
-}

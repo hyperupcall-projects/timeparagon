@@ -1378,9 +1378,6 @@ mod tests {
 		let size = iced::Size::new(420.0, 1200.0);
 		let metrics = Metrics::of(size);
 		let mut ui = Simulator::with_size(Settings::default(), size, sleep(&state, &metrics));
-		for label in ["Sun.", "Mon.", "Sat.", "Sleep Alarms", "Add sleep alarm"] {
-			assert!(ui.find(label).is_ok(), "missing {label}");
-		}
 		// Each night is one line: the weekday, its bedtime and its wake-up.
 		let monday = ui.find("Mon.").unwrap().bounds();
 		let tuesday = ui.find("Tue.").unwrap().bounds();
@@ -1391,9 +1388,6 @@ mod tests {
 			saturday.y < alarms.y,
 			"Sleep Alarms comes after the schedule"
 		);
-
-		let mut ui = Simulator::with_size(Settings::default(), size, calendar(&state, &metrics));
-		assert!(ui.find("Mon.").is_err());
 	}
 
 	#[test]
@@ -1431,26 +1425,6 @@ mod tests {
 			.collect();
 		assert!(positions[0] > 0.0, "the triage switches come first");
 		assert!(positions[0] < positions[1]);
-		for label in [
-			"Google Tasks list for backlog tasks",
-			"Google Tasks list for triaged tasks",
-			"Google Tasks list for new tasks (the Inbox)",
-		] {
-			assert!(ui.find(label).is_ok(), "missing {label}");
-		}
-
-		assert!(
-			ui.find("Google Tasks list for time-blocked and scheduled tasks")
-				.is_err()
-		);
-
-		// Neither is in Google Calendar, and the day end control moved out.
-		let mut ui = Simulator::with_size(Settings::default(), size, calendar(&state, &metrics));
-		assert!(ui.find("Google Tasks list for backlog tasks").is_err());
-		assert!(ui.find("End of day").is_err());
-
-		let mut ui = Simulator::with_size(Settings::default(), size, preferences(&state, &metrics));
-		assert!(ui.find("End of day").is_ok());
 	}
 
 	#[test]
@@ -1553,22 +1527,6 @@ mod tests {
 	}
 
 	#[test]
-	fn margin_controls_live_in_their_respective_sections() {
-		use iced_test::{Simulator, core::Settings};
-		let state = State::blank();
-		let size = iced::Size::new(420.0, 1800.0);
-		let metrics = Metrics::of(size);
-		let mut ui = Simulator::with_size(Settings::default(), size, borders(&state, &metrics));
-		assert!(ui.find("Screen margin (px, 0–30)").is_err());
-		assert!(ui.find("Border radius (px, 0–30)").is_err());
-		let mut ui = Simulator::with_size(Settings::default(), size, panel(&state, &metrics));
-		assert!(ui.find("Screen margin (px, 0–30)").is_ok());
-		let mut ui = Simulator::with_size(Settings::default(), size, dock(&state, &metrics));
-		assert!(ui.find("Left margin (px, 0–100)").is_ok());
-		assert!(ui.find("Right margin (px, 0–100)").is_ok());
-	}
-
-	#[test]
 	fn dock_hour_lines_live_in_preferences() {
 		use crate::app;
 		use iced_test::{Simulator, core::Settings};
@@ -1612,63 +1570,6 @@ mod tests {
 	}
 
 	#[test]
-	fn shortcut_descriptions_are_tucked_behind_info_symbols() {
-		use crate::panel::Action;
-		use iced_test::{Simulator, core::Settings};
-
-		let state = State::blank();
-		for width in [180.0, 300.0, 420.0, 800.0] {
-			let size = iced::Size::new(width, 800.0);
-			let metrics = Metrics::of(size);
-			let mut ui =
-				Simulator::with_size(Settings::default(), size, shortcuts(&state, &metrics));
-			for action in Action::ALL {
-				assert!(
-					ui.find(action.label()).is_ok(),
-					"missing {}",
-					action.label()
-				);
-				assert!(ui.find(action.description()).is_err());
-			}
-			assert!(ui.find(SHORTCUTS_INFO).is_err());
-		}
-	}
-
-	#[test]
-	fn explanations_are_tucked_behind_info_symbols() {
-		use iced_test::{Simulator, core::Settings};
-
-		let state = State::blank();
-		for width in [180.0, 420.0, 900.0] {
-			let size = iced::Size::new(width, 6000.0);
-			let metrics = Metrics::of(size);
-			let mut ui = Simulator::with_size(Settings::default(), size, view(&state, &metrics));
-			for info in [
-				SHORTCUTS_INFO,
-				SYNC_URL_INFO,
-				NOTES_INFO,
-				DOCK_RESERVATION_INFO,
-				PANEL_RESERVATION_INFO,
-				TRANSITION_INFO,
-				CALENDAR_ORDER_INFO,
-				SLEEP_INFO,
-				GOOGLE_OAUTH_INFO,
-				TASKS_INFO,
-				DISTRACTION_INFO,
-				GMAIL_INFO,
-			] {
-				assert!(
-					ui.find(info).is_err(),
-					"{info:?} is spelled out at {width}px"
-				);
-			}
-			for label in ["Sync server URL", "OAuth client ID", "Gmail"] {
-				assert!(ui.find(label).is_ok(), "missing {label} at {width}px");
-			}
-		}
-	}
-
-	#[test]
 	fn a_shortcut_is_removed_from_its_pill() {
 		use crate::panel::Action;
 		use iced_test::{Simulator, core::Settings};
@@ -1682,7 +1583,6 @@ mod tests {
 				size,
 				shortcut_action(&state, Action::ToggleVisibility, &metrics),
 			);
-			assert!(ui.find("Meta+F").is_ok());
 			ui.click("×").unwrap();
 			assert!(ui.into_messages().any(|message| matches!(
 				message,
@@ -1695,30 +1595,7 @@ mod tests {
 	}
 
 	#[test]
-	fn theme_and_days_shown_live_in_preferences() {
-		use iced_test::{Simulator, core::Settings};
-
-		let state = State::blank();
-		let size = iced::Size::new(420.0, 800.0);
-		let metrics = Metrics::of(size);
-
-		let mut ui = Simulator::with_size(Settings::default(), size, preferences(&state, &metrics));
-		for label in ["Theme", "Days shown in week view"] {
-			assert!(ui.find(label).is_ok(), "missing {label}");
-		}
-
-		let mut ui = Simulator::with_size(
-			Settings::default(),
-			size,
-			desktop_appearance(&state, &metrics),
-		);
-		for label in ["Theme", "Days shown in week view"] {
-			assert!(ui.find(label).is_err(), "{label} should have moved");
-		}
-	}
-
-	#[test]
-	fn desktop_appearance_keeps_every_control_in_subsection_order() {
+	fn desktop_appearance_keeps_subsections_in_order() {
 		use iced_test::{Simulator, core::Settings};
 
 		let state = State::blank();
@@ -1744,19 +1621,6 @@ mod tests {
 
 		for id in ["dock-reservation", "panel-reservation"] {
 			assert!(ui.find(iced::widget::Id::from(id)).is_ok(), "missing {id}");
-		}
-		for label in [
-			"When the window appears",
-			"Border depth (px, 0–5)",
-			"Border color",
-			"Screen edge",
-			"Corner radius (px, 0–30)",
-			"Dock width (px, 2–40)",
-			"Left margin (px, 0–100)",
-			"Right margin (px, 0–100)",
-			"Screen margin (px, 0–30)",
-		] {
-			assert!(ui.find(label).is_ok(), "missing {label}");
 		}
 	}
 

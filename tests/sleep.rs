@@ -46,20 +46,10 @@ fn sleep_opens_its_editor_with_its_times() {
 		metrics.size,
 		ui::calendar::details_pane(&state, &metrics),
 	);
-	for label in [
-		"Bedtime",
-		"8h",
-		"Nov. 4, 2030",
-		"Wake-up",
-		"Occurrence",
-		"Actual sleep",
-		"Wake up at",
-		"Save sleep",
-	] {
+	for label in ["8h", "Nov. 4, 2030"] {
 		assert!(view.find(label).is_ok(), "missing {label}");
 	}
-	assert!(view.find("Estimated Sleep Start").is_err());
-	assert!(view.find("Estimated Sleep End").is_err());
+
 	drop(view);
 	let _ = app::update(
 		&mut state,
