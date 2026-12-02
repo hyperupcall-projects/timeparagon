@@ -237,8 +237,6 @@ pub(super) fn SettingsPage() -> Element {
 
 				section { class: "settings-section", aria_label: "Sleep",
 					sleep::SleepSettings { config }
-				}
-				section { class: "settings-section", aria_label: "Sleep Alarms",
 					crate::sleep_alarms::SleepAlarms { config }
 				}
 				section { class: "settings-section", aria_label: "Travel",
@@ -621,7 +619,6 @@ mod tests {
 			"Tasks",
 			"Distraction habits",
 			"Sleep",
-			"Sleep Alarms",
 			"Travel",
 			"AI",
 			"Account integrations",
@@ -631,6 +628,14 @@ mod tests {
 			assert!(position > previous, "{title} out of order in {html}");
 			previous = position;
 		}
+		let sleep_section = &html[html.find("aria-label=\"Sleep\"").unwrap()
+			..html.find("aria-label=\"Travel\"").unwrap()];
+		assert!(
+			sleep_section.contains("sleep-schedule")
+				&& sleep_section.contains("About Sleep Alarms"),
+			"{sleep_section}"
+		);
+		assert!(!sleep_section.contains("class=\"hint\""), "{sleep_section}");
 		for (id, count) in [
 			("settings-time-format", 3),
 			("settings-first-day", 3),

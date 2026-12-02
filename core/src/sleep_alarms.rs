@@ -28,17 +28,17 @@ impl Default for Alarm {
 }
 
 impl Alarm {
+	/// Time relative to wake-up (T), e.g. "T-20m", "T-0" or "T+5m".
+	pub fn timing_label(&self) -> String {
+		match self.offset_minutes {
+			0 => "T-0".to_owned(),
+			minutes if minutes < 0 => format!("T-{}m", minutes.unsigned_abs()),
+			minutes => format!("T+{minutes}m"),
+		}
+	}
+
 	pub fn summary(&self) -> String {
-		let when = match self.offset_minutes {
-			0 => "On wake up".to_owned(),
-			minutes => format!(
-				"{} minute{} {} wake up",
-				minutes.unsigned_abs(),
-				if minutes.unsigned_abs() == 1 { "" } else { "s" },
-				if minutes < 0 { "before" } else { "after" }
-			),
-		};
-		format!("{when}, play {}", self.sound.label())
+		format!("At {}, play {}", self.timing_label(), self.sound.label())
 	}
 }
 
@@ -78,6 +78,21 @@ impl Settings {
 mod tests {
 	use super::*;
 	use crate::{config::Config, settings};
+
+	#[test]
+	fn summary_is_relative_to_wake_up() {
+		let at = |offset_minutes| Alarm {
+			offset_minutes,
+			..Alarm::default()
+		};
+		assert_eq!(at(-20).timing_label(), "T-20m");
+		assert_eq!(at(0).timing_label(), "T-0");
+		assert_eq!(at(5).timing_label(), "T+5m");
+		assert_eq!(
+			at(5).summary(),
+			format!("At T+5m, play {}", Sound::Default.label())
+		);
+	}
 
 	#[test]
 	fn sleep_alarm_rows_preserve_other_alarms_and_concurrent_field_edits() {

@@ -138,6 +138,29 @@ fn stop_alarms() {
 	crate::reminders::broadcast_extras("dev.kofler.timeparagon.sleepalarms.STOP", &[]);
 }
 
+/// Whether Android's ringing file, read at `now` (Unix milliseconds), says a
+/// sleep alarm is still ringing. The file holds when its last alarm ends, so
+/// one left behind by a crash stops counting once that time passes.
+#[cfg(any(target_os = "android", test))]
+fn ringing_at(directory: &Path, now: i64) -> bool {
+	std::fs::read(directory.join("sleep-alarm-ringing.json"))
+		.ok()
+		.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+		.and_then(|state| state["until"].as_i64())
+		.is_some_and(|until| until > now)
+}
+
+/// Whether a sleep alarm, real or a test, is ringing on the phone right now.
+fn is_ringing() -> bool {
+	#[cfg(target_os = "android")]
+	{
+		std::env::var_os("HOME")
+			.is_some_and(|home| ringing_at(Path::new(&home), chrono::Utc::now().timestamp_millis()))
+	}
+	#[cfg(not(target_os = "android"))]
+	false
+}
+
 /// Consume durable native Stop receipts only after the night is saved. Keeping
 /// the receipt on an error lets Android retry with the original timestamp.
 #[cfg(any(target_os = "android", test))]
@@ -251,17 +274,21 @@ fn picked_sounds() -> Result<Option<Settings>, String> {
 	Ok(Some(next))
 }
 
-/// Keep polling while mounted so returning from settings reflects denials too.
-fn use_alarm_device_info() -> Signal<crate::reminders::DeviceInfo> {
-	let mut info = use_signal(|| crate::reminders::device_info().unwrap_or_default());
+/// What Android says about alarm access and sounds. It is asked again while
+/// mounted, quickly at first, so returning from system settings shows what
+/// changed. `None` until the phone has answered, so an old answer never shows.
+fn use_device_info() -> Signal<Option<crate::reminders::DeviceInfo>> {
+	let mut info = use_signal(|| None);
 	use_future(move || async move {
+		let mut wait = std::time::Duration::from_millis(400);
 		loop {
 			crate::reminders::request_device_info();
-			tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+			tokio::time::sleep(wait).await;
+			wait = (wait * 2).min(std::time::Duration::from_secs(2));
 			if let Some(found) = crate::reminders::device_info()
-				&& found != *info.peek()
+				&& info.peek().as_ref() != Some(&found)
 			{
-				info.set(found);
+				info.set(Some(found));
 			}
 		}
 	});
@@ -271,8 +298,8 @@ fn use_alarm_device_info() -> Signal<crate::reminders::DeviceInfo> {
 /// First-run setup's permission step.
 #[component]
 pub fn Permissions() -> Element {
-	let info = use_alarm_device_info();
-	let state = info();
+	let info = use_device_info();
+	let state = info().unwrap_or_default();
 	let ready = alarm_access_ready(&state);
 	rsx! {
 		p { class: "hint", "Allow notifications, Alarms & reminders, and Modes access so sleep alarms can ring with the app closed and the phone asleep. Modes access lets TimeParagon check and adjust Do Not Disturb so your alarms can ring through it. Keep Alarms allowed in every Do Not Disturb or bedtime mode you use." }
@@ -281,12 +308,6 @@ pub fn Permissions() -> Element {
 			if ready { "Check alarm permissions" } else { "Allow sleep alarms" }
 		}
 	}
-}
-
-#[component]
-fn AlarmAccessWarnings() -> Element {
-	let info = use_alarm_device_info();
-	rsx! { AlarmPermissionStatus { state: info() } }
 }
 
 fn alarm_access_ready(state: &crate::reminders::DeviceInfo) -> bool {
@@ -298,23 +319,76 @@ fn alarm_access_ready(state: &crate::reminders::DeviceInfo) -> bool {
 		&& state.alarm_volume_audible == Some(true)
 }
 
+/// What keeps sleep alarms from ringing as expected, each with how to fix it.
+fn access_problems(state: &crate::reminders::DeviceInfo) -> Vec<&'static str> {
+	let mut problems = Vec::new();
+	if state.notifications_enabled == Some(false) {
+		problems.push("Notifications are off. Turn them on in Android’s settings under Apps → TimeParagon → Notifications to see and stop ringing alarms.");
+	}
+	if state.exact_alarms_enabled == Some(false) {
+		problems.push("Alarms & reminders access is off, so alarms will not be scheduled. Allow it in Android’s settings under Apps → Special app access → Alarms & reminders.");
+	}
+	if state.alarm_channel_enabled == Some(false) {
+		problems.push("The Sleep Alarms notification channel is off. Turn it on in TimeParagon’s notification settings in Android.");
+	}
+	if state.alarm_dnd_access != Some(true) {
+		problems.push("Modes access (Do Not Disturb access) is off. Allow it for TimeParagon in Android’s settings under Apps → Special app access so alarms can ring through Do Not Disturb.");
+	}
+	if state.alarm_dnd_allowed == Some(false) {
+		problems.push("Do Not Disturb is configured to silence alarms. Allow Alarms in Android’s Do Not Disturb or Modes settings, including bedtime modes.");
+	}
+	if state.alarm_dnd_access == Some(true) && state.alarm_dnd_allowed.is_none() {
+		problems.push("Android could not confirm whether Do Not Disturb allows alarms. Check its Alarms setting and test an alarm.");
+	}
+	if state.alarm_volume_audible == Some(false) {
+		problems.push("Your phone’s alarm volume is zero. Turn it up in Android’s sound settings to hear sleep alarms.");
+	}
+	problems
+}
+
 #[component]
 fn AlarmPermissionStatus(state: crate::reminders::DeviceInfo) -> Element {
 	let ready = alarm_access_ready(&state);
 	rsx! {
 		if ready { p { class: "setup-ok", role: "status", "Sleep alarm access is enabled. Test an alarm with your usual Do Not Disturb mode on." } }
-		if state.notifications_enabled == Some(false) { p { class: "error-text", "Notifications are off. Allow them to see and stop ringing alarms." } }
-		if state.exact_alarms_enabled == Some(false) { p { class: "error-text", "Alarms & reminders access is off. Sleep alarms will not be scheduled until it is allowed." } }
-		if state.alarm_channel_enabled == Some(false) { p { class: "error-text", "The Sleep Alarms notification channel is off. Enable it in Android notification settings." } }
-		if state.alarm_dnd_access != Some(true) { p { class: "error-text", "Allow Modes access so TimeParagon can let sleep alarms ring through Do Not Disturb." } }
-		if state.alarm_dnd_allowed == Some(false) { p { class: "error-text", "Do Not Disturb is configured to silence alarms. Allow Alarms in Android’s Do Not Disturb or Modes settings, including bedtime modes." } }
-		if state.alarm_dnd_access == Some(true) && state.alarm_dnd_allowed.is_none() { p { class: "error-text", "Android could not confirm whether Do Not Disturb allows alarms. Check its Alarms setting and test an alarm." } }
-		if state.alarm_volume_audible == Some(false) { p { class: "error-text", "Your phone’s alarm volume is zero. Turn it up in Android sound settings to hear sleep alarms." } }
+		for problem in access_problems(&state) {
+			p { key: "{problem}", class: "error-text", "{problem}" }
+		}
 	}
 }
 
+/// Warns, with how to fix it, when sleep alarms may not ring. Nothing shows
+/// once the phone has confirmed everything alarms need.
 #[component]
-pub fn SleepAlarms(mut config: Signal<Config>) -> Element {
+fn AlarmAccessWarning(state: crate::reminders::DeviceInfo) -> Element {
+	let problems = access_problems(&state);
+	if problems.is_empty() {
+		return rsx! {};
+	}
+	rsx! {
+		div { class: "warning-text", role: "status",
+			p { strong { "Sleep alarms may not ring" } }
+			ul {
+				for problem in problems {
+					li { key: "{problem}", "{problem}" }
+				}
+			}
+		}
+	}
+}
+
+/// The Sleep Alarms subsection of Settings.
+#[component]
+pub fn SleepAlarms(config: Signal<Config>) -> Element {
+	let device = use_device_info();
+	rsx! { AlarmSection { config, device: device() } }
+}
+
+#[component]
+fn AlarmSection(
+	mut config: Signal<Config>,
+	device: Option<crate::reminders::DeviceInfo>,
+) -> Element {
 	let mut error = use_signal(|| None::<String>);
 	let mut editing = use_signal(|| None::<u64>);
 	#[cfg(target_os = "android")]
@@ -359,8 +433,13 @@ pub fn SleepAlarms(mut config: Signal<Config>) -> Element {
 		.alarms
 		.into_iter()
 		.find(|alarm| Some(alarm.id) == editing());
+	// Access only matters while an alarm is on to ring.
+	let access = device
+		.clone()
+		.filter(|_| config().sleep_alarms.any_enabled());
 	rsx! {
 		AlarmHeading {}
+		if let Some(state) = access { AlarmAccessWarning { state } }
 		if edited.is_none() {
 			if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
 		}
@@ -394,35 +473,28 @@ pub fn SleepAlarms(mut config: Signal<Config>) -> Element {
 				},
 				on_close: move |_| editing.set(None),
 				error: error(),
+				device,
 				alarm,
 			}
 		}
 	}
 }
 
+const INFO: &str = "Alarm settings sync between devices. Alarms ring on your phone and follow your sleep schedule or current sleep target. Stopping a morning alarm records your wake-up time and cancels later alarms that night. Volume is relative to your phone’s alarm volume. Allow Modes access so alarms can ring through Do Not Disturb, and keep Alarms allowed in every mode you use. Test with that mode on.";
+
 #[component]
 fn AlarmHeading() -> Element {
-	rsx! {
-		div { class: "sleep-alarm-title",
-			h3 { class: "settings-heading", "Sleep Alarms" }
-			details { class: "settings-info",
-				summary { aria_label: "About Sleep Alarms", title: "About Sleep Alarms", "ⓘ" }
-				p {
-					"Alarm settings sync between devices. Alarms ring on your phone and follow your sleep schedule or current sleep target. "
-					"Stopping a morning alarm records your wake-up time and cancels later alarms that night. "
-					"Volume is relative to your phone’s alarm volume. Allow Modes access so alarms can ring through Do Not Disturb, and keep Alarms allowed in every mode you use. Test with that mode on."
-				}
-			}
-		}
-	}
+	rsx! { crate::sleep::InfoTitle { title: "Sleep Alarms", info: INFO, sub: true } }
 }
 
 #[component]
 fn AlarmRow(alarm: Alarm, on_edit: EventHandler<()>) -> Element {
 	let summary = alarm.summary();
+	let timing = alarm.timing_label();
+	let sound = alarm.sound.label();
 	rsx! {
 		div { class: "sleep-alarm-row", "data-enabled": "{alarm.enabled}",
-			span { class: "sleep-alarm-summary", title: "{summary}", "{summary}" }
+			span { class: "sleep-alarm-summary", title: "{summary}", "At " em { "{timing}" } ", play " em { "{sound}" } }
 			if !alarm.enabled { span { class: "sleep-alarm-off", "Off" } }
 			button { class: "btn small", r#type: "button", aria_label: "Edit {summary}", aria_haspopup: "dialog",
 				onclick: move |_| on_edit.call(()), "Edit"
@@ -440,26 +512,20 @@ fn AlarmEditor(
 	on_delete: EventHandler<()>,
 	on_close: EventHandler<()>,
 	error: Option<String>,
+	device: Option<crate::reminders::DeviceInfo>,
 ) -> Element {
-	let mut info = use_signal(|| crate::reminders::device_info().unwrap_or_default());
-	// Device sounds are only needed while editing. Permission requests belong
-	// to adding or enabling an alarm, not to viewing the settings list.
-	use_future(move || async move {
-		crate::reminders::request_device_info();
-		for _ in 0..8 {
-			tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-			if let Some(found) = crate::reminders::device_info() {
-				info.set(found);
-			}
-		}
-	});
 	let id = alarm.id;
 	let direction = alarm.offset_minutes.signum();
 	let mut choices = Sound::builtin_choices();
-	choices.extend(info().alarm_sounds.into_iter().map(|sound| Sound::Device {
-		name: sound.name,
-		uri: sound.uri,
-	}));
+	choices.extend(
+		device
+			.iter()
+			.flat_map(|device| &device.alarm_sounds)
+			.map(|sound| Sound::Device {
+				name: sound.name.clone(),
+				uri: sound.uri.clone(),
+			}),
+	);
 	if !choices.contains(&alarm.sound) {
 		choices.push(alarm.sound.clone());
 	}
@@ -536,12 +602,8 @@ fn AlarmEditor(
 							} },
 						}
 					}
-					div { class: "state-actions",
-						button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| test_alarm(id), "Test alarm" }
-						button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| stop_alarms(), "Stop ringing" }
-						button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"), onclick: move |_| request_permission(), "Check alarm access" }
-					}
-					if cfg!(target_os = "android") { AlarmAccessWarnings {} }
+					TestAlarm { id }
+					if let Some(state) = device { AlarmAccessWarning { state } }
 				}
 				div { class: "editor-footer",
 					button { class: "btn danger", r#type: "button", onclick: move |_| on_delete.call(()), "Delete" }
@@ -552,15 +614,116 @@ fn AlarmEditor(
 	}
 }
 
+/// How long a press holds while Android has not yet confirmed it.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Whether a press stops being shown ahead of Android: once Android agrees, or
+/// when it has not within [`SETTLE`], as when the test never started.
+fn press_settled(wanted: bool, since: std::time::Instant, ringing: bool) -> bool {
+	wanted == ringing || since.elapsed() > SETTLE
+}
+
+/// Tests the alarm, then stops it. The button follows what Android reports, so
+/// it also reads "Stop ringing" when the test ends by itself or a real alarm
+/// rings, and it shows each press at once until Android confirms it.
+#[component]
+fn TestAlarm(id: u64) -> Element {
+	let mut reported = use_signal(is_ringing);
+	let mut expected = use_signal(|| None::<(bool, std::time::Instant)>);
+	use_future(move || async move {
+		loop {
+			let ringing = is_ringing();
+			if *reported.peek() != ringing {
+				reported.set(ringing);
+			}
+			let settled = (*expected.peek())
+				.is_some_and(|(wanted, since)| press_settled(wanted, since, ringing));
+			if settled {
+				expected.set(None);
+			}
+			tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+		}
+	});
+	let ringing = expected().map_or(reported(), |(want, _)| want);
+	rsx! {
+		button {
+			class: if ringing { "btn primary" } else { "btn" },
+			r#type: "button",
+			disabled: !cfg!(target_os = "android"),
+			onclick: move |_| {
+				if ringing { stop_alarms() } else { test_alarm(id) }
+				expected.set(Some((!ringing, std::time::Instant::now())));
+			},
+			if ringing { "Stop ringing" } else { "Test alarm" }
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 	use chrono::{Duration, NaiveDate};
+	use dioxus::core::{AttributeValue, ElementId, Mutation, Mutations};
+	use dioxus::html::{
+		PlatformEventData, SerializedHtmlEventConverter, SerializedMouseData, set_event_converter,
+	};
+	use std::{any::Any, rc::Rc};
 	use timeparagon_core::calendar::{self, Details, Event};
 
-	#[test]
-	fn alarm_access_requires_confirmed_dnd_policy_and_audible_volume() {
-		let ready: crate::reminders::DeviceInfo = serde_json::from_value(serde_json::json!({
+	/// Components with background futures sleep on Tokio, so tests render inside it.
+	fn runtime() -> tokio::runtime::Runtime {
+		tokio::runtime::Builder::new_current_thread()
+			.enable_time()
+			.build()
+			.unwrap()
+	}
+
+	fn listener(edits: &Mutations, name: &str, index: usize) -> ElementId {
+		edits
+			.edits
+			.iter()
+			.filter_map(|edit| match edit {
+				Mutation::NewEventListener { name: found, id } if found == name => Some(*id),
+				_ => None,
+			})
+			.nth(index)
+			.unwrap()
+	}
+
+	fn labelled(edits: &Mutations, label: &str) -> ElementId {
+		edits
+			.edits
+			.iter()
+			.find_map(|edit| match edit {
+				Mutation::SetAttribute {
+					name: "aria-label",
+					value: AttributeValue::Text(found),
+					id,
+					..
+				} if found == label => Some(*id),
+				_ => None,
+			})
+			.unwrap()
+	}
+
+	fn dispatch(dom: &VirtualDom, name: &str, id: ElementId, data: impl Any) {
+		let data = Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>;
+		dom.runtime()
+			.handle_event(name, dioxus::core::Event::new(data, true), id);
+	}
+
+	/// With `TIMEPARAGON_SLEEP_ALARM_PREVIEW` set, keeps the page to look at.
+	fn save_preview(name: &str, html: &str) {
+		if let Ok(directory) = std::env::var("TIMEPARAGON_SLEEP_ALARM_PREVIEW") {
+			std::fs::write(Path::new(&directory).join(name), format!(
+				"<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{}</style>{html}",
+				crate::style::STYLESHEET.as_str()
+			)).unwrap();
+		}
+	}
+
+	fn ready_device() -> crate::reminders::DeviceInfo {
+		serde_json::from_value(serde_json::json!({
 			"notifications_enabled": true,
 			"exact_alarms_enabled": true,
 			"alarm_channel_enabled": true,
@@ -568,7 +731,12 @@ mod tests {
 			"alarm_dnd_allowed": true,
 			"alarm_volume_audible": true,
 		}))
-		.unwrap();
+		.unwrap()
+	}
+
+	#[test]
+	fn alarm_access_requires_confirmed_dnd_policy_and_audible_volume() {
+		let ready = ready_device();
 		assert!(alarm_access_ready(&ready));
 		let render = |state| dioxus_ssr::render_element(rsx! { AlarmPermissionStatus { state } });
 		assert!(render(ready.clone()).contains("Sleep alarm access is enabled"));
@@ -607,18 +775,135 @@ mod tests {
 	}
 
 	#[test]
+	fn settings_warn_under_the_heading_only_while_an_enabled_alarm_lacks_access() {
+		#[component]
+		fn Section(enabled: bool, device: Option<crate::reminders::DeviceInfo>) -> Element {
+			let config = use_signal(|| {
+				let mut config = Config::default();
+				config.sleep_alarms.alarms.push(Alarm {
+					enabled,
+					..Alarm::default()
+				});
+				config
+			});
+			rsx! { AlarmSection { config, device } }
+		}
+		let render =
+			|enabled, device| dioxus_ssr::render_element(rsx! { Section { enabled, device } });
+		let mut blocked = ready_device();
+		blocked.alarm_dnd_access = Some(false);
+		blocked.alarm_volume_audible = Some(false);
+		let html = render(true, Some(blocked.clone()));
+		save_preview("list-warning.html", &html);
+		let heading = html.find("About Sleep Alarms").unwrap();
+		let warning = html.find("Sleep alarms may not ring").unwrap();
+		assert!(
+			heading < warning && warning < html.find("sleep-alarm-list").unwrap(),
+			"{html}"
+		);
+		// Each problem says how to fix it.
+		assert!(html.contains(
+			"Allow it for TimeParagon in Android’s settings under Apps → Special app access"
+		));
+		assert!(html.contains("Turn it up in Android’s sound settings"));
+		assert!(!html.contains("Check alarm access"));
+		for quiet in [
+			render(false, Some(blocked)),
+			render(true, Some(ready_device())),
+			render(true, None),
+		] {
+			assert!(!quiet.contains("may not ring"), "{quiet}");
+		}
+	}
+
+	#[test]
+	fn the_editor_warns_too_when_the_phone_reports_a_problem() {
+		#[component]
+		fn Editor(device: Option<crate::reminders::DeviceInfo>) -> Element {
+			rsx! {
+				AlarmEditor {
+					alarm: Alarm::default(),
+					error: None,
+					device,
+					on_change: |_| {},
+					on_close: |_| {},
+					on_delete: |_| {},
+				}
+			}
+		}
+		let runtime = runtime();
+		let _runtime = runtime.enter();
+		let mut muted = ready_device();
+		muted.alarm_volume_audible = Some(false);
+		let editor = |device| dioxus_ssr::render_element(rsx! { Editor { device } });
+		let html = editor(Some(muted));
+		save_preview("editor-warning.html", &html);
+		assert!(html.contains("Sleep alarms may not ring"));
+		assert!(!editor(Some(ready_device())).contains("may not ring"));
+	}
+
+	#[test]
+	fn test_alarm_turns_primary_as_stop_ringing_and_back() {
+		let runtime = runtime();
+		let _runtime = runtime.enter();
+		set_event_converter(Box::new(SerializedHtmlEventConverter));
+		fn button() -> Element {
+			rsx! { TestAlarm { id: 1 } }
+		}
+		let mut dom = VirtualDom::new(button);
+		let mounted = dom.rebuild_to_vec();
+		let press = listener(&mounted, "click", 0);
+		let html = dioxus_ssr::render(&dom);
+		assert!(
+			html.contains("class=\"btn\"") && html.contains("Test alarm"),
+			"{html}"
+		);
+		for (label, primary) in [("Stop ringing", true), ("Test alarm", false)] {
+			dispatch(&dom, "click", press, SerializedMouseData::default());
+			dom.render_immediate_to_vec();
+			let html = dioxus_ssr::render(&dom);
+			assert!(html.contains(label), "{label} missing from {html}");
+			assert_eq!(html.contains("btn primary"), primary, "{html}");
+		}
+	}
+
+	#[test]
+	fn a_press_holds_only_until_android_agrees_or_fails_to() {
+		let now = std::time::Instant::now();
+		let long_ago = now - SETTLE - std::time::Duration::from_secs(1);
+		assert!(!press_settled(true, now, false), "starting takes a moment");
+		assert!(press_settled(true, now, true), "the test is ringing");
+		assert!(!press_settled(false, now, true), "stopping takes a moment");
+		assert!(press_settled(false, now, false), "the test has stopped");
+		assert!(
+			press_settled(true, long_ago, false),
+			"the test never started"
+		);
+		assert!(
+			press_settled(false, long_ago, true),
+			"the stop never arrived"
+		);
+	}
+
+	#[test]
+	fn ringing_is_read_from_android_and_a_stale_file_expires() {
+		let directory = tempfile::tempdir().unwrap();
+		let file = directory.path().join("sleep-alarm-ringing.json");
+		assert!(!ringing_at(directory.path(), 1_000), "no file, no alarm");
+		std::fs::write(&file, r#"{"until": 10000}"#).unwrap();
+		assert!(ringing_at(directory.path(), 9_999));
+		assert!(
+			!ringing_at(directory.path(), 10_000),
+			"left behind by a crash"
+		);
+		std::fs::write(&file, "not json").unwrap();
+		assert!(!ringing_at(directory.path(), 1_000));
+	}
+
+	#[test]
 	fn settings_stays_compact_and_edits_update_the_summary_through_the_popup() {
-		use dioxus::core::{AttributeValue, ElementId, Mutation, Mutations};
-		use dioxus::html::{
-			Code, Location, Modifiers, PlatformEventData, SerializedFormData,
-			SerializedHtmlEventConverter, SerializedKeyboardData, SerializedMouseData,
-			set_event_converter,
-		};
-		use std::{any::Any, rc::Rc};
-		let runtime = tokio::runtime::Builder::new_current_thread()
-			.enable_time()
-			.build()
-			.unwrap();
+		use dioxus::html::{Code, Location, Modifiers, SerializedFormData, SerializedKeyboardData};
+		let runtime = runtime();
 		let _runtime = runtime.enter();
 
 		fn settings() -> Element {
@@ -662,53 +947,14 @@ mod tests {
 				}
 			}
 		}
-		fn listener(edits: &Mutations, name: &str, index: usize) -> ElementId {
-			edits
-				.edits
-				.iter()
-				.filter_map(|edit| match edit {
-					Mutation::NewEventListener { name: found, id } if found == name => Some(*id),
-					_ => None,
-				})
-				.nth(index)
-				.unwrap()
-		}
-		fn labelled(edits: &Mutations, label: &str) -> ElementId {
-			edits
-				.edits
-				.iter()
-				.find_map(|edit| match edit {
-					Mutation::SetAttribute {
-						name: "aria-label",
-						value: AttributeValue::Text(found),
-						id,
-						..
-					} if found == label => Some(*id),
-					_ => None,
-				})
-				.unwrap()
-		}
-		fn dispatch(dom: &VirtualDom, name: &str, id: ElementId, data: impl Any) {
-			let data = Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>;
-			dom.runtime()
-				.handle_event(name, dioxus::core::Event::new(data, true), id);
-		}
-		fn save_preview(name: &str, html: &str) {
-			if let Ok(directory) = std::env::var("TIMEPARAGON_SLEEP_ALARM_PREVIEW") {
-				std::fs::write(Path::new(&directory).join(name), format!(
-					"<!doctype html><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>{}</style>{html}",
-					crate::style::STYLESHEET.as_str()
-				)).unwrap();
-			}
-		}
 		set_event_converter(Box::new(SerializedHtmlEventConverter));
 		let mut dom = VirtualDom::new(preview);
 		let rows = dom.rebuild_to_vec();
 		let html = dioxus_ssr::render(&dom);
 		for summary in [
-			"20 minutes before wake up, play Morning",
-			"On wake up, play Mobile device default",
-			"10 minutes after wake up, play Mobile device default",
+			"At <em>T-20m</em>, play <em>Morning</em>",
+			"At <em>T-0</em>, play <em>Mobile device default</em>",
+			"At <em>T+10m</em>, play <em>Mobile device default</em>",
 		] {
 			assert!(html.contains(summary), "{html}");
 		}
@@ -718,7 +964,7 @@ mod tests {
 		dispatch(
 			&dom,
 			"click",
-			labelled(&rows, "Edit 20 minutes before wake up, play Morning"),
+			labelled(&rows, "Edit At T-20m, play Morning"),
 			SerializedMouseData::default(),
 		);
 		let editor = dom.render_immediate_to_vec();
@@ -730,11 +976,15 @@ mod tests {
 			"Choose audio file…",
 			"Volume · 25%",
 			"Test alarm",
-			"Stop ringing",
 			"Delete",
 			"Done",
 		] {
 			assert!(html.contains(control), "{control} missing from {html}");
+		}
+		// One button tests and stops; access is checked without a button, and
+		// nothing warns while the phone has not reported a problem.
+		for gone in ["Stop ringing", "Check alarm access", "may not ring"] {
+			assert!(!html.contains(gone), "{gone} should not show: {html}");
 		}
 		save_preview("editor.html", &html);
 		// Direction and volume changes must update the saved row immediately.
@@ -753,7 +1003,7 @@ mod tests {
 		);
 		dom.render_immediate_to_vec();
 		let html = dioxus_ssr::render(&dom);
-		assert!(html.contains("20 minutes after wake up, play Morning"));
+		assert!(html.contains("At <em>T+20m</em>, play <em>Morning</em>"));
 		assert!(html.contains("Volume · 75%"));
 		// Escape keeps the edit and returns to the compact list.
 		dispatch(
@@ -772,7 +1022,7 @@ mod tests {
 		dom.render_immediate_to_vec();
 		let html = dioxus_ssr::render(&dom);
 		assert!(!html.contains("role=\"dialog\""));
-		assert!(html.contains("20 minutes after wake up, play Morning"));
+		assert!(html.contains("At <em>T+20m</em>, play <em>Morning</em>"));
 	}
 
 	#[test]

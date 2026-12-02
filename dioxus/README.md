@@ -63,7 +63,7 @@ with editors and other tools opening in sheets:
   times for 6 to 9 hours and the target, and **Wake up**. Android also shows an ongoing
   notification with a running clock, replaced by how long you slept once it is
   finished.
-- **Settings → Sleep Alarms**, below Sleep and above Travel: multiple wake-up
+- **Settings → Sleep → Sleep Alarms**, below the weekly schedule: multiple wake-up
   alarms with settings shared with the desktop and ringing on the phone. Each
   can ring before/on/after wake-up, with a device alarm tone or audio file and
   its own volume. Setup offers the required notification/exact-alarm

@@ -173,7 +173,7 @@ Reminder settings are under **Settings → Reminders**.
 
 **Sleep alarm access** on this page offers notification and exact-alarm access
 for ringing wake-up alarms. Press **Allow sleep alarms** and accept the Android
-prompts. Adding or re-enabling an alarm under **Settings → Sleep Alarms**
+prompts. Adding or re-enabling an alarm under **Settings → Sleep → Sleep Alarms**
 automatically requests any missing access. See [Sleep Alarms](sleep-alarms.md)
 for sounds, per-alarm volumes, background delivery and the custom alarm-screen
 investigation.

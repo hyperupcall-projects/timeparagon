@@ -1043,6 +1043,29 @@ textarea {
     border-radius: var(--radius-control);
 }
 
+/* The same block for something that may go wrong, not something that did. */
+.warning-text {
+    padding: 8px 10px;
+    font-size: 13px;
+    color: var(--on-warning-soft);
+    background: var(--warning-soft);
+    border: 1px solid var(--warning);
+    border-radius: var(--radius-control);
+}
+
+.warning-text p {
+    margin: 0;
+}
+
+.warning-text ul {
+    margin: 4px 0 0;
+    padding-left: 18px;
+}
+
+.warning-text li + li {
+    margin-top: 4px;
+}
+
 .state-actions {
     display: flex;
     flex-wrap: wrap;
@@ -4582,30 +4605,24 @@ textarea {
 .sleep-schedule {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 6px;
 }
 
 .sleep-day {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.sleep-day-name {
-    font-weight: 700;
-}
-
-.sleep-day-times {
-    display: flex;
+    align-items: center;
     gap: 8px;
 }
 
-.sleep-time {
+.sleep-day-name {
+    flex: none;
+    width: 3em;
+    font-weight: 700;
+}
+
+.sleep-day .client-input {
     flex: 1;
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
 }
 
 /* -------------------------------------------------------------------- setup */
@@ -5030,7 +5047,7 @@ textarea {
     overflow-wrap: anywhere;
 }
 
-.sleep-alarm-title {
+.settings-title {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -5061,14 +5078,13 @@ textarea {
 .sleep-alarm-off { color: var(--muted); }
 .sleep-alarm-off { font-size: 12px; }
 .sleep-alarm-row .btn { flex: none; }
-.sleep-alarm-actions,
-.sleep-alarm-editor .state-actions { margin-top: 0; }
+.sleep-alarm-actions { margin-top: 0; }
 .sleep-alarm-editor { width: min(420px, 100%); }
 .sleep-alarm-editor .editor-footer { flex-direction: row; justify-content: space-between; }
 .sleep-alarm-timing { display: flex; gap: 10px; }
 .sleep-alarm-timing select { flex: 1; min-width: 0; }
 .sleep-alarm-timing input { width: 90px; }
-.sleep-alarm-editor input[type="range"] { width: 100%; min-height: 32px; }
+.sleep-alarm-editor input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent); }
 
 .reminder-alarm-row {
     display: flex;

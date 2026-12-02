@@ -371,7 +371,28 @@ fn save_schedule(settings: &CalendarSettings) -> Result<(), String> {
 		.map_err(|error| format!("Could not save the sleep schedule: {error}"))
 }
 
-/// The Sleep section of Settings: bedtime and wake-up for each weekday's night.
+const SLEEP_INFO: &str = "Each row is the night ending on that weekday. Bedtimes later than wake-up are on the preceding evening. Changes apply from today through four weeks ahead.";
+
+/// A settings heading (or subheading) with its explanation behind an ⓘ.
+#[component]
+pub fn InfoTitle(title: &'static str, info: &'static str, #[props(default)] sub: bool) -> Element {
+	rsx! {
+		div { class: "settings-title",
+			if sub {
+				h4 { class: "settings-subheading", "{title}" }
+			} else {
+				h3 { class: "settings-heading", "{title}" }
+			}
+			details { class: "settings-info",
+				summary { aria_label: "About {title}", title: "About {title}", "ⓘ" }
+				p { "{info}" }
+			}
+		}
+	}
+}
+
+/// The schedule in the Sleep section of Settings: one line per night, as
+/// "Mon [bedtime] to [wake-up]".
 #[component]
 pub fn SleepSettings(config: Signal<Config>) -> Element {
 	let mut error = use_signal(|| None::<String>);
@@ -380,47 +401,41 @@ pub fn SleepSettings(config: Signal<Config>) -> Element {
 		.first_day_of_week
 		.weekdays()
 		.into_iter()
-		.map(|weekday| {
+		.zip(settings.first_day_of_week.short_labels())
+		.map(|(weekday, short)| {
 			let times = settings.sleep_schedule[weekday.num_days_from_monday() as usize];
 			let bedtime = times.bedtime.format("%H:%M").to_string();
 			let wakeup = times.wakeup.format("%H:%M").to_string();
 			let field = move |label: &'static str, is_bedtime: bool, value: String| {
 				rsx! {
-					label { class: "sleep-time",
-						span { class: "editor-label", "{label}" }
-						input {
-							class: "client-input",
-							r#type: "time",
-							aria_label: "{weekday} {label}",
-							value: "{value}",
-							onchange: move |event: FormEvent| {
-								match save_weekday(weekday, is_bedtime, &event.value()) {
-									Ok(saved) => {
-										config.set(saved);
-										error.set(None);
-									}
-									Err(message) => error.set(Some(message)),
+					input {
+						class: "client-input",
+						r#type: "time",
+						aria_label: "{weekday_name(weekday)} {label}",
+						value: "{value}",
+						onchange: move |event: FormEvent| {
+							match save_weekday(weekday, is_bedtime, &event.value()) {
+								Ok(saved) => {
+									config.set(saved);
+									error.set(None);
 								}
-							},
-						}
+								Err(message) => error.set(Some(message)),
+							}
+						},
 					}
 				}
 			};
 			rsx! {
 				div { key: "{weekday}", class: "sleep-day",
-					span { class: "sleep-day-name", "{weekday_name(weekday)}" }
-					div { class: "sleep-day-times",
-						{field("Bedtime", true, bedtime)}
-						{field("Wake-up", false, wakeup)}
-					}
+					span { class: "sleep-day-name", "{short}" }
+					{field("Bedtime", true, bedtime)}
+					span { "to" }
+					{field("Wake-up", false, wakeup)}
 				}
 			}
 		});
 	rsx! {
-		h3 { class: "settings-heading", "Sleep" }
-		p { class: "hint",
-			"Each row is the night ending on that weekday. Bedtimes later than wake-up are on the preceding evening. Changes apply from today through four weeks ahead."
-		}
+		InfoTitle { title: "Sleep", info: SLEEP_INFO }
 		if let Some(message) = error() {
 			p { class: "error-text", "{message}" }
 		}

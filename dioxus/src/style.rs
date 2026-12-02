@@ -31,7 +31,7 @@ fn scheme_variables(scheme: Scheme) -> String {
 	let palette = scheme.extended();
 	let dark = palette.is_dark;
 	let [gear_top, gear_bottom] = look::settings_gear::colors(dark);
-	let colors: [(&str, Color); 29] = [
+	let colors: [(&str, Color); 30] = [
 		("bg", palette.background.base.color),
 		("text", palette.background.base.text),
 		("card", palette.background.weakest.color),
@@ -87,6 +87,7 @@ fn scheme_variables(scheme: Scheme) -> String {
 		("danger-soft", palette.danger.weak.color),
 		("on-danger-soft", palette.danger.weak.text),
 		("success", palette.success.base.color),
+		("warning", palette.warning.base.color),
 		("warning-soft", palette.warning.weak.color),
 		("on-warning-soft", palette.warning.weak.text),
 		("settings-gear-top", gear_top),

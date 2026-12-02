@@ -1,6 +1,8 @@
 //! Shared phone alarm settings in the desktop settings page.
 
-use iced::widget::{Space, button, column, container, mouse_area, row, stack, text};
+use iced::widget::{
+	Space, button, column, container, mouse_area, rich_text, row, span, stack, text,
+};
 use iced::{Center, Element, Fill};
 use timeparagon_core::reminders::Sound;
 
@@ -18,15 +20,26 @@ fn msg(action: Action) -> Message {
 
 pub fn settings_section<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let mut body = column![].spacing(metrics.spacing);
+	let italic = iced::Font {
+		style: iced::font::Style::Italic,
+		..iced::Font::DEFAULT
+	};
 	for alarm in &state.config.sleep_alarms.alarms {
 		let id = alarm.id;
-		let mut summary = alarm.summary();
+		let mut spans = vec![
+			span("At "),
+			span(alarm.timing_label()).font(italic),
+			span(", play "),
+			span(alarm.sound.label()).font(italic),
+		];
 		if !alarm.enabled {
-			summary.push_str(" · Off");
+			spans.push(span(" · Off"));
 		}
 		body = body.push(
 			row![
-				text(summary).size(metrics.label()).width(Fill),
+				rich_text::<(), _, _, _>(spans)
+					.size(metrics.label())
+					.width(Fill),
 				button(text("Edit").size(metrics.label()))
 					.style(super::controls::secondary)
 					.on_press(msg(Action::Edit(id))),

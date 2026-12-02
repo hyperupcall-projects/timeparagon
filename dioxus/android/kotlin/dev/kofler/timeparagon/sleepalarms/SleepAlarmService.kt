@@ -18,6 +18,7 @@ import android.os.PowerManager
 import android.util.Log
 import dev.kofler.timeparagon.R
 import org.json.JSONObject
+import java.io.File
 
 /** Per-player gain leaves the device's global alarm volume unchanged. */
 class SleepAlarmService : Service() {
@@ -75,17 +76,35 @@ class SleepAlarmService : Service() {
             val duration = if (intent.getBooleanExtra("test", false)) 10_000L else 10 * 60_000L
             val deadline = android.os.SystemClock.uptimeMillis() + duration
             deadlines[id] = deadline
+            publishRinging()
             wakeLock?.let { if (it.isHeld) it.release(); it.acquire(10 * 60_000L) }
             handler.postDelayed({
                 if (deadlines[id] == deadline) {
                     deadlines.remove(id)
                     ringing.finish(id)
                     players.remove(id)?.release()
+                    publishRinging()
                     if (deadlines.isEmpty()) stopSelf()
                 }
             }, duration)
         } else { stopSelf() }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Tells the app, through a file, until when something is ringing, so its
+     * Test and Stop button follows the real state. A service that dies leaves
+     * only a time that passes, never a stuck "ringing".
+     */
+    private fun publishRinging() {
+        val until = deadlines.values.maxOrNull()
+        if (until == null) { clearRinging(this); return }
+        val at = System.currentTimeMillis() + (until - android.os.SystemClock.uptimeMillis())
+        runCatching {
+            val temporary = File(filesDir, "$RINGING.tmp")
+            temporary.writeText(JSONObject().put("until", at).toString())
+            temporary.renameTo(File(filesDir, RINGING))
+        }.onFailure { Log.w("SleepAlarms", "Could not publish the ringing state", it) }
     }
 
     private fun stopAndRecord() {
@@ -135,6 +154,7 @@ class SleepAlarmService : Service() {
         handler.removeCallbacksAndMessages(null)
         ringing.stop()
         deadlines.clear()
+        clearRinging(this)
         players.values.forEach { it.release() }; players.clear()
         wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null
         if (Build.VERSION.SDK_INT >= 26) focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
@@ -144,14 +164,17 @@ class SleepAlarmService : Service() {
 
     companion object {
         const val STOP = "dev.kofler.timeparagon.sleepalarms.STOP"
+        const val RINGING = "sleep-alarm-ringing.json"
         @Volatile private var current: SleepAlarmService? = null
+
+        fun clearRinging(context: android.content.Context) { File(context.filesDir, RINGING).delete() }
 
         fun stop(context: android.content.Context) {
             val service = current
             if (service != null) {
                 service.handler.post { service.stopAndRecord() }
             }
-            else context.stopService(Intent(context, SleepAlarmService::class.java))
+            else { context.stopService(Intent(context, SleepAlarmService::class.java)); clearRinging(context) }
         }
     }
 }
