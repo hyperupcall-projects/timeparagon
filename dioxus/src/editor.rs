@@ -1071,7 +1071,7 @@ fn EventEditor(
 		}
 		let context = save_context.clone();
 		let staged = current.notes.clone();
-		let placed = current.place.is_some();
+		let config_changed = current.place.is_some() || current.hidden_today.is_some();
 		let target = crate::notes::target_with(&source, &context.settings, habits);
 		busy.set(true);
 		error.set(None);
@@ -1088,7 +1088,7 @@ fn EventEditor(
 						library.write().apply_staged(&staged, &target, scope.into());
 						store.touched();
 					}
-					if placed {
+					if config_changed {
 						on_config.call(day::load_config());
 					}
 					on_saved.call(());
@@ -1584,6 +1584,17 @@ fn EventEditor(
 					options: values.options.clone(),
 					busy: is_busy || assigned,
 					on_action: move |action| draft.write().options.update(action),
+				}
+				if event.id != crate::habits::NEW_HABIT_ID {
+					Field { label: "Hidden",
+						ReminderDefault {
+							label: "Hide from day view",
+							help: calendar::hidden::HELP,
+							checked: values.hidden_today.unwrap_or_else(|| context.settings.event_hidden(&event)),
+							busy: is_busy,
+							on_toggle: move |hidden| draft.write().hidden_today = Some(hidden),
+						}
+					}
 				}
 			}
 		}
@@ -2356,10 +2367,22 @@ fn AssignedRow(
 // ---------------------------------------------------------- shared controls
 
 #[component]
-fn Field(label: String, children: Element) -> Element {
+fn Field(
+	label: String,
+	#[props(default)] help: Option<&'static str>,
+	children: Element,
+) -> Element {
 	rsx! {
 		div { class: "editor-field",
-			span { class: "editor-label", "{label}" }
+			div { class: "editor-label",
+				"{label}"
+				if let Some(help) = help {
+					details { class: "editor-reminder-info",
+						summary { aria_label: "About {label}", title: help, "ⓘ" }
+						p { "{help}" }
+					}
+				}
+			}
 			{children}
 		}
 	}
@@ -2843,7 +2866,7 @@ fn PresenceEditor(
 
 	rsx! {
 		div { class: "editor-presence",
-			Field { label: "Availability",
+			Field { label: "Availability", help: calendar::event_options::AVAILABILITY_HELP,
 				select {
 					class: "client-input",
 					aria_label: "Availability",
@@ -2857,7 +2880,7 @@ fn PresenceEditor(
 					}
 				}
 			}
-			Field { label: "Visibility",
+			Field { label: "Visibility", help: calendar::event_options::VISIBILITY_HELP,
 				select {
 					class: "client-input",
 					aria_label: "Visibility",
@@ -3224,13 +3247,15 @@ mod tests {
 			"Enable default calendar reminder",
 			"Enable default category reminder",
 			"Add notification",
+			"Hidden",
+			"Hide from day view",
 		]
 		.into_iter()
 		.map(|label| other.find(label).unwrap())
 		.collect();
 		assert!(fields.windows(2).all(|pair| pair[0] < pair[1]));
-		assert_eq!(other.matches("role=\"switch\"").count(), 2);
-		assert_eq!(other.matches("class=\"editor-reminder-info\"").count(), 2);
+		assert_eq!(other.matches("role=\"switch\"").count(), 3);
+		assert_eq!(other.matches("class=\"editor-reminder-info\"").count(), 5);
 		// Every section but Other has its icon.
 		assert_eq!(html.matches("class=\"section-icon\"").count(), 4);
 		assert!(!other.contains("section-icon"));

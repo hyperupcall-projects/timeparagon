@@ -16,12 +16,15 @@ with editors and other tools opening in sheets:
 - Pinch with two fingers on the timed grid to zoom in or out, in Do, Day or
   Multi-day. The time under your fingers stays in place. Zoom changes the
   spacing between hours and is kept when switching days or views until the app
-  closes; text and controls keep their normal size. **View → Calendars → Zoom**
+  closes; text and controls keep their normal size. **View → Other → Zoom**
   also offers **Zoom in**, **Reset zoom** and **Zoom out**.
 - Adding tasks (with the desktop's quick-add keywords), events and time blocks.
 - Notes, with Markdown, colors and connections, kept as Markdown files in the
   notes directory chosen on each device.
 - Search and filters for the day.
+- In an event’s **Other → Hidden** section, save **Hide from day view** to hide
+  it from every calendar view until local midnight. **View → Other** lists all
+  events hidden today, with **Unhide** buttons.
 - **Do**, **Plan** (Day, Multi-day, Month or Schedule), **Tasks**
   with its **Unfinished**, **Inbox**, **Today** and **Backlog** lists,
   **More** and **Settings**.
@@ -252,7 +255,7 @@ scopes does not revoke existing tokens.
 ### Layout
 
 **Do** shows the day's calendar,
-with the day picker, **View** (the Calendars and Filter tabs) and **Actions**
+with the day picker, **View** (the Calendars, Filter and Other tabs) and **Actions**
 (Sync now) at the left; the picker's ● goes back to today. **Filter** follows
 the desktop's Search filters, Event filters and Detail filter sections,
 including **Show details by visibility**, which draws non-public entries as

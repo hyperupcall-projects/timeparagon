@@ -334,6 +334,7 @@ enum Page {
 enum ViewTab {
 	Calendars,
 	Filter,
+	Other,
 }
 
 /// Chooses what Plan plans, as the desktop's Plan button and menu do.

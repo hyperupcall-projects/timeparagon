@@ -17,6 +17,15 @@ fn edited_event(state: &State) -> Option<&calendar::Event> {
 
 pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Message> {
 	match message {
+		EventEditMessage::EventEditHiddenToggled(hidden) => {
+			if let Some(draft) = &mut state.calendar.edit_draft
+				&& !draft.loading
+				&& !draft.saving
+			{
+				draft.hidden_today = Some(hidden);
+			}
+			Task::none()
+		}
 		EventEditMessage::ColorChanged(value) => {
 			if let Some(draft) = &mut state.calendar.edit_draft
 				&& !draft.saving
@@ -334,6 +343,29 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			Task::none()
 		}
 		EventEditMessage::EventEditSaved(Ok(saved)) => {
+			let hidden = state
+				.calendar
+				.edit_draft
+				.as_ref()
+				.filter(|draft| draft.saving)
+				.and_then(|draft| {
+					Some((
+						state.calendar.event(&draft.id)?.clone(),
+						draft.clone(),
+						draft.hidden_today?,
+					))
+				});
+			let mut visibility = Task::none();
+			let close_hidden = hidden.as_ref().is_some_and(|(_, _, hide)| *hide);
+			if let Some((mut event, draft, hide)) = hidden {
+				state.config.calendar.set_event_hidden(&event, false);
+				event.calendar_id = draft.calendar_id;
+				event.title = draft.title;
+				event.start = draft.start;
+				event.all_day = draft.all_day;
+				state.config.calendar.set_event_hidden(&event, hide);
+				visibility = queue_save(state);
+			}
 			// Only the draft still marked as saving is the one Google just
 			// wrote; another event may have been opened in the meantime.
 			let mut moved = None;
@@ -345,6 +377,7 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 					draft.place = None;
 					draft.habit_changed = false;
 					draft.habit_id = None;
+					draft.hidden_today = None;
 				}
 				draft.editing_title = false;
 				draft.saving = false;
@@ -355,15 +388,23 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 					open_zoom_setup(state, &saved.link);
 				}
 			}
+			if close_hidden {
+				visibility = Task::batch([
+					visibility,
+					crate::timeblocking::close(state),
+					dispatch(state, Message::Event(EventMessage::EventClosed)),
+				]);
+			}
 			// Keep the inline draft as the user left it until the calendar
 			// sync brings the saved event back, so fields do not flicker.
 			if state.screen == Screen::Habits {
 				Task::batch([
+					visibility,
 					Task::done(Message::Habits(crate::habits::Action::Refresh)),
 					refresh_week_after_write(state),
 				])
 			} else {
-				refresh_week_after_write(state)
+				Task::batch([visibility, refresh_week_after_write(state)])
 			}
 		}
 		EventEditMessage::EventEditSaved(Err(error)) => {

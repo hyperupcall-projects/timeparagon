@@ -238,6 +238,16 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 			clear_behind_sheet(state);
 			iced::widget::operation::focus(iced::widget::Id::new(ui::calendar::SEARCH_INPUT))
 		}
+		CalendarMessage::CalendarOtherToggled => {
+			if state.toggle_popup(Popup::CalendarOther) {
+				clear_behind_sheet(state);
+			}
+			Task::none()
+		}
+		CalendarMessage::CalendarEventUnhidden(calendar_id, id) => {
+			state.config.calendar.unhide_event(&calendar_id, &id);
+			queue_save(state)
+		}
 		CalendarMessage::CalendarActionsToggled => {
 			if state.toggle_popup(Popup::CalendarActions) {
 				clear_behind_sheet(state);

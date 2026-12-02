@@ -1491,6 +1491,14 @@ pub fn save_event(
 		return Err("The end time has to be after the start".to_owned());
 	}
 	draft.recurrence_lines()?;
+	// A visibility-only save must not reflow the block's tasks or enqueue Google writes.
+	if !draft.changes(original)
+		&& let Some(hidden) = draft.hidden_today
+	{
+		timeparagon_core::config::set_event_hidden(original, hidden)
+			.map_err(|error| format!("Could not save event visibility: {error}"))?;
+		return Ok(());
+	}
 
 	let settings = &context.settings;
 	// A habit event opened from a habit's page, which is created on Google
@@ -1517,6 +1525,15 @@ pub fn save_event(
 	calendar::colors::selection(&draft.color_input)?;
 	let color_id = None;
 	calendar::save_event_scope(original, draft, scope, &description, color_id)?;
+	if let Some(hidden) = draft.hidden_today {
+		let mut event = original.clone();
+		event.calendar_id.clone_from(&draft.calendar_id);
+		event.title.clone_from(&draft.title);
+		event.start = draft.start;
+		event.all_day = draft.all_day;
+		timeparagon_core::config::set_event_hidden(&event, hidden)
+			.map_err(|error| format!("Could not save event visibility: {error}"))?;
+	}
 	// The place picked is kept for this occurrence, as the desktop keeps it;
 	// the rest of the series reads it from the location written to Google.
 	if let Some(pick) = &draft.place {
@@ -2045,6 +2062,49 @@ mod tests {
 		assert_eq!(event_day(&event, &settings), day().pred_opt().unwrap());
 		event.start = at(3, 0);
 		assert_eq!(event_day(&event, &settings), day());
+	}
+
+	#[test]
+	fn hidden_events_leave_mobile_grids_agendas_and_month_previews_until_midnight() {
+		let timed = event("hidden-timed", "work", "Hidden timed", at(9, 0), at(10, 0));
+		let all_day = Event {
+			all_day: true,
+			..event(
+				"hidden-all-day",
+				"work",
+				"Hidden all day",
+				at(0, 0),
+				at(0, 0) + Duration::days(1),
+			)
+		};
+		let snapshot = snapshot(vec![timed.clone(), all_day.clone()]);
+		let mut settings = settings();
+		let now = timeparagon_core::clock::now();
+		let _clock = timeparagon_core::clock::freeze(now.to_utc());
+		let before = build_model(&snapshot, &settings);
+		assert_eq!(before.timed.len(), 1);
+		assert_eq!(before.all_day.len(), 1);
+		settings.set_event_hidden(&timed, true);
+		settings.set_event_hidden(&all_day, true);
+		let hidden = build_model(&snapshot, &settings);
+		assert!(hidden.timed.is_empty());
+		assert!(hidden.all_day.is_empty());
+		assert!(
+			agenda(&snapshot, &[snapshot.day], &settings)[0]
+				.1
+				.is_empty()
+		);
+		assert_eq!(
+			month_previews(&snapshot, &[snapshot.day], &settings)[0]
+				.1
+				.total,
+			0
+		);
+		let midnight = calendar::at_clock(now.date_naive().succ_opt().unwrap(), 0, 0);
+		let _next_day = timeparagon_core::clock::freeze(midnight.to_utc());
+		let restored = build_model(&snapshot, &settings);
+		assert_eq!(restored.timed.len(), 1);
+		assert_eq!(restored.all_day.len(), 1);
 	}
 
 	#[test]

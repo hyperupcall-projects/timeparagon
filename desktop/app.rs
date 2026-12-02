@@ -315,6 +315,8 @@ pub enum Popup {
 	CalendarMenu,
 	/// The Filter tab of the same sheet. The filter stays on after it closes.
 	CalendarSearch,
+	/// Hidden events and zoom controls in the View sheet.
+	CalendarOther,
 	/// The Actions popup in the calendar header: Sync now and Set alarm.
 	CalendarActions,
 }
@@ -324,7 +326,7 @@ impl Popup {
 	pub fn is_calendar(self) -> bool {
 		matches!(
 			self,
-			Self::CalendarMenu | Self::CalendarSearch | Self::CalendarActions
+			Self::CalendarMenu | Self::CalendarSearch | Self::CalendarOther | Self::CalendarActions
 		)
 	}
 }
@@ -726,6 +728,8 @@ pub enum CalendarMessage {
 	CalendarActionsToggled,
 	/// The Filter tab of the View sheet.
 	CalendarSearchToggled,
+	CalendarOtherToggled,
+	CalendarEventUnhidden(String, String),
 	CalendarSearch(calendar::search::Action),
 	CalendarToggled(String, bool),
 	/// Move a calendar-view source one position up (left) or down (right).
@@ -933,6 +937,7 @@ pub enum EventEditMessage {
 	EventEditCancelled,
 	/// Write the edited event to Google.
 	EventEditSaveRequested,
+	EventEditHiddenToggled(bool),
 	EventEditSaveMenuToggled,
 	EventEditSaveScoped(calendar::SaveScope),
 	/// Google's answer to updating the event.
@@ -2492,6 +2497,9 @@ pub(crate) fn queue_save(state: &mut State) -> Task<Message> {
 /// Only the day that is following today rolls over; once the user has navigated
 /// to another day, the boundary passing must not pull them back to today.
 fn refresh_day(state: &mut State) -> Task<Message> {
+	if state.config.calendar.reset_hidden_events() {
+		state.save_queued = true;
+	}
 	if !state.calendar.follow_today {
 		return Task::none();
 	}

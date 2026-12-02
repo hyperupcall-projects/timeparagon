@@ -46,9 +46,15 @@ fn event_options_show_fields_and_emit_notification_changes() {
 	let mut ui = iced_test::Simulator::with_size(
 		iced_test::core::Settings::default(),
 		Size::new(360.0, 700.0),
-		event_other(&options, &metrics, |v0| {
-			Message::EventEdit(EventEditMessage::EventEditOptions(v0))
-		}),
+		event_other(
+			&options,
+			Some((
+				false,
+				Message::EventEdit(EventEditMessage::EventEditHiddenToggled(true)),
+			)),
+			&metrics,
+			|v0| Message::EventEdit(EventEditMessage::EventEditOptions(v0)),
+		),
 	);
 	let availability = ui.find("Availability").unwrap().bounds();
 	let visibility = ui.find("Visibility").unwrap().bounds();
@@ -66,11 +72,18 @@ fn event_options_show_fields_and_emit_notification_changes() {
 	let add = ui.find("Add notification").unwrap().bounds();
 	assert!(visibility.y < notifications.y && notifications.y < calendar.y);
 	assert!(calendar.y < category.y && category.y < add.y);
+	assert!(add.y < ui.find("Hidden").unwrap().bounds().y);
+	ui.click("Hide from day view").unwrap();
 	ui.click("Enable default calendar reminder").unwrap();
 	ui.click("Enable default category reminder").unwrap();
 	ui.click("Add notification").unwrap();
-	let actions: Vec<_> = ui
-		.into_messages()
+	let messages: Vec<_> = ui.into_messages().collect();
+	assert!(messages.iter().any(|message| matches!(
+		message,
+		Message::EventEdit(EventEditMessage::EventEditHiddenToggled(true))
+	)));
+	let actions: Vec<_> = messages
+		.into_iter()
 		.filter_map(|message| match message {
 			Message::EventEdit(EventEditMessage::EventEditOptions(action)) => Some(action),
 			_ => None,
@@ -2470,14 +2483,14 @@ fn ctrl_and_the_wheel_zoom_the_month_grid_and_the_wheel_alone_does_not() {
 }
 
 #[test]
-fn the_menu_zoom_section_offers_only_what_can_still_happen() {
+fn the_other_tab_zoom_section_offers_only_what_can_still_happen() {
 	let metrics = Metrics::of(Size::new(400.0, 1400.0));
 
 	let clicked = |state: &State, label: &str| -> Vec<Message> {
 		let mut ui = iced_test::Simulator::with_size(
 			Default::default(),
 			metrics.size,
-			menu_overlay(state, &metrics),
+			other_overlay(state, &metrics),
 		);
 		ui.click(label).unwrap();
 		ui.into_messages().collect()
@@ -2927,7 +2940,7 @@ fn clicking_a_popups_background_keeps_it_open_but_clicking_outside_closes_it() {
 	let metrics = Metrics::of(state.main_size);
 	// In each card's own padding, clear of every control.
 	let top = header_offset(&state, &metrics) + metrics.padding + 2.0;
-	// Both tabs share one card, hung at the left below the header.
+	// All tabs share one card, hung at the left below the header.
 	let search_inside = iced::Point::new(metrics.padding * 2.0 + 2.0, top);
 	let menu_inside = search_inside;
 	let outside = iced::Point::new(5.0, metrics.size.height - 5.0);
@@ -3662,4 +3675,107 @@ fn a_block_is_marked_when_its_event_or_task_has_a_location() {
 	metadata.location = Some(place);
 	task.details.task_data.as_mut().unwrap().metadata = metadata;
 	assert!(has_location(&state.config.travel.places, &task));
+}
+
+#[test]
+fn hidden_events_leave_every_calendar_view_and_other_can_restore_them() {
+	let mut state = search_state();
+	state.week_anchor = state.calendar.day;
+	let mut target = state.calendar.event("standup").unwrap().clone();
+	target.id = "hidden-target".into();
+	target.title = "Hidden target event".into();
+	target.all_day = true;
+	target.start = calendar::at_clock(state.calendar.day, 0, 0);
+	target.end = calendar::at_clock(state.calendar.day.succ_opt().unwrap(), 0, 0);
+	state.calendar.events.push(target.clone());
+	let metrics = Metrics::of(Size::new(1400.0, 1000.0));
+	type Render = for<'a> fn(&'a State, &Metrics) -> Element<'a, Message>;
+	let views: [Render; 5] = [
+		view,
+		weekly_view,
+		two_week_view,
+		monthly_view,
+		schedule_view,
+	];
+	for render in views {
+		let mut ui = iced_test::Simulator::with_size(
+			Default::default(),
+			metrics.size,
+			render(&state, &metrics),
+		);
+		assert!(ui.find("Hidden target event").is_ok());
+	}
+	state.config.calendar.set_event_hidden(&target, true);
+	for render in views {
+		let mut ui = iced_test::Simulator::with_size(
+			Default::default(),
+			metrics.size,
+			render(&state, &metrics),
+		);
+		assert!(ui.find("Hidden target event").is_err());
+	}
+	// The recovery list survives navigating away from the event's range and filters.
+	state.calendar.events.clear();
+	search_action(
+		&mut state,
+		calendar::search::Action::Query("no match".into()),
+	);
+	let _ = crate::app::update(
+		&mut state,
+		Message::Calendar(CalendarMessage::CalendarOtherToggled),
+	);
+	assert_eq!(state.popup, Some(Popup::CalendarOther));
+	let mut ui = iced_test::Simulator::with_size(
+		Default::default(),
+		metrics.size,
+		other_overlay(&state, &metrics),
+	);
+	assert!(ui.find("Hidden target event").is_ok());
+	assert!(ui.find("Zoom in").is_ok());
+	ui.click("Unhide").unwrap();
+	let messages: Vec<_> = ui.into_messages().collect();
+	assert!(messages.iter().any(|message| matches!(
+		message,
+		Message::Calendar(CalendarMessage::CalendarEventUnhidden(_, _))
+	)));
+	for message in messages {
+		let _ = crate::app::update(&mut state, message);
+	}
+	assert!(!state.config.calendar.event_hidden(&target));
+	let mut calendars = iced_test::Simulator::with_size(
+		Default::default(),
+		metrics.size,
+		menu_overlay(&state, &metrics),
+	);
+	assert!(calendars.find("Zoom in").is_err());
+	calendars.click("Other").unwrap();
+	assert!(calendars.into_messages().any(|message| matches!(
+		message,
+		Message::Calendar(CalendarMessage::CalendarOtherToggled)
+	)));
+}
+
+#[test]
+fn saving_the_hidden_toggle_applies_only_after_success_and_closes_the_event() {
+	let mut state = search_state();
+	let target = state.calendar.event("standup").unwrap().clone();
+	state.calendar.open_event = Some(target.id.clone());
+	state.calendar.edit_draft = Some(calendar::EditDraft::from_event(&target));
+	let _ = crate::app::update(
+		&mut state,
+		Message::EventEdit(EventEditMessage::EventEditHiddenToggled(true)),
+	);
+	assert!(!state.config.calendar.event_hidden(&target));
+	assert!(!state.calendar.edit_draft.as_ref().unwrap().changes(&target));
+	state.calendar.edit_draft.as_mut().unwrap().saving = true;
+	let _ = crate::app::update(
+		&mut state,
+		Message::EventEdit(EventEditMessage::EventEditSaved(Ok(calendar::api::Saved {
+			link: String::new(),
+			zoom_needed: false,
+		}))),
+	);
+	assert!(state.config.calendar.event_hidden(&target));
+	assert!(state.calendar.open_event.is_none());
+	assert!(state.calendar.edit_draft.is_none());
 }

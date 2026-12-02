@@ -3226,6 +3226,10 @@ fn opening_a_popup_replaces_the_one_on_show() {
 			Popup::CalendarSearch,
 		),
 		(
+			Message::Calendar(CalendarMessage::CalendarOtherToggled),
+			Popup::CalendarOther,
+		),
+		(
 			Message::Calendar(CalendarMessage::CalendarActionsToggled),
 			Popup::CalendarActions,
 		),
@@ -3247,6 +3251,7 @@ fn escape_puts_away_the_popup_on_show() {
 		Popup::MoreMenu,
 		Popup::CalendarMenu,
 		Popup::CalendarSearch,
+		Popup::CalendarOther,
 		Popup::CalendarActions,
 	] {
 		let mut state = State::blank();

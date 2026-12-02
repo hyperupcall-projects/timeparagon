@@ -328,6 +328,14 @@ pub(super) fn ViewForm() -> Element {
 	let sections =
 		day::source_sections(&calendar::display_sources(&calendars, &settings), &settings);
 	let no_calendars = calendars.is_empty();
+	let mut hidden: Vec<_> = settings
+		.hidden_events
+		.iter()
+		.filter(|entry| entry.active())
+		.cloned()
+		.collect();
+	hidden.sort_by_key(|entry| entry.start);
+	let time_format = config.read().appearance.time_format;
 	let travel_shown = config.read().travel.show;
 	let error = calendars_error().map(|message| {
 		rsx! { p { class: "error-text", "{message}" } }
@@ -433,6 +441,7 @@ pub(super) fn ViewForm() -> Element {
 				div { class: "sheet-tabs",
 					{view_tab_button("Calendars", ViewTab::Calendars)}
 					{view_tab_button("Filter", ViewTab::Filter)}
+					{view_tab_button("Other", ViewTab::Other)}
 				}
 				div { class: "modal-body",
 					if view_tab == ViewTab::Filter {
@@ -442,10 +451,38 @@ pub(super) fn ViewForm() -> Element {
 							locations,
 							projects: config.read().projects.clone(),
 						}
+					} else if view_tab == ViewTab::Other {
+						{error}
+						section { class: "source-section",
+							h3 { class: "source-heading", "Hidden" }
+							p { class: "hint", "Hidden until midnight. Unhide an event to show it again." }
+							if hidden.is_empty() {
+								p { class: "empty-note", "No hidden events today." }
+							}
+							for entry in hidden {
+								div { key: "{entry.calendar_id}/{entry.id}", class: "editor-reminder-default",
+									div { class: "source-name",
+										strong { "{entry.title}" }
+										p { class: "hint", "{entry.start.format(\"%a, %b %-d\")}",
+											if !entry.all_day { " · {calendar::time_format::clock(entry.start, time_format)}" }
+										}
+									}
+									button { class: "btn small",
+										onclick: move |_| {
+											match timeparagon_core::config::unhide_event(&entry.calendar_id, &entry.id) {
+												Ok(()) => { config.set(day::load_config()); calendars_error.set(None); }
+												Err(error) => calendars_error.set(Some(format!("Could not unhide the event: {error}"))),
+											}
+										},
+										"Unhide"
+									}
+								}
+							}
+						}
+						calendar_gestures::ZoomControls { zoom: calendar_zoom }
 					} else {
 						{error}
 						{sections}
-						calendar_gestures::ZoomControls { zoom: calendar_zoom }
 						if no_calendars {
 							p { class: "empty-note",
 								if signed_in() {

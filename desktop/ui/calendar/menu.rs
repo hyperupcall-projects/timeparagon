@@ -195,6 +195,7 @@ pub(super) fn popup_overlay<'a>(
 	match state.popup {
 		Some(Popup::CalendarMenu) => menu_overlay(state, metrics),
 		Some(Popup::CalendarSearch) => search_overlay(state, metrics),
+		Some(Popup::CalendarOther) => other_overlay(state, metrics),
 		Some(Popup::CalendarActions) => actions_overlay(state, metrics, alarm),
 		_ => Space::new().width(0.0).height(0.0).into(),
 	}
@@ -310,7 +311,6 @@ pub(super) fn menu_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'
 		.align_y(Alignment::Center),
 	);
 	panel = panel.push(section);
-	panel = panel.push(zoom_section(state, metrics));
 	if state.calendar.calendars.is_empty() {
 		panel = panel.push(
 			text(if state.calendar.is_signed_in() {
@@ -326,31 +326,97 @@ pub(super) fn menu_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'
 	view_sheet(state, metrics, ViewTab::Calendars, panel, dismiss)
 }
 
-/// The two tabs of the View sheet.
+pub(super) fn other_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+	let mut hidden = column![
+		text("Hidden").size(metrics.label()).style(text::secondary),
+		text("Hidden until midnight. Unhide an event to show it again.")
+			.size(metrics.label() - 1.0)
+			.style(text::secondary),
+	]
+	.spacing(metrics.spacing)
+	.width(Fill);
+	let mut entries: Vec<_> = state
+		.config
+		.calendar
+		.hidden_events
+		.iter()
+		.filter(|entry| entry.active())
+		.collect();
+	entries.sort_by_key(|entry| entry.start);
+	if entries.is_empty() {
+		hidden = hidden.push(
+			text("No hidden events today.")
+				.size(metrics.label())
+				.style(text::secondary),
+		);
+	}
+	for entry in entries {
+		let date = entry.start.format("%a, %b %-d").to_string();
+		let when = if entry.all_day {
+			date
+		} else {
+			format!(
+				"{date} · {}",
+				calendar::time_format::clock(entry.start, state.config.appearance.time_format)
+			)
+		};
+		hidden = hidden.push(
+			row![
+				column![
+					text(entry.title.clone()).size(metrics.label()),
+					text(when)
+						.size(metrics.label() - 1.0)
+						.style(text::secondary)
+				]
+				.width(Fill),
+				button(text("Unhide").size(metrics.label()))
+					.on_press(Message::Calendar(CalendarMessage::CalendarEventUnhidden(
+						entry.calendar_id.clone(),
+						entry.id.clone()
+					)))
+					.style(crate::ui::controls::secondary),
+			]
+			.spacing(8)
+			.align_y(Alignment::Center),
+		);
+	}
+	view_sheet(
+		state,
+		metrics,
+		ViewTab::Other,
+		column![hidden, zoom_section(state, metrics)]
+			.spacing(metrics.spacing * 2.0)
+			.width(Fill),
+		Message::Calendar(CalendarMessage::CalendarOtherToggled),
+	)
+}
+
+/// The tabs of the View sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ViewTab {
 	Calendars,
 	Filter,
+	Other,
 }
 
 /// Wide enough for the filter's time control, and narrow enough on a large
 /// window to leave the view beside it in sight, updating as it changes.
 const VIEW_SHEET_WIDTH: f32 = 380.0;
 
-/// The View button: the way into the Calendars and Filter tabs. It stays lit
+/// The View button: the way into the Calendars, Filter and Other tabs. It stays lit
 /// while a filter is on, because the filter stays on after the sheet closes.
 pub(super) fn view_button<'a>(state: &State, metrics: &Metrics) -> Element<'a, Message> {
 	let search = &state.calendar.search;
 	let open = matches!(
 		state.popup,
-		Some(Popup::CalendarMenu | Popup::CalendarSearch)
+		Some(Popup::CalendarMenu | Popup::CalendarSearch | Popup::CalendarOther)
 	);
 	// Each tab's own toggle closes it; with neither open, the sheet opens on
 	// the Calendars tab.
-	let message = Message::Calendar(if state.popup == Some(Popup::CalendarSearch) {
-		CalendarMessage::CalendarSearchToggled
-	} else {
-		CalendarMessage::CalendarMenuToggled
+	let message = Message::Calendar(match state.popup {
+		Some(Popup::CalendarSearch) => CalendarMessage::CalendarSearchToggled,
+		Some(Popup::CalendarOther) => CalendarMessage::CalendarOtherToggled,
+		_ => CalendarMessage::CalendarMenuToggled,
 	});
 	button(text("View").size(metrics.label()).center())
 		.on_press(message)
@@ -393,7 +459,7 @@ fn tab_button<'a>(
 		.into()
 }
 
-/// The View sheet: the Calendars and Filter tabs over `panel`, the content
+/// The View sheet: the Calendars, Filter and Other tabs over `panel`, the content
 /// of the tab in view, in a card that hangs below the header at the left.
 pub(super) fn view_sheet<'a>(
 	state: &'a State,
@@ -415,6 +481,12 @@ pub(super) fn view_sheet<'a>(
 			"Filter",
 			tab == ViewTab::Filter,
 			Message::Calendar(CalendarMessage::CalendarSearchToggled),
+			metrics,
+		),
+		tab_button(
+			"Other",
+			tab == ViewTab::Other,
+			Message::Calendar(CalendarMessage::CalendarOtherToggled),
 			metrics,
 		),
 	]

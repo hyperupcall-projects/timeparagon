@@ -910,6 +910,9 @@ pub struct CalendarSettings {
 	pub client_secret: String,
 	/// Calendar IDs the hamburger menu has toggled off.
 	pub disabled: Vec<String>,
+	/// Event visibility overrides expire at local midnight, regardless of the date in view.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub hidden_events: Vec<crate::calendar::hidden::HiddenEvent>,
 	/// Calendar-view source IDs, ordered from left to right for overlapping events.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
 	pub source_order: Vec<String>,
@@ -1002,6 +1005,7 @@ impl Default for CalendarSettings {
 			client_id: String::new(),
 			client_secret: String::new(),
 			disabled: Vec::new(),
+			hidden_events: Vec::new(),
 			source_order: Vec::new(),
 			show_tasks: true,
 			hide_overdue_tasks: false,
@@ -1495,6 +1499,19 @@ pub fn save_mapbox_token(token: &str) -> io::Result<()> {
 /// Saves which sources are switched off.
 pub fn save_calendar_visibility(settings: &CalendarSettings) -> io::Result<()> {
 	save_calendar_visibility_at(&database()?, settings)
+}
+
+/// Changes only the local visibility override, leaving the event on Google intact.
+pub fn set_event_hidden(event: &crate::calendar::Event, hidden: bool) -> io::Result<()> {
+	update_at(&database()?, |config| {
+		config.calendar.set_event_hidden(event, hidden)
+	})
+}
+
+pub fn unhide_event(calendar_id: &str, id: &str) -> io::Result<()> {
+	update_at(&database()?, |config| {
+		config.calendar.unhide_event(calendar_id, id)
+	})
 }
 
 fn save_calendar_visibility_at(database: &Path, settings: &CalendarSettings) -> io::Result<()> {

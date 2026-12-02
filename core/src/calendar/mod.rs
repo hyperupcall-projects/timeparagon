@@ -10,6 +10,7 @@ mod event_color;
 pub mod event_options;
 pub mod first_day;
 pub mod google;
+pub mod hidden;
 pub mod identity;
 pub mod layout;
 pub mod meeting;
@@ -497,6 +498,9 @@ pub enum SaveScope {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EditDraft {
+	/// A local visibility change, applied on Save to this event only.
+	#[serde(skip)]
+	pub hidden_today: Option<bool>,
 	#[serde(default)]
 	pub color_input: String,
 	#[serde(default)]
@@ -643,6 +647,7 @@ impl EditDraft {
 	/// Build an edit draft from an existing event.
 	pub fn from_event(event: &Event) -> Self {
 		Self {
+			hidden_today: None,
 			color_input: event.details.color_id.clone().unwrap_or_default(),
 			deadline_text: deadline::input_text(event),
 			meeting: meeting::Form::from_event(&event.details),
@@ -992,7 +997,8 @@ pub fn event_enabled(calendars: &[Calendar], event: &Event, settings: &CalendarS
 			.map(|calendar| calendar.id.as_str())
 	});
 	let kind = sources::TimeParagonSource::of(event, app_calendar.unwrap_or(""));
-	calendar_enabled(event.source_id(), settings)
+	!settings.event_hidden(event)
+		&& calendar_enabled(event.source_id(), settings)
 		&& kind.is_none_or(|kind| calendar_enabled(kind.id(), settings))
 }
 

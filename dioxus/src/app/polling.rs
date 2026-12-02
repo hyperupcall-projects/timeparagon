@@ -48,7 +48,7 @@ pub(super) fn use_sync_state() -> SyncState {
 #[component]
 pub(super) fn RefreshCalendar() -> Element {
 	let Session {
-		config,
+		mut config,
 		mut revision,
 		..
 	} = use_context::<Session>();
@@ -72,6 +72,10 @@ pub(super) fn RefreshCalendar() -> Element {
 		let mut last_refresh = tokio::time::Instant::now();
 		loop {
 			tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+			let mut settings = config.peek().calendar.clone();
+			if settings.reset_hidden_events() {
+				config.write().calendar.hidden_events = settings.hidden_events;
+			}
 			// Rolling over would take the day out from under an open editor.
 			if follow_today()
 				&& editing.peek().is_none()

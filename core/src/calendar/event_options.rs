@@ -2,6 +2,10 @@
 use serde::{Deserialize, Serialize};
 
 pub(crate) const NOTIFICATIONS_PROPERTY: &str = "ttNotifications";
+
+pub const AVAILABILITY_HELP: &str =
+	"Busy blocks this time on your calendar. Free leaves it available for other events.";
+pub const VISIBILITY_HELP: &str = "Controls who can see event details on your shared calendar. Default follows the calendar's sharing settings.";
 pub const CALENDAR_REMINDER_HELP: &str = "Use the default reminders configured for this event's Google Calendar. Additional reminders below are kept too.";
 pub const CATEGORY_REMINDER_HELP: &str = "Use the reminder configured for this item's category in Settings → Reminders, such as Events, Time Blocks or Habits. The category must be enabled there. Additional reminders below are kept too.";
 

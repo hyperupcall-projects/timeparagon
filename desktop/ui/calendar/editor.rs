@@ -468,7 +468,17 @@ pub fn event_editor<'a>(
 		}
 		body = body.push(item_section(Section::Meeting, meeting, metrics));
 	}
-	body = body.push(event_other(&draft.options, metrics, |v| {
+	let hidden = (!creating && !is_new_habit(event) && event.id != crate::inbox::NEW_EVENT_ID)
+		.then(|| {
+			let value = draft
+				.hidden_today
+				.unwrap_or_else(|| state.config.calendar.event_hidden(event));
+			(
+				value,
+				Message::EventEdit(EventEditMessage::EventEditHiddenToggled(!value)),
+			)
+		});
+	body = body.push(event_other(&draft.options, hidden, metrics, |v| {
 		Message::EventEdit(EventEditMessage::EventEditOptions(v))
 	}));
 
@@ -485,20 +495,45 @@ fn is_new_habit(event: &Event) -> bool {
 
 pub(super) fn event_other<'a>(
 	options: &'a calendar::event_options::EventOptions,
+	hidden: Option<(bool, Message)>,
 	metrics: &Metrics,
 	message: fn(calendar::event_options::Action) -> Message,
 ) -> Element<'a, Message> {
-	form_section(
-		"Other",
-		column![
-			event_presence(options, metrics, message),
-			container(event_notifications(options, metrics, message))
-				.padding(iced::Padding::ZERO.top(8.0)),
-		]
-		.spacing(metrics.spacing)
-		.width(Fill),
-		metrics,
-	)
+	let mut fields = column![
+		event_presence(options, metrics, message),
+		container(event_notifications(options, metrics, message))
+			.padding(iced::Padding::ZERO.top(8.0)),
+	]
+	.spacing(metrics.spacing)
+	.width(Fill);
+	if let Some((checked, action)) = hidden {
+		fields = fields.push(
+			container(
+				column![
+					crate::ui::controls::field_label("Hidden", metrics.label()),
+					crate::ui::controls::with_info(
+						button(
+							row![
+								crate::ui::controls::toggler(checked).size(metrics.label() + 5.0),
+								text("Hide from day view").size(metrics.label()).width(Fill),
+							]
+							.spacing(8)
+							.align_y(Alignment::Center)
+						)
+						.width(Fill)
+						.padding(0)
+						.style(crate::ui::controls::ghost)
+						.on_press(action),
+						calendar::hidden::HELP,
+						metrics.label(),
+					),
+				]
+				.spacing(8),
+			)
+			.padding(iced::Padding::ZERO.top(8.0)),
+		);
+	}
+	form_section("Other", fields, metrics)
 }
 
 pub(super) fn event_notifications<'a>(
@@ -612,7 +647,11 @@ pub(super) fn event_presence<'a>(
 	let size = metrics.label();
 	row![
 		column![
-			crate::ui::controls::field_label("Availability", size),
+			crate::ui::controls::with_info(
+				crate::ui::controls::field_label("Availability", size).width(Fill),
+				calendar::event_options::AVAILABILITY_HELP,
+				size
+			),
 			crate::ui::controls::pick_list(
 				[Availability::Busy, Availability::Free],
 				Some(options.transparency),
@@ -624,7 +663,11 @@ pub(super) fn event_presence<'a>(
 		.spacing(6)
 		.width(Fill),
 		column![
-			crate::ui::controls::field_label("Visibility", size),
+			crate::ui::controls::with_info(
+				crate::ui::controls::field_label("Visibility", size).width(Fill),
+				calendar::event_options::VISIBILITY_HELP,
+				size
+			),
 			crate::ui::controls::pick_list(
 				[Visibility::Default, Visibility::Public, Visibility::Private],
 				Some(options.visibility),

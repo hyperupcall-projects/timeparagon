@@ -39,6 +39,7 @@ Of course, there's also week, 2-week, and month views:
 	- By day, week, 2 weeks, or month.
 	- Allow zoom in and zoom out on day/week views.
 	- Toggle visibility of Google Calendars, Google Task Lists, and TimeParagon-specific event categories.
+	- Hide individual events from every calendar view until midnight; restore them sooner from View → Other.
 	- Apply custom search or filter:
 		- Show only events that satisfy a filter, like string search, time of day, project, availability, public visibility, location, and more.
 - **Manage your calendar:**
