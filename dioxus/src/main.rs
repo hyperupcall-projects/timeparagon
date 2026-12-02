@@ -242,44 +242,72 @@ fn nav_tab(
 	}
 }
 
-/// Navbar icons use the desktop's 24-unit drawings and brass settings gear.
-fn nav_icon(settings: bool) -> Element {
-	use look::settings_gear;
+enum NavIcon {
+	Masonry,
+	Life,
+	Settings,
+}
 
-	let gear_path = settings.then(|| {
-		let teeth = settings_gear::outline()
-			.into_iter()
-			.enumerate()
-			.map(|(i, (x, y))| format!("{}{x} {y}", if i == 0 { "M" } else { "L" }))
-			.collect::<Vec<_>>()
-			.join(" ");
-		let r = settings_gear::HUB_RADIUS;
-		let left = 12.0 - r;
-		let across = r * 2.0;
-		format!("{teeth} Z M{left} 12 a{r} {r} 0 1 1 {across} 0 a{r} {r} 0 1 1 -{across} 0 Z")
-	});
+/// Navbar icons use the desktop's 24-unit drawings.
+fn nav_icon(icon: NavIcon) -> Element {
+	use look::life_tree;
+	use timeparagon_core::more_menu::{MASONRY_TILE_RADIUS, MASONRY_TILES};
+
+	let drawing = match icon {
+		NavIcon::Masonry => rsx! {
+			for (item, [x, y, width, height]) in MASONRY_TILES {
+				rect {
+					x, y, width, height, rx: MASONRY_TILE_RADIUS,
+					fill: "var(--more-{item.slug()})", stroke: "none",
+				}
+			}
+		},
+		NavIcon::Life => rsx! {
+			path { d: "M11 23H12.9L12.4 9H11.6Z", fill: "currentColor", stroke: "none" }
+			path { d: "M11.9 18.2Q9 17.6 7.6 13.6M12.3 17.2Q15 16.8 16.6 13.4", stroke_width: "1.1" }
+			for (x, y, radius, shade) in life_tree::LEAVES {
+				circle { cx: x, cy: y, r: radius, fill: "var(--life-leaf-{shade})", stroke: "none" }
+			}
+		},
+		NavIcon::Settings => settings_gear_icon(),
+	};
 	rsx! {
 		svg {
 			width: "20", height: "20", view_box: "0 0 24 24",
-			fill: "none", stroke: "currentColor", stroke_width: "1.8",
+			fill: "none", stroke: "currentColor",
 			stroke_linecap: "round", stroke_linejoin: "round",
 			"aria-hidden": "true", "focusable": "false",
-			if let Some(path) = gear_path {
-				defs {
-					linearGradient {
-						id: "settings-gear", gradient_units: "userSpaceOnUse",
-						x1: "12", y1: "2", x2: "12", y2: "22",
-						stop { offset: "0", stop_color: "var(--settings-gear-top)" }
-						stop { offset: "1", stop_color: "var(--settings-gear-bottom)" }
-					}
-				}
-				path {
-					d: "{path}", fill: "url(#settings-gear)", fill_rule: "evenodd",
-					stroke_width: settings_gear::STROKE_WIDTH,
-				}
-			} else {
-				path { d: "M4 6h16 M4 12h16 M4 18h16" }
+			{drawing}
+		}
+	}
+}
+
+fn settings_gear_icon() -> Element {
+	use look::settings_gear;
+
+	let teeth = settings_gear::outline()
+		.into_iter()
+		.enumerate()
+		.map(|(i, (x, y))| format!("{}{x} {y}", if i == 0 { "M" } else { "L" }))
+		.collect::<Vec<_>>()
+		.join(" ");
+	let r = settings_gear::HUB_RADIUS;
+	let left = 12.0 - r;
+	let across = r * 2.0;
+	let path =
+		format!("{teeth} Z M{left} 12 a{r} {r} 0 1 1 {across} 0 a{r} {r} 0 1 1 -{across} 0 Z");
+	rsx! {
+		defs {
+			linearGradient {
+				id: "settings-gear", gradient_units: "userSpaceOnUse",
+				x1: "12", y1: "2", x2: "12", y2: "22",
+				stop { offset: "0", stop_color: "var(--settings-gear-top)" }
+				stop { offset: "1", stop_color: "var(--settings-gear-bottom)" }
 			}
+		}
+		path {
+			d: "{path}", fill: "url(#settings-gear)", fill_rule: "evenodd",
+			stroke_width: settings_gear::STROKE_WIDTH,
 		}
 	}
 }
@@ -328,6 +356,7 @@ enum Page {
 	/// Unfinished, Inbox, Today and Backlog.
 	Tasks,
 	Habits,
+	Life,
 	Settings,
 }
 

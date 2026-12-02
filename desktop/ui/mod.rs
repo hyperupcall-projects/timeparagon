@@ -686,7 +686,7 @@ struct NavFit {
 
 fn nav_fit(state: &State, metrics: &Metrics) -> NavFit {
 	let side = tab_height(metrics);
-	// Life, More and Settings.
+	// More, Life and Settings.
 	let right = 3.0 * side + 2.0 * tab_gap(metrics);
 	let bar_fits = |folded: bool, margin: f32| {
 		let left = if folded {
@@ -799,7 +799,7 @@ fn subtab_rows(labels: &[&str], metrics: &Metrics, margin: f32) -> Vec<usize> {
 	rows
 }
 
-/// A single row of navigation: Do and Plan on the left, then Life, More and
+/// A single row of navigation: Do and Plan on the left, then More, Life and
 /// Settings as icons on the right. Text never shrinks; when Do and Plan do not
 /// fit they fold behind a calendar icon that shows them in a popup.
 ///
@@ -837,20 +837,20 @@ pub(crate) fn tabs<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 	} else {
 		do_and_plan(state, metrics)
 	};
+	let more = icon_tab(
+		nav_icon::Icon::Masonry,
+		"More",
+		"nav-more",
+		more_active,
+		Message::Navigation(NavigationMessage::MoreMenuToggled),
+		metrics,
+	);
 	let life = icon_tab(
 		nav_icon::Icon::Tree,
 		"Life",
 		"nav-life",
 		state.screen == Screen::Life,
 		Message::Navigation(NavigationMessage::ScreenSelected(Screen::Life)),
-		metrics,
-	);
-	let more = icon_tab(
-		nav_icon::Icon::Menu,
-		"More",
-		"nav-more",
-		more_active,
-		Message::Navigation(NavigationMessage::MoreMenuToggled),
 		metrics,
 	);
 	let settings = icon_tab(
@@ -865,7 +865,7 @@ pub(crate) fn tabs<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 	let bar = container(
 		row![
 			container(left).width(Fill),
-			row![life, more, settings].spacing(gap),
+			row![more, life, settings].spacing(gap),
 		]
 		.spacing(TAB_GROUP_GAP)
 		.align_y(Center),

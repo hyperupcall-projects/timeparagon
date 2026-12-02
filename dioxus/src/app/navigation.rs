@@ -268,7 +268,19 @@ pub(super) fn Topbar() -> Element {
 						plan_menu_open.set(false);
 						show_more.set(true);
 					},
-					{nav_icon(false)}
+					{nav_icon(NavIcon::Masonry)}
+				}
+				button {
+					class: "nav-tab nav-icon",
+					title: "Life",
+					aria_label: "Life",
+					aria_pressed: (page() == Page::Life).to_string(),
+					onclick: move |_| {
+						show_more.set(false);
+						plan_menu_open.set(false);
+						page.set(Page::Life);
+					},
+					{nav_icon(NavIcon::Life)}
 				}
 				button {
 					class: "nav-tab nav-icon",
@@ -276,7 +288,7 @@ pub(super) fn Topbar() -> Element {
 					aria_label: "Settings",
 					aria_pressed: (page() == Page::Settings).to_string(),
 					onclick: move |_| open_settings(),
-					{nav_icon(true)}
+					{nav_icon(NavIcon::Settings)}
 				}
 			}
 			if page() == Page::Tasks {

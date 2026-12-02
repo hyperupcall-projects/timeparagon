@@ -28,8 +28,39 @@ pub(super) fn PageContent() -> Element {
 	rsx! {
 		if page() == Page::Settings {
 			settings::SettingsPage {}
+		} else if page() == Page::Life {
+			LifePage {}
 		} else {
 			DayScreen {}
+		}
+	}
+}
+
+/// The synced Life areas and their goals, in the order they appear on desktop.
+#[component]
+fn LifePage() -> Element {
+	let Session { config, .. } = use_context::<Session>();
+	let config = config.read();
+	rsx! {
+		main { class: "life-page",
+			h1 { class: "life-page-title", "Life" }
+			div { class: "life-areas",
+				for area in &config.projects.areas {
+					section { class: "life-area", key: "{area.id}",
+						h2 { "{area.name}" }
+						if !area.summary.is_empty() {
+							p { "{area.summary}" }
+						}
+						if !area.goals.is_empty() {
+							ul {
+								for goal in &area.goals {
+									li { key: "{goal.id}", "{goal.name}" }
+								}
+							}
+						}
+					}
+				}
+			}
 		}
 	}
 }

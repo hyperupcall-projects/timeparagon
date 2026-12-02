@@ -426,7 +426,7 @@ fn text_in<'a>(
 }
 
 /// Navigation is one row in two groups at every width, never overflowing:
-/// Schedule and Plan on the left, then Life, More and Settings as icons on the
+/// Schedule and Plan on the left, then More, Life and Settings as icons on the
 /// right. When Schedule and Plan do not fit they fold behind a calendar icon.
 #[test]
 fn the_tabs_are_one_row_in_two_groups() {
@@ -458,7 +458,7 @@ fn the_tabs_are_one_row_in_two_groups() {
 				]
 			};
 			let left = bounds.len();
-			for id in ["nav-life", "nav-more", "nav-settings"] {
+			for id in ["nav-more", "nav-life", "nav-settings"] {
 				bounds.push(nav(&mut ui, id));
 			}
 			for found in &bounds {

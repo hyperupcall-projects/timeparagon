@@ -68,7 +68,7 @@ fn sync_logs_update_without_rendering_the_root_or_calendar() {
 }
 
 #[test]
-fn settings_button_selects_a_page_and_task_navigation_remains_available() {
+fn topbar_orders_the_icons_and_opens_life_and_settings() {
 	use dioxus::core::Mutation;
 	use dioxus::html::{
 		PlatformEventData, SerializedHtmlEventConverter, SerializedMouseData, set_event_converter,
@@ -77,6 +77,8 @@ fn settings_button_selects_a_page_and_task_navigation_remains_available() {
 
 	fn navigation_only(handle: Rc<Cell<Option<Navigation>>>) -> Element {
 		let config = use_signal(Config::default);
+		let revision = use_signal(|| 0);
+		use_context_provider(|| Session { config, revision });
 		let navigation = navigation::use_navigation(config);
 		let mut page = navigation.page;
 		use_hook(move || page.set(Page::Tasks));
@@ -84,16 +86,31 @@ fn settings_button_selects_a_page_and_task_navigation_remains_available() {
 		let panels = navigation::use_panels();
 		use_context_provider(|| panels);
 		handle.set(Some(navigation));
-		rsx! { navigation::Topbar {} }
+		rsx! {
+			navigation::Topbar {}
+			if page() == Page::Life {
+				calendar_view::PageContent {}
+			}
+		}
 	}
 
 	set_event_converter(Box::new(SerializedHtmlEventConverter));
-	// Exercise each real navigation listener to find the Settings action without
+	// Exercise each real navigation listener to find the page actions without
 	// depending on the renderer's order for static and dynamic button nodes.
+	let mut opened_life = false;
+	let mut opened_settings = false;
 	for index in 0.. {
 		let handle = Rc::new(Cell::new(None));
 		let mut dom = VirtualDom::new_with_props(navigation_only, handle.clone());
 		let initial = dom.rebuild_to_vec();
+		if index == 0 {
+			let html = dioxus_ssr::render(&dom);
+			let more = html.find("title=\"More\"").unwrap();
+			let life = html.find("title=\"Life\"").unwrap();
+			let settings = html.find("title=\"Settings\"").unwrap();
+			assert!(more < life && life < settings);
+			assert_eq!(html[more..life].matches("<rect").count(), 4);
+		}
 		let buttons: Vec<_> = initial
 			.edits
 			.iter()
@@ -112,6 +129,15 @@ fn settings_button_selects_a_page_and_task_navigation_remains_available() {
 		dom.runtime().handle_event("click", event, button);
 		dom.render_immediate_to_vec();
 		let mut navigation = handle.get().unwrap();
+		if *navigation.page.peek() == Page::Life {
+			let html = dioxus_ssr::render(&dom);
+			assert!(!html.contains("task-tabs"));
+			assert!(html.contains(">Personal</h2>"));
+			opened_life = true;
+		}
+		if opened_life && opened_settings {
+			break;
+		}
 		if *navigation.page.peek() != Page::Settings {
 			continue;
 		}
@@ -138,7 +164,14 @@ fn settings_button_selects_a_page_and_task_navigation_remains_available() {
 			.unwrap()
 			.0;
 		assert!(settings.contains("aria-pressed=\"false\""));
-		return;
+		opened_settings = true;
+		if opened_life {
+			break;
+		}
 	}
-	panic!("Settings button did not select the Settings page");
+	assert!(opened_life, "Life button did not select the Life page");
+	assert!(
+		opened_settings,
+		"Settings button did not select the Settings page"
+	);
 }

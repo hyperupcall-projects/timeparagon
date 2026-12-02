@@ -1,17 +1,17 @@
 //! Navbar line icons, drawn independently of the installed fonts.
 
-use iced::theme::palette::mix;
 use iced::widget::canvas::{
 	self, Fill, Frame, Geometry, LineCap, LineJoin, Path, Stroke, fill, gradient,
 };
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
-use timeparagon_core::theme::settings_gear;
+use timeparagon_core::more_menu::{MASONRY_TILE_RADIUS, MASONRY_TILES};
+use timeparagon_core::theme::{life_tree, settings_gear};
 
 use crate::app::Message;
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
-	Menu,
+	Masonry,
 	Settings,
 	Info,
 	/// Life: a tree.
@@ -59,11 +59,6 @@ impl canvas::Program<Message> for NavIcon {
 			line_join: LineJoin::Round,
 			..Default::default()
 		};
-		// A color for light themes and a brighter one for dark themes.
-		let hue = |light: u32, night: u32| {
-			let rgb = if palette.is_dark { night } else { light };
-			Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
-		};
 		// Lit from above: lighter at the top, darker at the bottom.
 		let lit = |top: Color, bottom: Color, from: f32, to: f32| Fill {
 			style: canvas::Style::Gradient(
@@ -75,21 +70,14 @@ impl canvas::Program<Message> for NavIcon {
 			rule: fill::Rule::EvenOdd,
 		};
 		match self.icon {
-			Icon::Menu => {
-				// Three raised bars, each with a soft shadow below it.
-				let shadow = Color::BLACK.scale_alpha(if palette.is_dark { 0.55 } else { 0.22 });
-				let top = mix(color, Color::WHITE, 0.45);
-				let bottom = mix(color, Color::BLACK, 0.2);
-				let bar = |y: f32| {
-					Path::rounded_rectangle(
-						point(3.5, y - 1.6),
-						Size::new(17.0 * scale, 3.2 * scale),
-						(1.6 * scale).into(),
-					)
-				};
-				for y in [6.0, 12.0, 18.0] {
-					frame.fill(&bar(y + 1.0), shadow);
-					frame.fill(&bar(y), lit(top, bottom, y - 1.6, y + 1.6));
+			Icon::Masonry => {
+				for (item, [x, y, width, height]) in MASONRY_TILES {
+					let tile = Path::rounded_rectangle(
+						point(x, y),
+						Size::new(width * scale, height * scale),
+						(MASONRY_TILE_RADIUS * scale).into(),
+					);
+					frame.fill(&tile, item.color(palette.is_dark));
 				}
 			}
 			Icon::Settings => {
@@ -126,9 +114,7 @@ impl canvas::Program<Message> for NavIcon {
 				// A tall, thin tree whose branches end in round clusters of
 				// leaves, in three greens so that neighbouring clusters stand
 				// apart. The trunk is drawn in the icon's ink.
-				let pale = hue(0x7CC242, 0xA6DA6C);
-				let mid = hue(0x3FA04F, 0x6CC47A);
-				let deep = hue(0x1D763A, 0x3BA05E);
+				let leaves = life_tree::colors(palette.is_dark);
 				let trunk = Path::new(|builder| {
 					builder.move_to(point(11.0, 23.0));
 					builder.line_to(point(12.9, 23.0));
@@ -150,19 +136,8 @@ impl canvas::Program<Message> for NavIcon {
 						..stroke
 					},
 				);
-				// Back to front: the bumpy crown, then the clusters the
-				// branches end in.
-				for (x, y, radius, shade) in [
-					(11.6, 5.6, 3.3, pale),
-					(14.8, 4.4, 3.2, pale),
-					(16.0, 7.6, 3.0, pale),
-					(13.0, 8.2, 3.0, pale),
-					(7.4, 8.4, 2.8, mid),
-					(7.2, 12.0, 2.7, pale),
-					(11.0, 12.6, 3.3, deep),
-					(16.6, 12.8, 3.0, mid),
-				] {
-					frame.fill(&Path::circle(point(x, y), radius * scale), shade);
+				for (x, y, radius, shade) in life_tree::LEAVES {
+					frame.fill(&Path::circle(point(x, y), radius * scale), leaves[shade]);
 				}
 			}
 			Icon::Calendar => {

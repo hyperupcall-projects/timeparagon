@@ -42,6 +42,16 @@ pub const PHONE_ROWS: [&[Item]; 6] = [
 	&[Item::Logs, Item::About],
 ];
 
+/// The navbar's masonry tiles, in (x, y, width, height) on a 24-unit square.
+/// Each tile takes its color from one of the destinations in the menu.
+pub const MASONRY_TILES: [(Item, [f32; 4]); 4] = [
+	(Item::BrainDump, [2.0, 2.0, 8.5, 11.0]),
+	(Item::Travel, [2.0, 15.5, 8.5, 6.5]),
+	(Item::Notes, [13.5, 2.0, 8.5, 7.0]),
+	(Item::People, [13.5, 11.5, 8.5, 10.5]),
+];
+pub const MASONRY_TILE_RADIUS: f32 = 1.8;
+
 /// One stroke of a picture, on a 24-unit square with y pointing down.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {

@@ -4,6 +4,7 @@
 //! The iced app turns these into widget styles and the Dioxus app turns them
 //! into CSS variables, so a change here reaches both.
 
+pub mod life_tree;
 pub mod palettes;
 pub mod settings_gear;
 

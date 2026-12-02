@@ -108,6 +108,9 @@ fn scheme_variables(scheme: Scheme) -> String {
 	for (name, color) in colors {
 		let _ = write!(css, "--{name}:{};", css_color(color));
 	}
+	for (shade, color) in look::life_tree::colors(dark).into_iter().enumerate() {
+		let _ = write!(css, "--life-leaf-{shade}:{};", css_color(color));
+	}
 	css.push_str(&grid_variables(palette.background.weakest.color));
 	for (name, elevation) in shadows {
 		let _ = write!(css, "--{name}:{};", shadow(elevation, dark));

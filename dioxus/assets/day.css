@@ -51,7 +51,7 @@ textarea {
 
 /* ---------------------------------------------------------------- navigation */
 
-/* Do, Plan and Tasks, then More and Settings. Tasks owns the second row. */
+/* Do, Plan and Tasks, then More, Life and Settings. Tasks owns the second row. */
 .nav-card {
     flex: none;
     position: relative;
@@ -1585,7 +1585,8 @@ textarea {
 
 /* ---------------------------------------------------------------- settings */
 
-.settings-page {
+.settings-page,
+.life-page {
     flex: 1;
     min-width: 0;
     min-height: 0;
@@ -1593,7 +1594,8 @@ textarea {
     flex-direction: column;
 }
 
-.settings-page-title {
+.settings-page-title,
+.life-page-title {
     flex: none;
     margin: 0;
     padding: 12px 12px 4px;
@@ -1610,7 +1612,8 @@ textarea {
     color: var(--muted);
 }
 
-.settings-body {
+.settings-body,
+.life-areas {
     flex: 1;
     min-height: 0;
     display: flex;
@@ -1624,7 +1627,8 @@ textarea {
     scrollbar-gutter: stable;
 }
 
-.settings-section {
+.settings-section,
+.life-area {
     flex: none;
     display: flex;
     flex-direction: column;
@@ -1636,6 +1640,24 @@ textarea {
     border: 1px solid var(--edge);
     border-radius: var(--radius-card);
     box-shadow: var(--shadow-card);
+}
+
+.life-area {
+    overflow-wrap: anywhere;
+}
+
+.life-area h2,
+.life-area p,
+.life-area ul {
+    margin: 0;
+}
+
+.life-area h2 {
+    font-size: 16px;
+}
+
+.life-area ul {
+    padding-inline-start: 20px;
 }
 
 .settings-section .settings-heading {
@@ -4301,9 +4323,21 @@ textarea {
         padding: 0 5px;
         font-size: 13px;
     }
+
+    .plan-anchor,
+    .plan-switch {
+        flex: 0 1 auto;
+        min-width: 0;
+    }
+
+    .plan-main {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
 }
 
-/* Keep the longest planning label and Tasks visible on small phones. */
+/* Keep every destination visible on small phones. */
 @media (max-width: 360px) {
     .nav-card {
         padding-inline: 8px;
@@ -4311,6 +4345,10 @@ textarea {
 
     .nav-row {
         gap: 2px;
+    }
+
+    .nav-card .nav-icon {
+        width: 32px;
     }
 
     .nav-card .nav-tab,
