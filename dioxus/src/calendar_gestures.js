@@ -207,12 +207,14 @@ function begin(target, x, y, id) {
         quietUntil = Date.now() + 600;
         return;
     }
+    // Completing a task is a tap. It must not select or drag the event.
+    if (target.closest('.event-check')) return;
     // A draft stays while the grid scrolls under it; a tap on the grid dismisses it.
     const draft = selected?.draft;
     if (!draft) deselect();
     const grid = target.closest('.grid[data-calendar-day]');
     const movable = target.closest('[data-calendar-event][data-draggable="true"]');
-    const source = movable?.disabled ? null : movable;
+    const source = movable && (movable.disabled || movable.dataset.sending === 'true') ? null : movable;
     const empty = grid && !target.closest('.grid-event') && !target.closest('.alarm-tap');
     if (!source && !empty && !(draft && grid)) return;
     pending = { source, grid: empty ? grid : null, x, y, id, dismiss: draft && !!grid };

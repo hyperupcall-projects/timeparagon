@@ -377,9 +377,21 @@ fn schedule_grid(
 								let opened = event.clone();
 								let color = day::display_color(event, settings, &model.calendars, search);
 								let title = day::display_title(event, search);
+								let completable = crate::shows_completion(event, search);
+								let task = event.clone();
+								let open_task = opened.clone();
 								rsx! {
-									button { class: "all-day-chip", "data-sending": event.details.sending, disabled: event.details.sending, style: "{crate::event_colors(color)}",
-										onclick: move |_| on_open.call(opened.clone()), "{title}"
+									if completable {
+										div { class: "all-day-chip has-check", "data-sending": event.details.sending, style: "{crate::event_colors(color)}",
+											button { class: "event-open", r#type: "button", disabled: event.details.sending,
+												onclick: move |_| on_open.call(open_task.clone()), "{title}"
+											}
+											{crate::completion_control(&task)}
+										}
+									} else {
+										button { class: "all-day-chip", "data-sending": event.details.sending, disabled: event.details.sending, style: "{crate::event_colors(color)}",
+											onclick: move |_| on_open.call(opened.clone()), "{title}"
+										}
 									}
 								}
 							}
@@ -412,32 +424,55 @@ fn schedule_grid(
 									let is_habit = timed.event.is_habit() && !search.hides_details(&timed.event);
 									let edit_habit = timed.event.clone();
 									let marked = marks.of(&timed.event, settings, search);
+									let completable = !is_block && !is_habit && crate::shows_completion(&timed.event, search);
+									let task = timed.event.clone();
+									let open_task = opened.clone();
 									rsx! {
-										button { key: "{timed.event.id}", class: if is_block { "grid-event block" } else if is_habit { "grid-event habit" } else { "grid-event" }, "data-sending": timed.event.details.sending, disabled: timed.event.details.sending,
-											style: "{crate::event_style(timed, *joined, search)}",
-											"data-calendar-event": timed.event.id.clone(),
-											"data-event-calendar": timed.event.calendar_id.clone(),
-											"data-draggable": crate::calendar_gestures::can_drag(&timed.event).to_string(),
-											"data-start-min": timed.scheduled_start_min,
-											"data-end-min": timed.scheduled_end_min,
-											"data-duration": (timed.event.end - timed.event.start).num_minutes(),
-											"data-before-start": timed.event.start.timestamp(),
-											"data-before-end": timed.event.end.timestamp(),
-											title: "{day::display_title(&timed.event, search)}\n{crate::event_when(&timed.event, time_format)}",
-											onclick: move |_| { if is_block || is_habit { on_block.call(opened.clone()); } else { on_open.call(opened.clone()); } },
-											if is_habit {
-												div { class: "block-label", onclick: move |event| { event.stop_propagation(); on_open.call(edit_habit.clone()); },
+										if completable {
+											div { key: "{timed.event.id}", class: "grid-event has-check", "data-sending": timed.event.details.sending,
+												style: "{crate::event_style(timed, *joined, search)}",
+												"data-calendar-event": timed.event.id.clone(),
+												"data-event-calendar": timed.event.calendar_id.clone(),
+												"data-draggable": crate::calendar_gestures::can_drag(&timed.event).to_string(),
+												"data-start-min": timed.scheduled_start_min,
+												"data-end-min": timed.scheduled_end_min,
+												"data-duration": (timed.event.end - timed.event.start).num_minutes(),
+												"data-before-start": timed.event.start.timestamp(),
+												"data-before-end": timed.event.end.timestamp(),
+												title: "{day::display_title(&timed.event, search)}\n{crate::event_when(&timed.event, time_format)}",
+												button { class: "event-open", r#type: "button", disabled: timed.event.details.sending,
+													onclick: move |_| on_open.call(open_task.clone()),
 													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
 												}
-											} else if is_block {
-												div { class: "block-label",
-													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
-												}
-											} else {
-												{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
+												{crate::completion_control(&task)}
 											}
-											if is_block { span { class: "block-plan", "Plan" } }
-											if is_habit { span { class: "block-plan", "Record" } }
+										} else {
+											button { key: "{timed.event.id}", class: if is_block { "grid-event block" } else if is_habit { "grid-event habit" } else { "grid-event" }, "data-sending": timed.event.details.sending, disabled: timed.event.details.sending,
+												style: "{crate::event_style(timed, *joined, search)}",
+												"data-calendar-event": timed.event.id.clone(),
+												"data-event-calendar": timed.event.calendar_id.clone(),
+												"data-draggable": crate::calendar_gestures::can_drag(&timed.event).to_string(),
+												"data-start-min": timed.scheduled_start_min,
+												"data-end-min": timed.scheduled_end_min,
+												"data-duration": (timed.event.end - timed.event.start).num_minutes(),
+												"data-before-start": timed.event.start.timestamp(),
+												"data-before-end": timed.event.end.timestamp(),
+												title: "{day::display_title(&timed.event, search)}\n{crate::event_when(&timed.event, time_format)}",
+												onclick: move |_| { if is_block || is_habit { on_block.call(opened.clone()); } else { on_open.call(opened.clone()); } },
+												if is_habit {
+													div { class: "block-label", onclick: move |event| { event.stop_propagation(); on_open.call(edit_habit.clone()); },
+														{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
+													}
+												} else if is_block {
+													div { class: "block-label",
+														{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
+													}
+												} else {
+													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
+												}
+												if is_block { span { class: "block-plan", "Plan" } }
+												if is_habit { span { class: "block-plan", "Record" } }
+											}
 										}
 									}
 								}
@@ -966,15 +1001,33 @@ fn schedule_day(
 						let dot = crate::css_color(if hidden { calendar::search::PRIVATE_COLOR } else { row.color });
 						let past = time.past[index];
 						let label = calendar::schedule::time_label(&event, format);
+						let completable = crate::shows_completion(&event, search);
+						let opened = event.clone();
+						let task = event.clone();
+						let entry_id = event.id.clone();
+						let sending = event.details.sending;
 						rsx! {
-							div { key: "{event.id}", class: "schedule-entry", "data-sending": event.details.sending,
+							div { key: "{entry_id}", class: "schedule-entry", "data-sending": sending,
 								if needle == Some(index) { div { class: "schedule-now", role: "separator", aria_label: "Current time" } }
-								button {
-									class: if past { "schedule-row past" } else { "schedule-row" },
-									onclick: move |_| on_open.call(event.clone()),
-									span { class: "schedule-dot", style: "background:{dot}" }
-									span { class: "schedule-time", "{label}" }
-									span { class: "schedule-title", "{title}" }
+								if completable {
+									div { class: "schedule-line",
+										button {
+											class: if past { "schedule-row past" } else { "schedule-row" },
+											onclick: move |_| on_open.call(opened.clone()),
+											span { class: "schedule-dot", style: "background:{dot}" }
+											span { class: "schedule-time", "{label}" }
+											span { class: "schedule-title", "{title}" }
+										}
+										{crate::completion_control(&task)}
+									}
+								} else {
+									button {
+										class: if past { "schedule-row past" } else { "schedule-row" },
+										onclick: move |_| on_open.call(event.clone()),
+										span { class: "schedule-dot", style: "background:{dot}" }
+										span { class: "schedule-time", "{label}" }
+										span { class: "schedule-title", "{title}" }
+									}
 								}
 							}
 						}

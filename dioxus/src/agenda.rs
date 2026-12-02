@@ -125,17 +125,45 @@ pub fn AgendaDays(
 								let dot = css_color(row.color);
 								let done = row.event.completed;
 								let event = row.event.clone();
+								let completable = crate::shows_completion(&event, &search);
+								let opened = event.clone();
+								let task = event.clone();
+								let name = if done {
+									"editor-item-name task-title done"
+								} else {
+									"editor-item-name"
+								};
 								rsx! {
-									button {
-										key: "{row.event.id}",
-										class: "editor-item editor-pick",
-										"data-sending": row.event.details.sending,
-										disabled: row.event.details.sending,
-										onclick: move |_| on_open.call(event.clone()),
-										span { class: "day-dot", style: "background: {dot};" }
-										span { class: if done { "editor-item-name task-title done" } else { "editor-item-name" },
-											"{row.event.title}"
-											span { class: "hint editor-item-sub", "{row.time}" }
+									if completable {
+										div {
+											key: "{event.id}",
+											class: "editor-item editor-pick agenda-line",
+											"data-sending": event.details.sending,
+											button {
+												class: "agenda-open",
+												r#type: "button",
+												disabled: event.details.sending,
+												onclick: move |_| on_open.call(opened.clone()),
+												span { class: "day-dot", style: "background: {dot};" }
+												span { class: "{name}",
+													"{event.title}"
+													span { class: "hint editor-item-sub", "{row.time}" }
+												}
+											}
+											{crate::completion_control(&task)}
+										}
+									} else {
+										button {
+											key: "{event.id}",
+											class: "editor-item editor-pick",
+											"data-sending": event.details.sending,
+											disabled: event.details.sending,
+											onclick: move |_| on_open.call(event.clone()),
+											span { class: "day-dot", style: "background: {dot};" }
+											span { class: "{name}",
+												"{event.title}"
+												span { class: "hint editor-item-sub", "{row.time}" }
+											}
 										}
 									}
 								}

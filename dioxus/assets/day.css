@@ -4304,6 +4304,119 @@ textarea {
 .planner-day-grid .half-hour { border-top-style: dotted; opacity: .6; }
 .planner-schedule[data-days="3"] .event-title, .planner-schedule[data-days="3"] .event-time { font-size: 11px; }
 .planner-schedule .grid-event { padding-left: 3px; padding-right: 3px; }
+.planner-schedule .grid-event.has-check,
+.planner-column-head .all-day-chip.has-check { padding: 0; }
+
+/* The completion checkbox sits on the right of a task, as on the desktop. */
+.event-check {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    flex: none;
+}
+.event-check:disabled { cursor: not-allowed; opacity: 0.6; }
+.event-check-box {
+    width: 14px;
+    height: 14px;
+    max-width: calc(100% - 4px);
+    max-height: calc(100% - 4px);
+    box-sizing: border-box;
+    border: 1.2px solid currentColor;
+    border-radius: 2px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.event-check-tick { width: 14px; height: 14px; opacity: 0; }
+.event-check[aria-pressed="true"] .event-check-tick,
+.event-check:active .event-check-tick { opacity: 1; }
+.event-check:focus-visible .event-check-box { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.grid-event.has-check {
+    --check-lane: min(32px, 40%);
+    padding: 0;
+    cursor: default;
+}
+.grid-event.has-check .event-open {
+    appearance: none;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: calc(100% - var(--check-lane));
+    margin: 0;
+    padding: 0 var(--event-pad-right) 0 var(--event-pad-left);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    align-items: stretch;
+    overflow: hidden;
+    text-align: left;
+    font: inherit;
+    font-size: 13px;
+    color: inherit;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+}
+.grid-event.has-check .event-check {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--check-lane);
+}
+.all-day-chip.has-check {
+    display: flex;
+    align-items: stretch;
+    padding: 0;
+    cursor: default;
+}
+.all-day-chip.has-check .event-open {
+    flex: 1;
+    min-width: 0;
+    appearance: none;
+    margin: 0;
+    padding: 4px 0 4px 8px;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.all-day-chip.has-check .event-check { width: 36px; }
+.schedule-line { display: flex; align-items: center; min-width: 0; }
+.schedule-line .schedule-row { flex: 1; width: auto; }
+.schedule-line .event-check { width: 40px; align-self: stretch; }
+.schedule-entry:has(.schedule-row.past) .event-check { opacity: 0.4; }
+.agenda-line.editor-pick { padding: 0 0 0 10px; gap: 0; }
+.agenda-open {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 40px;
+    padding: 6px 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.agenda-line .event-check { width: 40px; }
 .month-mode .full-month { flex: 1; min-height: 0; grid-auto-rows: minmax(60px, 1fr); overflow-y: auto; padding-bottom: 64px; }
 .full-month .planner-date { align-items: stretch; border-top: 1px solid var(--edge); border-right: 1px solid var(--edge); }
 .full-month .planner-number { align-self: center; flex: none; }

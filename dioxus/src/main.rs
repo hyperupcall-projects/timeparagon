@@ -584,6 +584,106 @@ pub(crate) fn month_picker(
 	}
 }
 
+/// Whether a calendar row offers the desktop's completion checkbox: a task, or
+/// a habit occurrence. Deadline markers and hidden details stay plain.
+pub(crate) fn shows_completion(event: &Event, search: &Search) -> bool {
+	!search.hides_details(event)
+		&& !calendar::deadline::is_marker(event)
+		&& (event.is_task() || event.details.habit)
+}
+
+/// The checkbox for one task or habit, on the right of its row.
+pub(crate) fn completion_control(event: &Event) -> Element {
+	let event = event.clone();
+	rsx! { EventCheck { key: "{event.id}:{event.completed}", event } }
+}
+
+/// Toggles completion without opening the event. The tick follows the press
+/// immediately, then the calendar reloads the saved copy.
+#[component]
+fn EventCheck(event: Event) -> Element {
+	let incoming = event.completed;
+	let mut shown = use_signal(move || incoming);
+	let mut busy = use_signal(|| false);
+	// Keep the optimistic tick until the reloaded event agrees, including after
+	// the save finishes and before that reload lands.
+	let checked = if busy() || shown() != incoming {
+		shown()
+	} else {
+		incoming
+	};
+	let label = if checked {
+		"Mark incomplete"
+	} else {
+		"Mark complete"
+	};
+	let changes = try_use_context::<calendar_data::Changes>();
+	let saved = event.clone();
+	rsx! {
+		button {
+			class: "event-check",
+			r#type: "button",
+			title: "{label}",
+			aria_label: "{label}",
+			aria_pressed: "{checked}",
+			disabled: busy() || event.details.sending,
+			onclick: move |click| {
+				click.stop_propagation();
+				if busy() || saved.details.sending {
+					return;
+				}
+				let next = !checked;
+				shown.set(next);
+				busy.set(true);
+				let mut updated = saved.clone();
+				updated.completed = next;
+				updated.details.habit_completed_at =
+					updated.completed.then(timeparagon_core::clock::now);
+				spawn(async move {
+					let result = editor::worker(move || {
+						if updated.is_task() {
+							calendar::set_linked_task_status(
+								&updated,
+								if updated.completed {
+									tb::TaskStatus::Completed
+								} else {
+									tb::TaskStatus::Active
+								},
+							)
+						} else {
+							calendar::set_habit_completed(&updated)?;
+							Ok(updated)
+						}
+					})
+					.await;
+					busy.set(false);
+					match result {
+						Ok(updated) => {
+							crate::habits::record_completion(&updated);
+							if let Some(calendar_data::Changes(mut changes)) = changes {
+								changes.set(changes() + 1);
+							}
+						}
+						Err(_) => shown.set(!next),
+					}
+				});
+			},
+			span { class: "event-check-box", "aria-hidden": "true",
+				svg {
+					class: "event-check-tick",
+					view_box: "0 0 14 14",
+					fill: "none",
+					stroke: "currentColor",
+					stroke_width: "1.8",
+					stroke_linecap: "round",
+					stroke_linejoin: "round",
+					path { d: "M2.8 7 L6 10.5 L11.5 3.5" }
+				}
+			}
+		}
+	}
+}
+
 /// An all-day event: a full-width bar in the event's own color.
 fn all_day_chip(
 	event: &Event,
@@ -601,15 +701,35 @@ fn all_day_chip(
 	} else {
 		day::display_title(event, search)
 	};
+	let completable = shows_completion(event, search);
+	let task = event.clone();
+	let open_task = opened.clone();
 	rsx! {
-		button {
-			class: "all-day-chip",
-			"data-sending": event.details.sending,
-			disabled: event.details.sending,
-			style: "{style}",
-			title: "{title}",
-			onclick: move |_| editing.set(Some(opened.clone())),
-			"{title}"
+		if completable {
+			div {
+				class: "all-day-chip has-check",
+				"data-sending": event.details.sending,
+				style: "{style}",
+				title: "{title}",
+				button {
+					class: "event-open",
+					r#type: "button",
+					disabled: event.details.sending,
+					onclick: move |_| editing.set(Some(open_task.clone())),
+					"{title}"
+				}
+				{completion_control(&task)}
+			}
+		} else {
+			button {
+				class: "all-day-chip",
+				"data-sending": event.details.sending,
+				disabled: event.details.sending,
+				style: "{style}",
+				title: "{title}",
+				onclick: move |_| editing.set(Some(opened.clone())),
+				"{title}"
+			}
 		}
 	}
 }
@@ -992,6 +1112,35 @@ fn timed_event_view(
 					onclick: move |_| sleep_timer.press.call(night.clone()),
 					"{timer.label()}"
 				}
+			}
+		}
+	} else if shows_completion(&timed.event, search) {
+		// A task keeps its checkbox on the right. Linked habits keep Record
+		// instead, from the branch above.
+		let task = timed.event.clone();
+		rsx! {
+			div {
+				key: "{id}",
+				class: "grid-event has-check",
+				"data-sending": timed.event.details.sending,
+				"data-calendar-event": timed.event.id.clone(),
+				"data-event-calendar": timed.event.calendar_id.clone(),
+				"data-draggable": calendar_gestures::can_drag(&timed.event).to_string(),
+				"data-start-min": timed.scheduled_start_min,
+				"data-end-min": timed.scheduled_end_min,
+				"data-duration": (timed.event.end - timed.event.start).num_minutes(),
+				"data-before-start": timed.event.start.timestamp(),
+				"data-before-end": timed.event.end.timestamp(),
+				style: "{style}",
+				title: "{tooltip}",
+				button {
+					class: "event-open",
+					r#type: "button",
+					disabled: timed.event.details.sending,
+					onclick: move |_| editing.set(Some(opened.clone())),
+					{label}
+				}
+				{completion_control(&task)}
 			}
 		}
 	} else {
@@ -1843,6 +1992,84 @@ mod sheet_tests {
 		let html = render(app);
 		assert_eq!(html.matches(">Record<").count(), 2, "{html}");
 		assert_eq!(html.matches(">Plan<").count(), 1, "{html}");
+		assert!(!html.contains("event-check"), "{html}");
+	}
+
+	#[test]
+	fn tasks_on_the_calendar_have_a_completion_checkbox() {
+		fn app() -> Element {
+			let start = Local.with_ymd_and_hms(2026, 11, 4, 9, 0, 0).unwrap();
+			let task = |id: &str, title: &str, hour: u32, completed: bool| {
+				let mut event = Event {
+					id: format!("task:{id}"),
+					calendar_id: "tasks:inbox".into(),
+					title: title.into(),
+					start: start + chrono::Duration::hours(i64::from(hour)),
+					end: start + chrono::Duration::hours(i64::from(hour) + 1),
+					all_day: false,
+					color: calendar::colors::DEFAULT_EVENT,
+					completed,
+					details: calendar::Details::default(),
+				};
+				event.details.options.visibility = calendar::event_options::Visibility::Public;
+				event
+			};
+			let mut meeting = task("meeting", "Standup", 0, false);
+			meeting.id = "meeting".into();
+			meeting.calendar_id = "work".into();
+			let mut marker = task("due", "Deadline", 3, false);
+			marker.id = "deadline:task:write".into();
+			let mut hidden = task("secret", "Secret task", 4, false);
+			hidden.details.options.visibility = calendar::event_options::Visibility::Private;
+			let snapshot = calendar::Snapshot {
+				revision: 0,
+				calendars: Vec::new(),
+				events: vec![
+					task("write", "Write notes", 0, false),
+					task("done", "File notes", 1, true),
+					meeting,
+					marker,
+					hidden,
+				],
+				day: today(),
+				fetched_at: start,
+				notice: None,
+			};
+			let settings = CalendarSettings::default();
+			let model = day::build_model(&snapshot, &settings);
+			let editing = use_signal(|| None::<Event>);
+			let block = use_signal(|| None::<String>);
+			let search = Search {
+				details_by_visibility: true,
+				..Search::default()
+			};
+			timeline(
+				&model,
+				&[],
+				&settings,
+				Marks {
+					notes: &Default::default(),
+					habits: &Default::default(),
+					places: &[],
+				},
+				TimeFormat::TwentyFourHour,
+				block,
+				editing,
+				SleepTimer {
+					busy: false,
+					press: Callback::new(|_| {}),
+				},
+				1.0,
+				&search,
+			)
+		}
+		let html = render(app);
+		assert_eq!(html.matches("class=\"event-check\"").count(), 2, "{html}");
+		assert_eq!(html.matches("Mark complete").count(), 2, "{html}");
+		assert_eq!(html.matches("Mark incomplete").count(), 2, "{html}");
+		assert!(html.contains("aria-pressed=\"true\""), "{html}");
+		assert!(html.contains("Write notes"), "{html}");
+		assert!(!html.contains("Secret task"), "{html}");
 	}
 
 	#[test]
