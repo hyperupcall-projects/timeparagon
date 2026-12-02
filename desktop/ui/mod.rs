@@ -415,45 +415,17 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		.width(Fill)
 		.height(Fill);
 		if state.sidebar.is_some() {
-			// The add-task bar belongs to the main panel; floating editors
+			// The bottom bar belongs to the main panel; floating editors
 			// never participate in its layout.
 			let borders = 2.0 * state.frame_border_width(state.main_window);
 			let footer_width = (state.calendar_width() - borders).max(1.0).min(size.width);
-			let add = container(
-				tooltip(
-					button(text("+").size(14).center().width(Fill))
-						.width(Fill)
-						.height(PANEL_ACTION_HEIGHT)
-						.padding(0)
-						.style(crate::ui::controls::square)
-						.on_press(Message::Inbox(crate::inbox::Action::NewTask)),
-					text("Create new item").size(12),
-					tooltip::Position::Top,
-				)
-				.style(crate::ui::controls::surface),
-			)
-			.id("panel-add-task")
-			.width(Length::Fixed(
-				(footer_width * PANEL_ADD_SHARE).max(PANEL_ACTION_HEIGHT * 2.0),
-			))
-			.height(PANEL_ACTION_HEIGHT);
-			base = base.push(
-				container(
-					row![activity_button(state), add]
-						.spacing(0)
-						.align_y(Alignment::Center),
-				)
-				.id("panel-footer")
-				.width(Length::Fixed(footer_width))
-				.height(PANEL_ACTION_HEIGHT),
-			);
+			base = base.push(panel_footer(
+				state,
+				Length::Fixed(footer_width),
+				footer_width,
+			));
 		} else {
-			base = base.push(
-				container(activity_button(state))
-					.id("panel-footer")
-					.width(Fill)
-					.height(PANEL_ACTION_HEIGHT),
-			);
+			base = base.push(panel_footer(state, Fill, size.width));
 		}
 		// Adding/removing a wrapper resets the state of all its descendants.
 		// Keep one stack with the calendar first, and append active dialogs.
@@ -644,11 +616,8 @@ fn drag_ghost<'a>(
 		.into()
 }
 
-/// Height of the bottom add-task button.
-const PANEL_ACTION_HEIGHT: f32 = 22.0;
-/// The part of the footer the add-task button takes; what the app is doing
-/// takes the rest.
-const PANEL_ADD_SHARE: f32 = 0.3;
+/// Height of the bottom footer bar.
+const PANEL_ACTION_HEIGHT: f32 = 26.0;
 
 /// The Schedule destination opens the day panel.
 pub fn calendar_view_label(_state: &State) -> &'static str {
@@ -1201,33 +1170,198 @@ fn below_left_of_tabs<'a>(
 	.into()
 }
 
+#[derive(Clone, Copy)]
+enum FooterIcon {
+	Logs { busy: bool },
+	Plus,
+}
+
+impl iced::widget::canvas::Program<Message> for FooterIcon {
+	type State = ();
+
+	fn draw(
+		&self,
+		_state: &(),
+		renderer: &iced::Renderer,
+		theme: &iced::Theme,
+		bounds: iced::Rectangle,
+		_cursor: iced::mouse::Cursor,
+	) -> Vec<iced::widget::canvas::Geometry> {
+		use iced::widget::canvas::{self, Frame, LineCap, LineJoin, Path, Stroke};
+		let mut frame = Frame::new(renderer, bounds.size());
+		let scale = bounds.width.min(bounds.height) / 24.0;
+		let palette = theme.extended_palette();
+		match *self {
+			FooterIcon::Logs { busy } => {
+				let color = if busy {
+					palette.background.weakest.text
+				} else {
+					palette.secondary.base.color
+				};
+				let stroke = Stroke {
+					style: canvas::Style::Solid(color),
+					width: 2.0 * scale,
+					line_cap: LineCap::Round,
+					line_join: LineJoin::Round,
+					..Default::default()
+				};
+				for shape in timeparagon_core::more_menu::Item::Logs.picture() {
+					frame.stroke(&more_menu::path(*shape, scale), stroke);
+				}
+			}
+			FooterIcon::Plus => {
+				let stroke = Stroke {
+					style: canvas::Style::Solid(palette.primary.weak.text),
+					width: 2.3 * scale,
+					line_cap: LineCap::Round,
+					line_join: LineJoin::Round,
+					..Default::default()
+				};
+				let point = |x: f32, y: f32| iced::Point::new(x * scale, y * scale);
+				frame.stroke(&Path::line(point(12.0, 5.0), point(12.0, 19.0)), stroke);
+				frame.stroke(&Path::line(point(5.0, 12.0), point(19.0, 12.0)), stroke);
+			}
+		}
+		vec![frame.into_geometry()]
+	}
+}
+
+fn footer_icon<'a>(icon: FooterIcon, size: f32) -> Element<'a, Message> {
+	iced::widget::canvas(icon).width(size).height(size).into()
+}
+
+fn footer_divider(theme: &iced::Theme) -> iced::widget::rule::Style {
+	iced::widget::rule::Style {
+		color: theme.extended_palette().background.strong.color,
+		radius: 0.0.into(),
+		fill_mode: iced::widget::rule::FillMode::Full,
+		snap: true,
+	}
+}
+
+/// The bottom action bar: background activity / Logs on the left, beside
+/// Multimedia entry and Manual entry.
+fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Element<'a, Message> {
+	let compact = available_width < 320.0;
+	let font_size = if compact { 11.0 } else { 12.0 };
+	let icon_size = if compact { 12.0 } else { 13.0 };
+	let gap = if compact { 3.0 } else { 5.0 };
+	let pad = if compact { [0, 4] } else { [0, 6] };
+
+	let entry_button = |id: &'static str, label: &'static str, tip: &'static str, action| {
+		let content = row![
+			footer_icon(FooterIcon::Plus, icon_size),
+			text(label)
+				.size(font_size)
+				.font(iced::Font {
+					weight: iced::font::Weight::Semibold,
+					..iced::Font::DEFAULT
+				})
+				.wrapping(text::Wrapping::None),
+		]
+		.spacing(gap)
+		.align_y(Alignment::Center);
+		container(
+			tooltip(
+				button(
+					container(content)
+						.clip(true)
+						.width(Fill)
+						.height(Fill)
+						.center_x(Fill)
+						.center_y(Fill),
+				)
+				.width(Fill)
+				.height(Fill)
+				.padding(pad)
+				.style(crate::ui::controls::footer_entry)
+				.on_press(Message::Inbox(action)),
+				text(tip).size(12),
+				tooltip::Position::Top,
+			)
+			.style(crate::ui::controls::surface),
+		)
+		.id(id)
+		.width(Fill)
+		.height(Fill)
+	};
+
+	let buttons = row![
+		activity_button(state, font_size, icon_size, gap, pad),
+		iced::widget::rule::vertical(1).style(footer_divider),
+		entry_button(
+			"panel-add-multimedia",
+			"Multimedia entry",
+			"Add from voice, text, or picture",
+			crate::inbox::Action::NewMultimedia,
+		),
+		iced::widget::rule::vertical(1).style(footer_divider),
+		entry_button(
+			"panel-add-task",
+			"Manual entry",
+			"Create new item manually",
+			crate::inbox::Action::NewTask,
+		),
+	]
+	.spacing(0)
+	.width(Fill)
+	.height(Fill)
+	.align_y(Alignment::Center);
+
+	container(
+		column![
+			iced::widget::rule::horizontal(1).style(footer_divider),
+			buttons,
+		]
+		.spacing(0)
+		.width(Fill)
+		.height(Fill),
+	)
+	.id("panel-footer")
+	.width(width)
+	.height(PANEL_ACTION_HEIGHT)
+	.into()
+}
+
 /// The foot of the panel's left side: what is happening in the background,
 /// or "Logs" when nothing is. It opens the log either way.
-fn activity_button<'a>(state: &State) -> Element<'a, Message> {
+fn activity_button<'a>(
+	state: &State,
+	font_size: f32,
+	icon_size: f32,
+	gap: f32,
+	pad: [u16; 2],
+) -> Element<'a, Message> {
+	let busy = state.activity.busy();
 	let label = text(state.activity.label().to_owned())
-		.size(12)
+		.size(font_size)
 		.wrapping(text::Wrapping::None);
-	let label = if state.activity.busy() {
+	let label = if busy {
 		label
 	} else {
 		label.style(text::secondary)
 	};
+	let content = row![footer_icon(FooterIcon::Logs { busy }, icon_size), label]
+		.spacing(gap)
+		.align_y(Alignment::Center);
 	container(
 		button(
-			container(label)
+			container(content)
 				.clip(true)
 				.width(Fill)
 				.height(Fill)
-				.align_y(Alignment::Center),
+				.center_x(Fill)
+				.center_y(Fill),
 		)
 		.width(Fill)
-		.height(PANEL_ACTION_HEIGHT)
-		.padding([0, 6])
-		.style(crate::ui::controls::square)
+		.height(Fill)
+		.padding(pad)
+		.style(crate::ui::controls::footer_neutral)
 		.on_press(Message::Navigation(NavigationMessage::ActivityLogToggled)),
 	)
 	.id("activity-status")
 	.width(Fill)
+	.height(Fill)
 	.into()
 }
 

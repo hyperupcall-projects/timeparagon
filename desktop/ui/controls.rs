@@ -985,6 +985,58 @@ pub fn square(t: &Theme, s: button::Status) -> button::Style {
 	style
 }
 
+/// Flat neutral segment in the bottom bar (e.g. Logs).
+pub fn footer_neutral(t: &Theme, s: button::Status) -> button::Style {
+	let palette = t.extended_palette();
+	let card = card_color(t);
+	let (background, text_color) = match s {
+		button::Status::Hovered => (
+			palette.background.weaker.color,
+			palette.background.weaker.text,
+		),
+		button::Status::Pressed => (palette.background.weak.color, palette.background.weak.text),
+		button::Status::Disabled => (palette.background.base.color, palette.secondary.base.color),
+		button::Status::Active => (card.color, card.text),
+	};
+	button::Style {
+		background: Some(background.into()),
+		text_color,
+		border: Border::default(),
+		..Default::default()
+	}
+}
+
+/// Flat softly accent-tinted segment in the bottom bar (Multimedia / Manual entry).
+pub fn footer_entry(t: &Theme, s: button::Status) -> button::Style {
+	let palette = t.extended_palette();
+	let (background, text_color) = match s {
+		button::Status::Hovered => (
+			look::tint(
+				palette.background.weaker.color,
+				palette.primary.base.color,
+				look::TODAY_HOVER_TINT,
+			),
+			palette.primary.weak.text,
+		),
+		button::Status::Pressed => (
+			look::tint(
+				palette.background.weak.color,
+				palette.primary.base.color,
+				look::TODAY_PRESS_TINT,
+			),
+			palette.primary.weak.text,
+		),
+		button::Status::Disabled => (palette.background.base.color, palette.secondary.base.color),
+		button::Status::Active => (palette.primary.weak.color, palette.primary.weak.text),
+	};
+	button::Style {
+		background: Some(background.into()),
+		text_color,
+		border: Border::default(),
+		..Default::default()
+	}
+}
+
 /// A quiet primary tint that keeps the normal button's readable text and edge.
 pub fn subtle_primary(t: &Theme, s: button::Status) -> button::Style {
 	let mut style = secondary(t, s);

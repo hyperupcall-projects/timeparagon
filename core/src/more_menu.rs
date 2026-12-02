@@ -286,26 +286,18 @@ const ALARMS: &[Shape] = &[
 	Shape::Lines(&[(17.5, 19.5), (19.0, 21.5)]),
 ];
 
-/// A bulleted list.
+/// A terminal box with a prompt and log lines.
 const LOGS: &[Shape] = &[
-	Shape::Circle {
-		x: 5.0,
-		y: 6.0,
-		radius: 1.0,
+	Shape::RoundedRect {
+		x: 3.0,
+		y: 4.0,
+		width: 18.0,
+		height: 16.0,
+		radius: 2.5,
 	},
-	Shape::Circle {
-		x: 5.0,
-		y: 12.0,
-		radius: 1.0,
-	},
-	Shape::Circle {
-		x: 5.0,
-		y: 18.0,
-		radius: 1.0,
-	},
-	Shape::Lines(&[(9.5, 6.0), (20.0, 6.0)]),
-	Shape::Lines(&[(9.5, 12.0), (20.0, 12.0)]),
-	Shape::Lines(&[(9.5, 18.0), (20.0, 18.0)]),
+	Shape::Lines(&[(7.0, 9.5), (10.0, 12.0), (7.0, 14.5)]),
+	Shape::Lines(&[(12.5, 10.0), (17.5, 10.0)]),
+	Shape::Lines(&[(12.5, 14.0), (16.0, 14.0)]),
 ];
 
 /// A lowercase i in a circle.

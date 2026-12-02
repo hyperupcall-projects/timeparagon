@@ -2594,8 +2594,8 @@ textarea {
 
 /* ------------------------------------------------------------- added sheets */
 
-/* The desktop's panel footer, a little taller for a finger: what is
-   happening in the background (or Logs), and the button that adds. */
+/* The desktop's panel footer: what is happening in the background (or
+   Logs), beside Multimedia entry and Manual entry. */
 .panel-footer {
     flex: none;
     display: flex;
@@ -2609,27 +2609,35 @@ textarea {
 .panel-activity,
 .panel-add {
     appearance: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: 1;
+    min-width: 0;
     height: 100%;
     margin: 0;
-    padding: 0;
+    padding: 0 4px;
+    overflow: hidden;
     border: none;
     border-radius: 0;
     background: var(--card);
     color: var(--on-card);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     cursor: pointer;
 }
 
+.panel-activity + .panel-add,
+.panel-add + .panel-add {
+    border-left: 1px solid var(--edge);
+}
+
 .panel-activity {
-    flex: 1;
-    min-width: 0;
-    padding: 0 6px;
-    overflow: hidden;
-    text-align: left;
-    font-size: 12px;
-    white-space: nowrap;
-    text-overflow: ellipsis;
     color: var(--muted);
-    border-right: 1px solid var(--edge);
+    font-weight: 400;
 }
 
 .panel-activity.busy {
@@ -2642,17 +2650,24 @@ textarea {
 }
 
 .panel-add {
-    flex: none;
-    width: max(30%, calc(2 * var(--footer-height)));
-    font-size: 16px;
+    background: var(--accent-soft);
+    color: var(--on-accent-soft);
 }
 
-.panel-activity:active,
-.panel-add:enabled:active {
+.panel-footer-icon {
+    flex: none;
+}
+
+.panel-activity:active {
     background: var(--pressed);
 }
 
+.panel-add:enabled:active {
+    background: var(--accent-faint-pressed);
+}
+
 .panel-add:disabled {
+    background: var(--card);
     color: var(--muted);
     cursor: default;
 }

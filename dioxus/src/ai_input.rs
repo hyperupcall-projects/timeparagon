@@ -163,8 +163,8 @@ pub enum Capture {
 }
 
 impl Capture {
-	pub const ALL: [Capture; 5] = [
-		Capture::Manual,
+	/// The ways a recording, text or picture is read in.
+	pub const MULTIMEDIA: [Capture; 4] = [
 		Capture::Voice,
 		Capture::Text,
 		Capture::Picture,

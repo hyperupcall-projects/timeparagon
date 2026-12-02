@@ -814,8 +814,19 @@ fn creation_form<'a>(
 	let cancel = (!draft.saving).then_some(msg(Action::Cancel));
 
 	let capture = draft.capture;
+	let title: Element<'a, Message> = if capture == Capture::Manual {
+		text("Manual entry")
+			.size(label + 2.0)
+			.font(iced::Font {
+				weight: iced::font::Weight::Bold,
+				..iced::Font::DEFAULT
+			})
+			.into()
+	} else {
+		capture_chooser(draft, busy, metrics)
+	};
 	let heading = row![
-		capture_chooser(draft, busy, metrics),
+		title,
 		Space::new().width(Fill),
 		button(text("✕").size(label).center())
 			.width(iced::Length::Fixed(metrics.icon_button()))
@@ -930,8 +941,8 @@ fn capture_icon<'a>(capture: Capture, size: f32) -> Option<Element<'a, Message>>
 /// How wide the capture chooser's list opens.
 const CAPTURE_MENU_WIDTH: f32 = 260.0;
 
-/// The way the item is being captured, at the top of the form, opening a list
-/// of the others: typing it in, or having a recording, text or picture read.
+/// The multimedia source chosen at the top of the form, opening a list of the
+/// other multimedia inputs: recording, text, camera or file upload.
 fn capture_chooser<'a>(draft: &'a Draft, busy: bool, metrics: &Metrics) -> Element<'a, Message> {
 	let label = metrics.label();
 	let icon_size = label + 6.0;
@@ -955,7 +966,7 @@ fn capture_chooser<'a>(draft: &'a Draft, busy: bool, metrics: &Metrics) -> Eleme
 			.on_press(msg(Action::Capture(capture)))
 	};
 	let mut list = column![].spacing(2).width(Fill);
-	for capture in Capture::ALL {
+	for capture in Capture::MULTIMEDIA {
 		list = list.push(entry(capture, capture == draft.capture));
 	}
 	let menu = container(list)
@@ -1419,17 +1430,23 @@ mod tests {
 			state.editor_window = Some(iced::window::Id::unique());
 
 			let mut ui = simulator(&state, 400.0);
-			ui.click("+").unwrap();
+			ui.click("Manual entry").unwrap();
 			let message = ui
 				.into_messages()
 				.find(|message| matches!(message, Message::Inbox(Action::NewTask)))
-				.expect("the bottom plus opens a task");
+				.expect("manual entry opens a task");
 			let _ = crate::app::update(&mut state, message);
 
 			let mut main = simulator(&state, 400.0);
 			assert!(main.find("Manual entry").is_ok(), "{view:?}");
 			assert!(main.find("Cancel").is_ok(), "{view:?}");
-			for hidden in ["Schedule", "Plan Day", "Settings", "+", "Reply to Sam"] {
+			for hidden in [
+				"Schedule",
+				"Plan Day",
+				"Settings",
+				"Multimedia entry",
+				"Reply to Sam",
+			] {
 				assert!(
 					main.find(hidden).is_err(),
 					"{hidden} must be replaced by the form"
@@ -1447,7 +1464,7 @@ mod tests {
 			let _ = crate::app::update(&mut state, Message::Inbox(Action::Cancel));
 			let mut main = simulator(&state, 400.0);
 			assert!(main.find("Schedule").is_ok());
-			assert!(main.find("+").is_ok());
+			assert!(main.find("Manual entry").is_ok());
 		}
 	}
 
@@ -1483,12 +1500,16 @@ mod tests {
 			assert!(ui.find("Record voice").is_err());
 			assert!(ui.find("Start recording").is_err());
 		}
-		click_through(&mut state, "Manual entry");
+		let _ = crate::app::update(&mut state, msg(Action::Cancel));
+		let _ = crate::app::update(&mut state, msg(Action::NewMultimedia));
+		assert_eq!(state.inbox.draft.as_ref().unwrap().capture, Capture::Voice);
+		click_through(&mut state, "Record voice");
 		{
 			let mut ui = simulator(&state, 400.0);
-			for capture in Capture::ALL {
+			for capture in Capture::MULTIMEDIA {
 				assert!(ui.find(capture.label()).is_ok(), "{capture:?}");
 			}
+			assert!(ui.find("Manual entry").is_err());
 		}
 		click_through(&mut state, "Paste text");
 		assert_eq!(state.inbox.draft.as_ref().unwrap().capture, Capture::Text);

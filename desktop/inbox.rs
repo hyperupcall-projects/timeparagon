@@ -91,8 +91,7 @@ pub enum Capture {
 }
 
 impl Capture {
-	pub const ALL: [Capture; 5] = [
-		Capture::Manual,
+	pub const MULTIMEDIA: [Capture; 4] = [
 		Capture::Voice,
 		Capture::Text,
 		Capture::Picture,
@@ -175,8 +174,10 @@ pub enum Action {
 	OverdueSort(InboxSort),
 	/// A list's search box changed.
 	Search(TaskList, String),
-	/// Open the add something popup.
+	/// Open the add something popup for manual entry.
 	NewTask,
+	/// Open the add something popup for multimedia entry.
+	NewMultimedia,
 	KindSelected(calendar::DraftKind),
 	/// Open or close the capture chooser.
 	CaptureMenu(bool),
@@ -367,19 +368,12 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			Task::none()
 		}
 		Action::NewTask => {
-			state.inbox.error = None;
-			if state.inbox.draft.is_none() {
-				state.inbox.previous_calendar_draft = state.calendar.draft.take();
-				let editor = crate::task_editor::Editor::new(&mut state.task_operations);
-				state.inbox.draft = Some(Draft {
-					event: Some(blank_event()),
-					editor,
-					..Draft::default()
-				});
-				state.calendar.error = None;
-				state.task_description = iced::widget::text_editor::Content::new();
-			}
+			open_draft(state, Capture::Manual);
 			operation::focus(Id::new(TITLE_FIELD))
+		}
+		Action::NewMultimedia => {
+			open_draft(state, Capture::Voice);
+			Task::none()
 		}
 		Action::KindSelected(kind) => creation::select(state, kind),
 		Action::CaptureMenu(open) => edit(state, |draft| draft.capture_menu = open),
@@ -552,6 +546,22 @@ pub(crate) fn awaiting_proposal(state: &State) -> bool {
 		.as_ref()
 		.is_some_and(|draft| draft.capture.reads_events())
 		&& state.inbox.image.selected.is_none()
+}
+
+fn open_draft(state: &mut State, capture: Capture) {
+	state.inbox.error = None;
+	if state.inbox.draft.is_none() {
+		state.inbox.previous_calendar_draft = state.calendar.draft.take();
+		let editor = crate::task_editor::Editor::new(&mut state.task_operations);
+		state.inbox.draft = Some(Draft {
+			capture,
+			event: Some(blank_event()),
+			editor,
+			..Draft::default()
+		});
+		state.calendar.error = None;
+		state.task_description = iced::widget::text_editor::Content::new();
+	}
 }
 
 fn close_draft(state: &mut State) {
@@ -959,6 +969,8 @@ pub(crate) fn new_something_at(
 	let Some(draft) = state.inbox.draft.as_mut() else {
 		return focus;
 	};
+	draft.capture = Capture::Manual;
+	draft.capture_menu = false;
 	let day = start.date_naive().to_string();
 	draft.set_title(title);
 	draft.due = day.clone();

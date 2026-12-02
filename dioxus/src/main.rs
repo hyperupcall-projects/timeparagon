@@ -370,9 +370,11 @@ fn task_list(
 	revision: Signal<u32>,
 	editing: Signal<Option<Event>>,
 	show_create: Signal<bool>,
+	create_capture: Signal<ai_input::Capture>,
 ) -> Element {
 	let mut revision = revision;
 	let mut show_create = show_create;
+	let mut create_capture = create_capture;
 	let context = EditContext::new(&config.read(), snapshot);
 	rsx! {
 		plan::TaskList {
@@ -385,7 +387,10 @@ fn task_list(
 			signed_in,
 			revision,
 			editing,
-			on_new_task: move |()| show_create.set(true),
+			on_new_task: move |()| {
+				create_capture.set(ai_input::Capture::Manual);
+				show_create.set(true);
+			},
 			on_saved: move |()| revision.set(revision() + 1),
 		}
 	}
@@ -1700,7 +1705,10 @@ mod sheet_tests {
 		let revision = use_signal(|| 0u32);
 		let editing = use_signal(|| None::<Event>);
 		let create = use_signal(|| false);
-		task_list(tab, &snapshot, config, false, revision, editing, create)
+		let capture = use_signal(ai_input::Capture::default);
+		task_list(
+			tab, &snapshot, config, false, revision, editing, create, capture,
+		)
 	}
 
 	#[test]

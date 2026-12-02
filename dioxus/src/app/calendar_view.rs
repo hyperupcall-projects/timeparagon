@@ -171,7 +171,11 @@ pub(super) fn DayBody() -> Element {
 		..
 	} = use_context::<Session>();
 	let Navigation { page, task_tab, .. } = use_context::<Navigation>();
-	let Panels { show_create, .. } = use_context::<Panels>();
+	let Panels {
+		show_create,
+		create_capture,
+		..
+	} = use_context::<Panels>();
 	let Selection {
 		selected_block,
 		editing,
@@ -223,6 +227,7 @@ pub(super) fn DayBody() -> Element {
 						revision,
 						editing,
 						show_create,
+						create_capture,
 					)
 				});
 			let view = if lists.is_some() { "tasks" } else { "calendar" };
@@ -316,6 +321,7 @@ pub(super) fn DayScreen() -> Element {
 	let Panels {
 		mut agenda_filter,
 		mut show_create,
+		mut create_capture,
 		mut show_agenda,
 		mut create_range,
 		..
@@ -400,6 +406,7 @@ pub(super) fn DayScreen() -> Element {
 			alarms::PlacementControls { config }
 			calendar_gestures::RangeControls {
 				on_confirm: move |range| {
+					create_capture.set(crate::ai_input::Capture::Manual);
 					create_range.set(Some(range));
 					draft_range.set(None);
 					show_create.set(true);
@@ -431,7 +438,8 @@ fn activity_label(sending: usize, loading: bool, issue: Option<String>) -> Strin
 pub(super) fn PanelFooter() -> Element {
 	let SyncState { google_sending, .. } = use_context::<SyncState>();
 	let Panels {
-		mut show_create,
+		show_create,
+		create_capture,
 		mut show_log,
 		..
 	} = use_context::<Panels>();
@@ -456,22 +464,68 @@ pub(super) fn PanelFooter() -> Element {
 	let busy = sending > 0 || loading;
 	let can_create = snapshot_memo.read().is_some();
 
+	let mut media_capture = create_capture;
+	let mut media_create = show_create;
+	let mut manual_capture = create_capture;
+	let mut manual_create = show_create;
 	rsx! {
 		footer { id: "panel-footer", class: "panel-footer",
 			button {
 				class: if busy { "panel-activity busy" } else if attention { "panel-activity attention" } else { "panel-activity" },
 				aria_label: "{label}. Open the log",
 				onclick: move |_| show_log.set(true),
+				{logs_icon()}
 				span { "{label}" }
 			}
 			button {
 				class: "panel-add",
-				title: "Create new item",
-				aria_label: "Create new item",
+				title: "Add from voice, text, or picture",
+				aria_label: "Multimedia entry",
 				disabled: !can_create,
-				onclick: move |_| show_create.set(true),
-				"+"
+				onclick: move |_| {
+					media_capture.set(crate::ai_input::Capture::Voice);
+					media_create.set(true);
+				},
+				{plus_icon()}
+				span { "Multimedia entry" }
 			}
+			button {
+				class: "panel-add",
+				title: "Create new item manually",
+				aria_label: "Manual entry",
+				disabled: !can_create,
+				onclick: move |_| {
+					manual_capture.set(crate::ai_input::Capture::Manual);
+					manual_create.set(true);
+				},
+				{plus_icon()}
+				span { "Manual entry" }
+			}
+		}
+	}
+}
+
+fn plus_icon() -> Element {
+	rsx! {
+		svg {
+			class: "panel-footer-icon", width: "13", height: "13", view_box: "0 0 24 24",
+			fill: "none", stroke: "currentColor", stroke_width: "2.4", stroke_linecap: "round",
+			"aria-hidden": "true", "focusable": "false",
+			path { d: "M12 5v14M5 12h14" }
+		}
+	}
+}
+
+/// The Logs picture: a terminal with a prompt and log lines.
+fn logs_icon() -> Element {
+	rsx! {
+		svg {
+			class: "panel-footer-icon", width: "13", height: "13", view_box: "0 0 24 24",
+			fill: "none", stroke: "currentColor", stroke_width: "2",
+			stroke_linecap: "round", stroke_linejoin: "round",
+			"aria-hidden": "true", "focusable": "false",
+			rect { x: "3", y: "4", width: "18", height: "16", rx: "2.5" }
+			path { d: "M7 9.5 10 12 7 14.5M12.5 10h5M12.5 14H16" }
 		}
 	}
 }

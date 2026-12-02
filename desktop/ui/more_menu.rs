@@ -242,7 +242,7 @@ impl canvas::Program<Message> for Picture {
 	}
 }
 
-fn path(shape: Shape, scale: f32) -> Path {
+pub(super) fn path(shape: Shape, scale: f32) -> Path {
 	let point = |x: f32, y: f32| Point::new(x * scale, y * scale);
 	let through = |points: &[(f32, f32)], close: bool| {
 		Path::new(|builder| {

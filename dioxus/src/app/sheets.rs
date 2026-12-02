@@ -20,6 +20,7 @@ pub(super) fn CalendarSheets() -> Element {
 	let Panels {
 		mut agenda_filter,
 		mut show_create,
+		create_capture,
 		mut show_agenda,
 		mut create_range,
 		..
@@ -100,6 +101,7 @@ pub(super) fn CalendarSheets() -> Element {
 				default_calendar,
 				day: selected_day,
 				range: create_range(),
+				capture: create_capture(),
 				on_created: after_write,
 				on_close: move |()| {
 					show_create.set(false);

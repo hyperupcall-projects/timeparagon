@@ -113,6 +113,9 @@ pub fn CreateSheet(
 	/// The time already chosen on the grid, which every kind starts from.
 	#[props(default)]
 	range: Option<TimeRange>,
+	/// Manual entry shows the type tabs. Anything else opens the multimedia menu.
+	#[props(default)]
+	capture: Capture,
 	on_created: EventHandler<()>,
 	on_close: EventHandler<()>,
 ) -> Element {
@@ -163,7 +166,7 @@ pub fn CreateSheet(
 	let mut task_details = use_signal(|| range.map(task_in_range).unwrap_or_default());
 	let mut proposals = use_signal(Vec::<NewEvent>::new);
 	let mut selected = use_signal(|| None::<usize>);
-	let mut capture = use_signal(Capture::default);
+	let mut capture = use_signal(move || capture);
 	let mut capture_menu = use_signal(|| false);
 	let form = EventForm {
 		title,
@@ -344,31 +347,35 @@ pub fn CreateSheet(
 		div { class: "modal-backdrop editor-backdrop",
 			form { class: "modal editor", role: "dialog", aria_label: "Add", onsubmit: submit,
 				div { class: "modal-head create-head",
-					div { class: "capture-chooser",
-						button {
-							class: "btn capture-toggle",
-							r#type: "button",
-							aria_haspopup: "menu",
-							aria_expanded: capture_menu().to_string(),
-							disabled: busy() || ai_active(),
-							onclick: move |_| capture_menu.set(!capture_menu()),
-							{capture().icon()}
-							span { class: "capture-label", "{capture().label()}" }
-							span { class: "capture-caret", "aria-hidden": "true", "▾" }
-						}
-						if capture_menu() {
-							div { class: "color-menu-dismiss", onclick: move |_| capture_menu.set(false) }
-							div { class: "capture-menu", role: "menu", aria_label: "How to add",
-								for option in Capture::ALL {
-									button {
-										key: "{option.label()}",
-										class: "capture-option",
-										r#type: "button",
-										role: "menuitemradio",
-										aria_checked: (option == capture()).to_string(),
-										onclick: move |_| choose(option),
-										span { class: "capture-icon-slot", {option.icon()} }
-										"{option.label()}"
+					if capture() == Capture::Manual {
+						span { class: "capture-label", "Manual entry" }
+					} else {
+						div { class: "capture-chooser",
+							button {
+								class: "btn capture-toggle",
+								r#type: "button",
+								aria_haspopup: "menu",
+								aria_expanded: capture_menu().to_string(),
+								disabled: busy() || ai_active(),
+								onclick: move |_| capture_menu.set(!capture_menu()),
+								{capture().icon()}
+								span { class: "capture-label", "{capture().label()}" }
+								span { class: "capture-caret", "aria-hidden": "true", "▾" }
+							}
+							if capture_menu() {
+								div { class: "color-menu-dismiss", onclick: move |_| capture_menu.set(false) }
+								div { class: "capture-menu", role: "menu", aria_label: "How to add",
+									for option in Capture::MULTIMEDIA {
+										button {
+											key: "{option.label()}",
+											class: "capture-option",
+											r#type: "button",
+											role: "menuitemradio",
+											aria_checked: (option == capture()).to_string(),
+											onclick: move |_| choose(option),
+											span { class: "capture-icon-slot", {option.icon()} }
+											"{option.label()}"
+										}
 									}
 								}
 							}
