@@ -320,6 +320,8 @@ fn the_calendar_offers_a_month_button_instead_of_day_arrows() -> Result<(), Erro
 fn the_month_picker_shows_the_month_and_picks_a_day() -> Result<(), Error> {
 	let mut state = state();
 	state.screen = Screen::Calendar;
+	state.config.calendar.first_day_of_week =
+		timeparagon::calendar::first_day::FirstDayOfWeek::Monday;
 	state.calendar =
 		timeparagon::calendar::Store::with_snapshot(timeparagon::calendar::sample_snapshot());
 	state.calendar.month_open = true;
@@ -330,6 +332,12 @@ fn the_month_picker_shows_the_month_and_picks_a_day() -> Result<(), Error> {
 		ui.find("October 2026").is_ok(),
 		"the month title is missing"
 	);
+	let mut previous_x = -1.0;
+	for label in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] {
+		let bounds = ui.find(label)?.bounds();
+		assert!(bounds.x > previous_x, "{label} is out of order");
+		previous_x = bounds.x;
+	}
 
 	let _ = ui.click("15")?;
 

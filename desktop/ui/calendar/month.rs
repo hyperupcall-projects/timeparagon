@@ -450,7 +450,7 @@ pub(super) fn month_overlay<'a>(
 	.spacing(metrics.spacing)
 	.align_y(Alignment::Center);
 
-	let weekdays = row(first_day.initials().map(|label| {
+	let weekdays = row(first_day.short_labels().map(|label| {
 		text(label)
 			.size(metrics.label() - 1.0)
 			.font(Font {
@@ -487,7 +487,7 @@ pub(super) fn month_overlay<'a>(
 
 	let mut grid: Element<'a, Message> = column(weeks).spacing(PICKER_CELL_GAP).width(Fill).into();
 	if preview.is_some() {
-		// Pointing at the weekday initials, the title or off the card goes
+		// Pointing at the weekday labels, the title or off the card goes
 		// back to the range in view.
 		grid = mouse_area(grid)
 			.on_exit(Message::Calendar(CalendarMessage::WeekHover(None)))
