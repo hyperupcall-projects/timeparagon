@@ -730,7 +730,7 @@ mod tests {
 		);
 		assert_eq!(config.calendar.sleep_schedule_changes.len(), 1);
 		assert_eq!(config.calendar.weekly_task_order["2026-11-10"], ["x", "y"]);
-		assert_eq!(config.reminders.events.minutes_before, 15);
+		assert_eq!(config.reminders.events.alarms[0].minutes_before, 15);
 		assert!(!config.reminders.events.enabled);
 
 		// The history kept its IDs, clocks and upload state under new names,

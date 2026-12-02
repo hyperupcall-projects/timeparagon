@@ -2087,6 +2087,9 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 	// Most of what can be open takes every key, and answers only to Escape.
 	let escape_pressed = key == Key::Named(Named::Escape);
 	let escape = |message: Message| escape_pressed.then_some(message);
+	if state.screen == Screen::Settings && state.reminders.editor.is_some() {
+		return escape(Message::Reminders(crate::reminders::Action::Close));
+	}
 	if state.notes.attach_target.is_some() {
 		return escape(Message::Notes(crate::notes::Action::AttachPicker(None)));
 	}

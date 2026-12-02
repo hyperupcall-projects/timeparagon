@@ -331,7 +331,7 @@ dock_width = nan
 		// A partial reminder table gets the defaults it always had.
 		let reminders = rows(
 			&path,
-			"SELECT key, json_object('e',json_extract(value,'$.enabled'),'m',json_extract(value,'$.minutes_before')) FROM settings WHERE key='reminders.events'",
+			"SELECT key, json_object('e',json_extract(value,'$.enabled'),'m',json_extract(value,'$.alarms[0].minutes_before')) FROM settings WHERE key='reminders.events'",
 		);
 		assert_eq!(
 			reminders,

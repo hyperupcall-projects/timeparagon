@@ -67,8 +67,8 @@ with editors and other tools opening in sheets:
   access. Native Android scheduling works with the app closed and restores
   alarms after reboot. See [Sleep Alarms](../docs/sleep-alarms.md), including
   findings about a custom lock-screen alarm UI.
-- Reminders for events, tasks, time blocks, habits, sleep and travel, with a
-  sound per kind (see [docs/reminders.md](../docs/reminders.md)).
+- Reminders for events, tasks, time blocks, habits, sleep and travel, with
+  multiple alarms and individual timing, sounds and enable switches (see [docs/reminders.md](../docs/reminders.md)).
 - Travel (**More → Travel**), with the desktop's Travel page: the saved locations,
   which can be renamed, the day's connections and all connections. Each trip has a
   walk, bike or car method, and tapping it shows its route time, **Recalculate** and

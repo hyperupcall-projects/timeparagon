@@ -17,7 +17,7 @@ use dioxus::prelude::*;
 use ::jni;
 use serde::{Deserialize, Serialize};
 use timeparagon_core::config::Config;
-use timeparagon_core::reminders::{Category, LEAD_CHOICES, ReminderSettings, Sound, lead_label};
+use timeparagon_core::reminders::{Alarm, Category, ReminderSettings, Sound};
 
 #[cfg(any(target_os = "android", test))]
 use chrono::{DateTime, Local};
@@ -93,28 +93,50 @@ fn hex(color: timeparagon_core::Color) -> String {
 #[cfg(any(target_os = "android", test))]
 fn plan(config: &Config, due: Vec<timeparagon_core::reminders::Due>) -> Plan {
 	let settings = &config.reminders;
-	Plan {
-		enabled: true,
-		categories: Category::ALL
-			.into_iter()
-			.map(|category| CategoryPlan {
-				id: category.id().into(),
-				label: category.label(),
-				enabled: settings.enabled && settings.get(category).enabled,
-				color: hex(category.color(&config.calendar)),
-				sound: sound_plan(&settings.get(category).sound),
-			})
-			.collect(),
-		reminders: due
-			.into_iter()
-			.map(|due| Item {
+	let mut categories: Vec<_> = Category::ALL
+		.into_iter()
+		.map(|category| CategoryPlan {
+			id: category.id().into(),
+			label: category.label(),
+			// Planning already applies category switches; explicit per-event
+			// reminders remain independent of those switches.
+			enabled: settings.enabled,
+			color: hex(category.color(&config.calendar)),
+			sound: sound_plan(&settings.get(category).default_sound()),
+		})
+		.collect();
+	let reminders = due
+		.into_iter()
+		.map(|due| {
+			let base_sound = settings.get(due.category).default_sound();
+			let category = if due.sound == base_sound {
+				due.category.id().to_owned()
+			} else {
+				let id = format!("{}_{}", due.category.id(), due.sound.key());
+				if !categories.iter().any(|category| category.id == id) {
+					categories.push(CategoryPlan {
+						id: id.clone(),
+						label: due.category.label(),
+						enabled: settings.enabled,
+						color: hex(due.category.color(&config.calendar)),
+						sound: sound_plan(&due.sound),
+					});
+				}
+				id
+			};
+			Item {
 				key: due.key,
-				category: due.category.id().into(),
+				category,
 				title: due.title,
 				body: due.body,
 				at: due.at.timestamp_millis(),
-			})
-			.collect(),
+			}
+		})
+		.collect();
+	Plan {
+		enabled: true,
+		categories,
+		reminders,
 	}
 }
 
@@ -332,12 +354,17 @@ pub(crate) fn broadcast_extras(action: &str, extras: &[(&str, &str)]) {
 	send(Some(action), extras, None);
 }
 
-/// Posts a sample reminder for a category, with its sound.
-fn test(category: Category) {
+/// Tests the draft sound without saving the alarm or waiting for a re-plan.
+fn test(category: Category, sound: &Sound) {
 	#[cfg(target_os = "android")]
-	broadcast(ACTION_TEST, Some(category.id()));
+	if let Ok(json) = serde_json::to_string(&sound_plan(sound)) {
+		broadcast_extras(
+			ACTION_TEST,
+			&[("category", category.id()), ("sound", &json)],
+		);
+	}
 	#[cfg(not(target_os = "android"))]
-	let _ = category;
+	let _ = (category, sound);
 }
 
 /// Asks for the device's notification sounds and permission state, which
@@ -413,9 +440,10 @@ fn sound_choices(info: &DeviceInfo, settings: &ReminderSettings) -> Vec<Sound> {
 		uri: sound.uri.clone(),
 	}));
 	for category in Category::ALL {
-		let chosen = &settings.get(category).sound;
-		if !sounds.contains(chosen) {
-			sounds.push(chosen.clone());
+		for alarm in &settings.get(category).alarms {
+			if !sounds.contains(&alarm.sound) {
+				sounds.push(alarm.sound.clone());
+			}
 		}
 	}
 	sounds
@@ -426,9 +454,7 @@ fn sound_choices(info: &DeviceInfo, settings: &ReminderSettings) -> Vec<Sound> {
 pub fn ReminderSection(config: Signal<Config>) -> Element {
 	let mut error = use_signal(|| None::<String>);
 	let mut info = use_signal(|| device_info().unwrap_or_default());
-
-	// The receiver answers asynchronously, so look for its answer a few
-	// times after asking.
+	let mut editing = use_signal(|| None::<(Category, Option<usize>, Alarm)>);
 	use_future(move || async move {
 		request_device_info();
 		for _ in 0..8 {
@@ -440,8 +466,7 @@ pub fn ReminderSection(config: Signal<Config>) -> Element {
 			}
 		}
 	});
-
-	let mut apply = move |change: Box<dyn FnOnce(&mut ReminderSettings)>| {
+	let apply = use_callback(move |change: Box<dyn FnOnce(&mut ReminderSettings)>| {
 		let mut settings = config.peek().reminders.clone();
 		change(&mut settings);
 		match save(&settings) {
@@ -449,174 +474,214 @@ pub fn ReminderSection(config: Signal<Config>) -> Element {
 				republish(&saved);
 				config.set(saved);
 				error.set(None);
+				true
 			}
-			Err(message) => error.set(Some(message)),
+			Err(message) => {
+				error.set(Some(message));
+				false
+			}
 		}
-	};
-
+	});
 	let settings = config.read().reminders.clone();
 	let calendar = config.read().calendar.clone();
 	let enabled = settings.enabled;
-	let error_text = error().map(|message| rsx! { p { class: "error-text", "{message}" } });
+	let calendar_reminders = settings.use_calendar_reminders;
 	let blocked = enabled && info().notifications_enabled == Some(false);
-
-	let categories = enabled.then(|| {
-		let sounds = sound_choices(&info(), &settings);
-		let rows = Category::ALL.into_iter().map(|category| {
-			let current = settings.get(category).clone();
-			let swatch = format!(
-				"background:{};",
-				crate::css_color(category.color(&calendar))
-			);
-			let on = current.enabled;
-			let lead_text = if category == Category::Events && settings.use_calendar_reminders {
-				"Otherwise remind"
-			} else {
-				category.lead_label()
-			};
-			let selected_sound = sounds.iter().position(|sound| *sound == current.sound);
-			let sound_options = sounds.iter().enumerate().map(|(index, sound)| {
-				let group_break = matches!(sound, Sound::Device { .. })
-					&& !matches!(
-						sounds.get(index.wrapping_sub(1)),
-						Some(Sound::Device { .. })
-					);
-				let label = if group_break {
-					format!("Device · {}", sound.label())
-				} else {
-					sound.label()
-				};
-				rsx! {
-					option {
-						key: "{index}",
-						value: "{index}",
-						selected: Some(index) == selected_sound,
-						"{label}"
-					}
-				}
-			});
-			let sounds_for_change = sounds.clone();
-			let details = on.then(|| {
-				rsx! {
-					div { class: "reminder-details",
-						if category == Category::Events {
-							button {
-								class: "source-row reminder-subrow",
-								role: "switch",
-								aria_checked: settings.use_calendar_reminders.to_string(),
-								onclick: {
-									let value = !settings.use_calendar_reminders;
-									move |_| apply(Box::new(move |settings| {
-										settings.use_calendar_reminders = value;
-									}))
-								},
-								span { class: "source-name", "Use each event's Google Calendar reminders" }
-								span { class: "source-switch", span { class: "source-knob" } }
-							}
-						}
-						label { r#for: "reminder-lead-{category.id()}", "{lead_text}" }
-						select {
-							id: "reminder-lead-{category.id()}",
-							class: "client-input",
-							onchange: move |event: FormEvent| {
-								if let Ok(minutes) = event.value().parse::<u32>() {
-									apply(Box::new(move |settings| {
-										settings.get_mut(category).minutes_before = minutes;
-									}));
-								}
-							},
-							for minutes in LEAD_CHOICES {
-								option {
-									key: "{minutes}",
-									value: "{minutes}",
-									selected: minutes == current.minutes_before,
-									if minutes == 0 { "{lead_label(minutes)}" } else { "{lead_label(minutes)} before" }
-								}
-							}
-						}
-						label { r#for: "reminder-sound-{category.id()}", "Sound" }
-						div { class: "reminder-sound",
-							select {
-								id: "reminder-sound-{category.id()}",
-								class: "client-input",
-								onchange: move |event: FormEvent| {
-									let chosen = event
-										.value()
-										.parse::<usize>()
-										.ok()
-										.and_then(|index| sounds_for_change.get(index).cloned());
-									if let Some(sound) = chosen {
-										apply(Box::new(move |settings| {
-											settings.get_mut(category).sound = sound;
-										}));
-									}
-								},
-								{sound_options}
-							}
-							button {
-								class: "btn",
-								r#type: "button",
-								title: "Post a sample reminder with this sound",
-								onclick: move |_| test(category),
-								"Test"
-							}
-						}
-					}
-				}
-			});
+	let categories = Category::ALL.into_iter().map(|category| {
+		let current = settings.get(category);
+		let on = current.enabled;
+		let swatch = format!("background:{};", crate::css_color(category.color(&calendar)));
+		let alarms = current.alarms.iter().enumerate().map(|(index, alarm)| {
+			let alarm = alarm.clone();
+			let on = alarm.enabled;
+			let timing = alarm.timing_label();
+			let sound = alarm.sound.label();
 			rsx! {
-				div { key: "{category.id()}", class: "reminder-category",
-					button {
-						class: "source-row",
-						role: "switch",
-						aria_checked: on.to_string(),
-						onclick: move |_| apply(Box::new(move |settings| {
-							settings.get_mut(category).enabled = !on;
-						})),
-						span { class: "source-swatch", style: "{swatch}" }
-						span { class: "source-name", "{category.label()}" }
-						span { class: "source-switch", span { class: "source-knob" } }
+				div { key: "{index}", class: "reminder-alarm-row",
+					span { class: "reminder-alarm-summary", "At " em { "{timing}" } ", play " em { "{sound}" } }
+					button { class: "btn", r#type: "button", aria_label: "Edit {category.label()} alarm {index + 1}",
+						onclick: move |_| { error.set(None); editing.set(Some((category, Some(index), alarm.clone()))); }, "Edit"
 					}
-					{details}
+					button { class: "source-row reminder-alarm-switch", r#type: "button", role: "switch",
+						aria_label: "Enable {category.label()} alarm {index + 1}", aria_checked: "{on}",
+						onclick: move |_| { apply.call(Box::new(move |settings| {
+							if let Some(alarm) = settings.get_mut(category).alarms.get_mut(index) { alarm.enabled = !on; }
+						})); },
+						span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+					}
 				}
 			}
-		});
-		rsx! { {rows} }
+		}).collect::<Vec<_>>();
+		rsx! {
+			div { key: "{category.id()}", class: "reminder-category",
+				button { class: "source-row", r#type: "button", role: "switch", aria_checked: "{on}",
+					onclick: move |_| { apply.call(Box::new(move |settings| settings.get_mut(category).enabled = !on)); },
+					span { class: "source-swatch", style: "{swatch}" }
+					span { class: "source-name", "{category.label()}" }
+					span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+				}
+				div { class: "reminder-details",
+					{alarms.into_iter()}
+					button { class: "btn reminder-add", r#type: "button", aria_label: "Add {category.label()} alarm",
+						onclick: move |_| { error.set(None); editing.set(Some((category, None, Alarm::default()))); }, "Add alarm"
+					}
+				}
+			}
+		}
+	}).collect::<Vec<_>>();
+	let editor = editing().map(|(category, index, alarm)| {
+		rsx! {
+			ReminderAlarmEditor {
+				key: "{category.id()}-{index:?}", category, alarm, existing: index.is_some(),
+				choices: sound_choices(&info(), &settings), error: error(),
+				on_close: move |_| editing.set(None),
+				on_save: move |alarm| {
+					if apply.call(Box::new(move |settings| {
+						let alarms = &mut settings.get_mut(category).alarms;
+						if let Some(index) = index {
+							if let Some(current) = alarms.get_mut(index) { *current = alarm; }
+						} else { alarms.push(alarm); }
+					})) { editing.set(None); }
+				},
+				on_delete: move |_| {
+					if apply.call(Box::new(move |settings| {
+						let alarms = &mut settings.get_mut(category).alarms;
+						if let Some(index) = index.filter(|index| *index < alarms.len()) { alarms.remove(index); }
+					})) { editing.set(None); }
+				},
+			}
+		}
 	});
-
 	rsx! {
 		h3 { class: "settings-heading", "Reminders" }
-		{error_text}
-		button {
-			class: "source-row",
-			role: "switch",
-			aria_checked: enabled.to_string(),
-			onclick: move |_| {
-				if !enabled {
-					request_permission();
-				}
-				apply(Box::new(move |settings| settings.enabled = !enabled));
-			},
-			span { class: "source-name", "Remind me of what is coming up" }
-			span { class: "source-switch", span { class: "source-knob" } }
+		div { class: "editor-reminder-default",
+			button { class: "source-row", r#type: "button", role: "switch", aria_checked: "{enabled}",
+				onclick: move |_| {
+					if !enabled { request_permission(); }
+					apply.call(Box::new(move |settings| settings.enabled = !enabled));
+				},
+				span { class: "source-name", "Remind me of what is coming up" }
+				span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+			}
+			details { class: "editor-reminder-info",
+				summary { aria_label: "About reminders", title: "About reminders", "ⓘ" }
+				p { "T-0 is the start, bedtime, or departure time. T-10 is 10 minutes before; T+10 is 10 minutes after. Android notification sounds can also be adjusted in system settings." }
+			}
 		}
+		div { class: "editor-reminder-default",
+			button { class: "source-row", r#type: "button", role: "switch", aria_checked: "{calendar_reminders}",
+				onclick: move |_| { apply.call(Box::new(move |settings| settings.use_calendar_reminders = !calendar_reminders)); },
+				span { class: "source-name", "Use Google Calendar reminders for each event" }
+				span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+			}
+			details { class: "editor-reminder-info",
+				summary { aria_label: "About Google Calendar reminders", title: "About Google Calendar reminders", "ⓘ" }
+				p { "Events follow their Google Calendar reminder times when available; otherwise they use the Events alarms below. Calendar and per-event reminders use the first enabled alarm’s sound. Google Calendar’s own app may also notify you." }
+			}
+		}
+		if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
 		if blocked {
 			div { class: "reminder-blocked",
 				p { class: "hint", "Notifications are turned off for TimeParagon." }
-				button {
-					class: "btn",
-					r#type: "button",
-					onclick: move |_| request_permission(),
-					"Allow notifications"
+				button { class: "btn", r#type: "button", onclick: move |_| request_permission(), "Allow notifications" }
+			}
+		}
+		if enabled { {categories.into_iter()} }
+		{editor}
+	}
+}
+
+#[component]
+fn ReminderAlarmEditor(
+	category: Category,
+	alarm: Alarm,
+	existing: bool,
+	choices: Vec<Sound>,
+	error: Option<String>,
+	on_save: Callback<Alarm>,
+	on_delete: Callback<()>,
+	on_close: Callback<()>,
+) -> Element {
+	let mut draft = use_signal(|| alarm.clone());
+	let mut direction = use_signal(|| if alarm.minutes_before < 0 { -1 } else { 1 });
+	let mut minutes = use_signal(|| alarm.minutes_before.unsigned_abs().to_string());
+	let valid_minutes = minutes()
+		.parse::<i32>()
+		.ok()
+		.filter(|value| (0..=60).contains(value));
+	let current = draft();
+	let selected = choices.iter().position(|sound| sound == &current.sound);
+	let options = choices
+		.iter()
+		.enumerate()
+		.map(|(index, sound)| {
+			rsx! {
+				option { value: "{index}", selected: Some(index) == selected, "{sound.label()}" }
+			}
+		})
+		.collect::<Vec<_>>();
+	let reference = match category {
+		Category::Sleep => "bedtime",
+		Category::Travel => "departure",
+		_ => "start",
+	};
+	rsx! {
+		div { class: "modal-backdrop reminder-editor-backdrop", onclick: move |_| on_close.call(()),
+			form { class: "modal reminder-editor", role: "dialog", aria_modal: "true", aria_labelledby: "reminder-alarm-title",
+				onclick: move |event| event.stop_propagation(),
+				onkeydown: move |event| { if event.key() == Key::Escape { event.prevent_default(); on_close.call(()); } },
+				onsubmit: move |event| {
+					event.prevent_default();
+					if let Some(minutes) = valid_minutes {
+						let mut alarm = draft(); alarm.minutes_before = minutes * direction(); on_save.call(alarm);
+					}
+				},
+				div { class: "modal-head",
+					h2 { id: "reminder-alarm-title", class: "modal-title", "{category.label()} alarm" }
+					button { class: "modal-close", r#type: "button", aria_label: "Close reminder alarm",
+						onmounted: move |mounted| async move { let _ = mounted.set_focus(true).await; },
+						onclick: move |_| on_close.call(()), "×"
+					}
+				}
+				div { class: "modal-body",
+					if let Some(message) = error { p { class: "error-text", role: "alert", "{message}" } }
+					button { class: "source-row", r#type: "button", role: "switch", aria_checked: "{current.enabled}",
+						onclick: move |_| { let enabled = draft.peek().enabled; draft.write().enabled = !enabled; },
+						span { class: "source-name", "Enabled" }
+						span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+					}
+					label { class: "alarm-field", span { "Timing" }
+						select { class: "client-input", value: "{direction}",
+							onchange: move |event: FormEvent| { if let Ok(value) = event.value().parse::<i32>() { direction.set(value); } },
+							option { value: "1", selected: direction() == 1, "Before" }
+							option { value: "-1", selected: direction() == -1, "After" }
+						}
+					}
+					label { class: "alarm-field", span { "Minutes (0–60)" }
+						input { class: "client-input", r#type: "number", inputmode: "numeric", min: "0", max: "60", step: "1", required: true,
+							value: "{minutes}", oninput: move |event| minutes.set(event.value())
+						}
+					}
+					p { class: "hint", "Relative to {reference}. 0 means at the time." }
+					if valid_minutes.is_none() { p { class: "error-text", "Enter 0 to 60 minutes." } }
+					label { class: "alarm-field", span { "Sound" }
+						select { class: "client-input", value: "{selected.unwrap_or(0)}",
+							onchange: move |event: FormEvent| {
+								if let Some(sound) = event.value().parse::<usize>().ok().and_then(|index| choices.get(index).cloned()) { draft.write().sound = sound; }
+							}, {options.into_iter()}
+						}
+					}
+					button { class: "btn", r#type: "button", disabled: !cfg!(target_os = "android"),
+						onclick: move |_| test(category, &draft.peek().sound), "Test"
+					}
+				}
+				div { class: "modal-foot reminder-editor-actions",
+					if existing { button { class: "btn danger", r#type: "button", onclick: move |_| on_delete.call(()), "Delete" } }
+					button { class: "btn", r#type: "button", onclick: move |_| on_close.call(()), "Cancel" }
+					button { class: "btn primary", r#type: "submit", disabled: valid_minutes.is_none(), "Save" }
 				}
 			}
 		}
-		if enabled {
-			p { class: "hint",
-				"Each kind gets its own Android notification channel, so its sound also shows in the system's notification settings."
-			}
-		}
-		{categories}
 	}
 }
 
@@ -692,13 +757,80 @@ mod tests {
 	}
 
 	#[test]
+	fn each_alarm_uses_its_own_android_sound_channel() {
+		let mut config = Config::default();
+		config.reminders.enabled = true;
+		let at: DateTime<Local> = DateTime::from_timestamp(1_800_000_000, 0).unwrap().into();
+		let due = [Tone::Knock, Tone::Bell]
+			.into_iter()
+			.map(|tone| Due {
+				key: format!("events:x:1:{}", tone.name()),
+				category: Category::Events,
+				event_id: "x".into(),
+				title: "Standup".into(),
+				body: "Now".into(),
+				at,
+				sound: Sound::Tone { tone },
+			})
+			.collect();
+		let plan = plan(&config, due);
+		assert_eq!(plan.reminders.len(), 2);
+		assert_ne!(plan.reminders[0].category, plan.reminders[1].category);
+		for (item, tone) in plan.reminders.iter().zip([Tone::Knock, Tone::Bell]) {
+			let channel = plan
+				.categories
+				.iter()
+				.find(|category| category.id == item.category)
+				.unwrap();
+			assert!(channel.enabled);
+			assert_eq!(channel.sound.resource, tone.android_resource());
+		}
+	}
+
+	fn section_preview(config: Config) -> Element {
+		let config = use_signal(|| config);
+		rsx! { main { class: "settings-page", section { class: "settings-section", ReminderSection { config } } } }
+	}
+
+	#[test]
+	fn settings_list_each_alarm_and_keep_help_behind_info_icons() {
+		let mut config = Config::default();
+		config.reminders.enabled = true;
+		config.reminders.events.alarms = vec![
+			Alarm {
+				sound: Sound::Tone { tone: Tone::Knock },
+				..Alarm::default()
+			},
+			Alarm {
+				minutes_before: -5,
+				sound: Sound::Tone { tone: Tone::Bell },
+				enabled: false,
+			},
+		];
+		let mut dom = VirtualDom::new_with_props(section_preview, config);
+		dom.rebuild_in_place();
+		let html = dioxus_ssr::render(&dom);
+		assert!(
+			html.find("Remind me of what is coming up").unwrap()
+				< html
+					.find("Use Google Calendar reminders for each event")
+					.unwrap()
+		);
+		assert!(html.contains("<em>T-0</em>, play <em>Knock</em>"));
+		assert!(html.contains("<em>T+5</em>, play <em>Bell</em>"));
+		assert!(html.contains("Enable Events alarm 2"));
+		assert!(html.contains("<details class=\"editor-reminder-info\""));
+		assert!(!html.contains("Each kind gets its own Android"));
+	}
+
+	#[test]
 	fn the_plan_carries_every_category_and_each_reminder() {
 		let mut config = Config::default();
 		config.reminders.enabled = true;
-		config.reminders.tasks.sound = Sound::Tone {
+		config.reminders.tasks.alarms[0].sound = Sound::Tone {
 			tone: Tone::Kalimba,
 		};
-		config.reminders.sleep.sound = Sound::Device {
+		config.reminders.sleep.alarms[0].sound = Sound::Device {
 			name: "Chirp".into(),
 			uri: "content://media/internal/audio/media/7".into(),
 		};
@@ -706,6 +838,7 @@ mod tests {
 		let plan = plan(
 			&config,
 			vec![Due {
+				sound: Sound::Default,
 				key: "events:x:1:10".into(),
 				category: Category::Events,
 				event_id: "x".into(),

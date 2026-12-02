@@ -263,6 +263,9 @@ fn repeat_preview<'a>(state: &'a State, metrics: &Metrics) -> Option<Element<'a,
 
 /// Keep the dialog list shared so each host renders the same supporting dialogs.
 fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, metrics: &Metrics) {
+	if state.screen == Screen::Settings && state.reminders.editor.is_some() {
+		layers.push(reminders::editor_overlay(state, metrics));
+	}
 	if state.screen == Screen::Settings && state.sleep_alarm_editor.is_some() {
 		layers.push(sleep_alarms::editor_overlay(state, metrics));
 	}

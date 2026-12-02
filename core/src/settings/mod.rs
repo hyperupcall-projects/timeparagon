@@ -492,7 +492,7 @@ mod tests {
 				.weekly_task_order
 				.insert("2030-11-04".into(), vec!["x".into()]);
 			config.reminders.enabled = true;
-			config.reminders.travel.sound = crate::reminders::Sound::Silent;
+			config.reminders.travel.alarms[0].sound = crate::reminders::Sound::Silent;
 			config.travel.modes.push(crate::places::RouteMode {
 				from: 1,
 				to: 2,

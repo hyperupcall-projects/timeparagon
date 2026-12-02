@@ -202,7 +202,8 @@ object Reminders {
     fun fire(context: Context, intent: Intent) {
         val key = intent.getStringExtra(EXTRA_KEY) ?: return
         val plan = load(context) ?: return
-        val category = plan.categories[intent.getStringExtra(EXTRA_CATEGORY)] ?: return
+        val item = plan.reminders.find { it.key == key } ?: return
+        val category = plan.categories[item.category] ?: return
         if (!plan.enabled || !category.enabled) return
 
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -214,25 +215,32 @@ object Reminders {
         post(
             context,
             category,
-            intent.getStringExtra(EXTRA_TITLE).orEmpty(),
-            intent.getStringExtra(EXTRA_BODY).orEmpty(),
-            intent.getLongExtra(EXTRA_AT, System.currentTimeMillis()),
+            item.title,
+            item.body,
+            item.at,
             key.hashCode(),
         )
     }
 
-    /** Posts a sample of a category's reminder, from the settings sheet. */
-    fun test(context: Context, categoryId: String?) {
-        val plan = load(context) ?: return
-        val category = plan.categories[categoryId] ?: return
-        ensureChannels(context, plan)
+    /** Tests the draft sound without changing any scheduled reminder. */
+    fun test(context: Context, categoryId: String?, soundJson: String? = null) {
+        val plan = load(context)
+        val base = plan?.categories?.get(categoryId)
+        val sound = soundJson?.let { encoded ->
+            val json = JSONObject(encoded)
+            SoundSpec(json.getString("key"), json.getString("kind"),
+                json.optString("resource"), json.optString("uri"))
+        } ?: base?.sound ?: SoundSpec("default", "default", "", "")
+        val category = CategorySpec(
+            "test-${categoryId ?: "reminder"}", base?.label ?: "Reminder", true,
+            base?.color ?: Color.parseColor("#A855F7"), sound,
+        )
+        ensureChannels(context, Plan(true,
+            plan?.categories.orEmpty() + (category.id to category), plan?.reminders.orEmpty()))
         post(
-            context,
-            category,
-            "${category.label} reminder",
-            "This is how TimeParagon reminds you.",
-            System.currentTimeMillis(),
-            "test-${category.id}".hashCode(),
+            context, category, "${category.label} reminder",
+            "This is how TimeParagon reminds you.", System.currentTimeMillis(),
+            category.id.hashCode(),
         )
     }
 

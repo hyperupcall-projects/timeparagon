@@ -2175,8 +2175,13 @@ mod tests {
 			enabled: true,
 			..ReminderSettings::default()
 		};
-		settings.travel.sound = Sound::Tone { tone: Tone::Bell };
-		settings.events.minutes_before = 25;
+		settings.travel.alarms[0].sound = Sound::Tone { tone: Tone::Bell };
+		settings.events.alarms[0].minutes_before = 25;
+		settings.events.alarms.push(crate::reminders::Alarm {
+			enabled: false,
+			minutes_before: -15,
+			sound: Sound::Tone { tone: Tone::Knock },
+		});
 
 		save_reminders_at(&path, &settings).unwrap();
 

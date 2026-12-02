@@ -872,14 +872,18 @@ Reminders are computed, not stored:
 | Field | Meaning |
 | --- | --- |
 | `enabled` | Master switch. Off by default |
-| `use_calendar_reminders` | Use each event's Google reminders instead of `events.minutes_before` |
-| `events`, `tasks`, `time_blocks`, `habits`, `sleep`, `travel` | `{enabled, minutes_before, sound}` per category: the setting `reminders.<category>` |
+| `use_calendar_reminders` | Use each event's Google reminders instead of the Events alarms |
+| `events`, `tasks`, `time_blocks`, `habits`, `sleep`, `travel` | `{enabled, alarms: [{enabled, minutes_before, sound}]}` per category: the setting `reminders.<category>` |
 
 A device sound (`{"kind":"device", …}`) names a file on the desktop or a
 ringtone on Android. A device given the other kind plays its default sound.
 
-Each due reminder gets a key that is unique per event, occurrence and lead
-time, so it is never delivered twice, and a moved event gets a new reminder.
+Each alarm stores a signed minute offset: positive before the start, bedtime,
+or departure, negative after. The editors accept 0–60 minutes in either
+direction. Old single-alarm category settings load as one alarm.
+
+Each due reminder carries its own sound and gets a key unique per event,
+occurrence, offset and sound, so it is never delivered twice, and a moved event gets a new reminder.
 See [Reminders](./reminders.md).
 
 ---

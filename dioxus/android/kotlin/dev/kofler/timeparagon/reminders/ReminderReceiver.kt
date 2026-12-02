@@ -21,6 +21,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     Reminders.ACTION_FIRE -> Reminders.fire(context, intent)
                     Reminders.ACTION_TEST -> Reminders.test(
                         context, intent.getStringExtra(Reminders.EXTRA_CATEGORY),
+                        intent.getStringExtra("sound"),
                     )
                     Reminders.ACTION_DEVICE_INFO -> Reminders.writeDeviceInfo(context)
                     SleepNotification.ACTION -> SleepNotification.handle(context, intent)

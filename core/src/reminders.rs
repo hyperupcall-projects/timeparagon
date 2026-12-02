@@ -177,23 +177,98 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 	})
 }
 
-/// The settings for one kind of reminder.
+/// One independently enabled alarm. Positive minutes are before the reference
+/// time, negative minutes are after it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct CategorySettings {
+pub struct Alarm {
 	pub enabled: bool,
-	/// How long before the start, or before leaving for travel, to remind.
-	pub minutes_before: u32,
+	pub minutes_before: i32,
 	pub sound: Sound,
 }
 
-impl CategorySettings {
-	fn with_lead(minutes_before: u32) -> Self {
+impl Default for Alarm {
+	fn default() -> Self {
 		Self {
 			enabled: true,
-			minutes_before,
+			minutes_before: 0,
 			sound: Sound::Default,
 		}
+	}
+}
+
+impl Alarm {
+	pub fn timing_label(&self) -> String {
+		if self.minutes_before >= 0 {
+			format!("T-{}", self.minutes_before)
+		} else {
+			format!("T+{}", self.minutes_before.unsigned_abs())
+		}
+	}
+}
+
+/// The settings for one kind of reminder. Old single-alarm settings are
+/// accepted on read; new writes always contain the alarm list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "StoredCategorySettings")]
+pub struct CategorySettings {
+	pub enabled: bool,
+	pub alarms: Vec<Alarm>,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct StoredCategorySettings {
+	enabled: bool,
+	alarms: Option<Vec<Alarm>>,
+	minutes_before: i32,
+	sound: Sound,
+}
+
+impl Default for StoredCategorySettings {
+	fn default() -> Self {
+		Self {
+			enabled: true,
+			alarms: None,
+			minutes_before: 0,
+			sound: Sound::Default,
+		}
+	}
+}
+
+impl From<StoredCategorySettings> for CategorySettings {
+	fn from(stored: StoredCategorySettings) -> Self {
+		Self {
+			enabled: stored.enabled,
+			alarms: stored.alarms.unwrap_or_else(|| {
+				vec![Alarm {
+					minutes_before: stored.minutes_before,
+					sound: stored.sound,
+					..Alarm::default()
+				}]
+			}),
+		}
+	}
+}
+
+impl CategorySettings {
+	fn with_lead(minutes_before: i32) -> Self {
+		Self {
+			enabled: true,
+			alarms: vec![Alarm {
+				minutes_before,
+				..Alarm::default()
+			}],
+		}
+	}
+
+	/// Calendar and per-event reminders use the first enabled alarm's sound.
+	pub fn default_sound(&self) -> Sound {
+		self.alarms
+			.iter()
+			.find(|alarm| alarm.enabled)
+			.map(|alarm| alarm.sound.clone())
+			.unwrap_or_default()
 	}
 }
 
@@ -203,7 +278,7 @@ impl Default for CategorySettings {
 	}
 }
 
-/// The reminder settings: `reminders.*` and the `reminders` table.
+/// The shared `reminders.*` settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReminderSettings {
@@ -211,7 +286,7 @@ pub struct ReminderSettings {
 	/// is surprised by notifications after an upgrade.
 	pub enabled: bool,
 	/// Whether an event's own notification reminders from Google Calendar
-	/// decide when it is reminded, instead of `events.minutes_before`.
+	/// decide when it is reminded, instead of the Events alarms.
 	pub use_calendar_reminders: bool,
 	pub events: CategorySettings,
 	pub tasks: CategorySettings,
@@ -270,9 +345,6 @@ impl ReminderSettings {
 	}
 }
 
-/// The lead times offered in the settings, in minutes.
-pub const LEAD_CHOICES: [u32; 12] = [0, 1, 2, 5, 10, 15, 20, 30, 45, 60, 90, 120];
-
 /// "At start", "5 min", "1 h 30 min".
 pub fn lead_label(minutes: u32) -> String {
 	match minutes {
@@ -286,7 +358,8 @@ pub fn lead_label(minutes: u32) -> String {
 /// One reminder to deliver.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Due {
-	/// Unique per event, occurrence and lead time, so a reminder is never
+	pub sound: Sound,
+	/// Unique per event, occurrence, offset and sound, so a reminder is never
 	/// delivered twice and a moved event gets a fresh one.
 	pub key: String,
 	pub category: Category,
@@ -339,49 +412,51 @@ pub fn plan(
 
 	for event in &timed {
 		let category = Category::of(event, context.app_calendar);
-		if event.start <= from {
-			continue;
-		}
-		for minutes in leads(event, category, settings) {
+		for (minutes, sound) in event_alarms(event, category, settings) {
 			push(Due {
 				key: format!(
-					"{}:{}:{}:{minutes}",
+					"{}:{}:{}:{minutes}:{}",
 					category.id(),
 					event.id,
-					event.start.timestamp()
+					event.start.timestamp(),
+					sound.key()
 				),
 				category,
 				event_id: event.id.clone(),
 				title: event.title.clone(),
 				body: event_body(event, category, minutes, context.time_format),
-				at: event.start - Duration::minutes(i64::from(minutes)),
+				sound,
+				at: event.start - Duration::minutes(minutes),
 			});
 		}
 	}
 
 	if settings.travel.enabled {
 		for trip in trips(&timed, context.places) {
-			if trip.arrive <= from {
-				continue;
+			for alarm in settings.travel.alarms.iter().filter(|alarm| alarm.enabled) {
+				let minutes = alarm.minutes_before;
+				let depart = trip.arrive - Duration::seconds(i64::from(trip.seconds));
+				push(Due {
+					key: format!(
+						"travel:{}:{}:{}:{minutes}:{}",
+						trip.event_id,
+						trip.arrive.timestamp(),
+						trip.seconds,
+						alarm.sound.key()
+					),
+					category: Category::Travel,
+					event_id: trip.event_id.clone(),
+					title: format!("Leave for {}", trip.to_title),
+					body: travel_body(&trip, minutes, context.time_format),
+					sound: alarm.sound.clone(),
+					at: depart - Duration::minutes(i64::from(minutes)),
+				});
 			}
-			let minutes = settings.travel.minutes_before;
-			let depart = trip.arrive - Duration::seconds(i64::from(trip.seconds));
-			push(Due {
-				key: format!(
-					"travel:{}:{}:{}:{minutes}",
-					trip.event_id,
-					trip.arrive.timestamp(),
-					trip.seconds
-				),
-				category: Category::Travel,
-				event_id: trip.event_id.clone(),
-				title: format!("Leave for {}", trip.to_title),
-				body: travel_body(&trip, minutes, context.time_format),
-				at: depart - Duration::minutes(i64::from(minutes)),
-			});
 		}
 	}
 
+	let mut keys = HashSet::new();
+	due.retain(|item| keys.insert(item.key.clone()));
 	due.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.key.cmp(&b.key)));
 	due
 }
@@ -394,29 +469,42 @@ fn reminds(event: &Event) -> bool {
 		&& !event.title.trim().is_empty()
 }
 
-/// The lead times, in minutes, an event is reminded at.
-fn leads(event: &Event, category: Category, settings: &ReminderSettings) -> Vec<u32> {
+/// Category alarms retain their individual sounds. Calendar and additional
+/// reminders share the category's default sound and are deduplicated with it.
+fn event_alarms(
+	event: &Event,
+	category: Category,
+	settings: &ReminderSettings,
+) -> Vec<(i64, Sound)> {
 	let options = &event.details.options;
 	let current = settings.get(category);
+	let custom = || {
+		current
+			.alarms
+			.iter()
+			.filter(|alarm| current.enabled && alarm.enabled)
+			.map(|alarm| (i64::from(alarm.minutes_before), alarm.sound.clone()))
+			.collect::<Vec<_>>()
+	};
+	let sound = current.default_sound();
 	if let Some(notifications) = &options.notification_settings {
-		let mut minutes = Vec::new();
-		if notifications.category && current.enabled {
-			minutes.push(current.minutes_before);
-		}
+		let mut alarms = if notifications.category {
+			custom()
+		} else {
+			Vec::new()
+		};
 		let calendar = notifications
 			.calendar
 			.then_some(options.default_reminders.iter())
 			.into_iter()
 			.flatten();
-		minutes.extend(
+		alarms.extend(
 			calendar
 				.chain(notifications.additional.iter())
 				.filter(|reminder| reminder.method == Method::Notification)
-				.map(|reminder| reminder.minutes),
+				.map(|reminder| (i64::from(reminder.minutes), sound.clone())),
 		);
-		minutes.sort_unstable();
-		minutes.dedup();
-		return minutes;
+		return alarms;
 	}
 	if !current.enabled {
 		return Vec::new();
@@ -427,29 +515,27 @@ fn leads(event: &Event, category: Category, settings: &ReminderSettings) -> Vec<
 		} else {
 			&options.reminders.overrides
 		};
-		let mut minutes: Vec<u32> = reminders
+		let alarms: Vec<_> = reminders
 			.iter()
 			.filter(|reminder| reminder.method == Method::Notification)
-			.map(|reminder| reminder.minutes)
+			.map(|reminder| (i64::from(reminder.minutes), sound.clone()))
 			.collect();
-		// An event the calendar set no reminders for, or explicitly none.
-		if !options.reminders.use_default || !minutes.is_empty() {
-			minutes.sort_unstable();
-			minutes.dedup();
-			return minutes;
+		if !options.reminders.use_default || !alarms.is_empty() {
+			return alarms;
 		}
 	}
-	vec![settings.get(category).minutes_before]
+	custom()
 }
 
-fn when(minutes: u32) -> String {
+fn when(minutes: i64) -> String {
 	match minutes {
 		0 => "Now".to_owned(),
-		m => format!("In {}", lead_label(m)),
+		m if m > 0 => format!("In {}", lead_label(m as u32)),
+		m => format!("Started {} ago", lead_label((-m) as u32)),
 	}
 }
 
-fn event_body(event: &Event, category: Category, minutes: u32, format: TimeFormat) -> String {
+fn event_body(event: &Event, category: Category, minutes: i64, format: TimeFormat) -> String {
 	let span = time_format::event(event, format);
 	match category {
 		Category::Sleep => format!("{} · bedtime {span}", when(minutes)),
@@ -457,11 +543,13 @@ fn event_body(event: &Event, category: Category, minutes: u32, format: TimeForma
 	}
 }
 
-fn travel_body(trip: &Trip, minutes: u32, format: TimeFormat) -> String {
+fn travel_body(trip: &Trip, minutes: i32, format: TimeFormat) -> String {
 	let leave = if minutes == 0 {
 		"Leave now".to_owned()
+	} else if minutes > 0 {
+		format!("Leave in {}", lead_label(minutes as u32))
 	} else {
-		format!("Leave in {}", lead_label(minutes))
+		format!("Departure was {} ago", lead_label(minutes.unsigned_abs()))
 	};
 	format!(
 		"{leave} · {} · {} from {} · arrive by {}",
@@ -545,8 +633,12 @@ pub fn plan_from_cache(
 		return Vec::new();
 	}
 	let day_end_hour = calendar_settings.day_start_hour();
-	let first = calendar::day_at(from, day_end_hour);
-	let last = calendar::day_at(until, day_end_hour);
+	let first = calendar::day_at(from, day_end_hour)
+		.pred_opt()
+		.unwrap_or(from.date_naive());
+	let last = calendar::day_at(until, day_end_hour)
+		.succ_opt()
+		.unwrap_or(until.date_naive());
 	let dates: Vec<_> = first.iter_days().take_while(|day| *day <= last).collect();
 	let read = match calendar::repository::read(database, &dates, day_end_hour) {
 		Ok(read) => read,
@@ -844,6 +936,85 @@ mod tests {
 	}
 
 	#[test]
+	fn multiple_alarms_keep_their_times_sounds_and_switches() {
+		let mut settings = enabled();
+		settings.use_calendar_reminders = false;
+		let alarm = |minutes_before, tone, enabled| Alarm {
+			minutes_before,
+			sound: Sound::Tone { tone },
+			enabled,
+		};
+		settings.events.alarms = vec![
+			alarm(60, Tone::Bell, true),
+			alarm(0, Tone::Knock, true),
+			alarm(-60, Tone::Kalimba, true),
+			alarm(5, Tone::Bell, false),
+			alarm(0, Tone::Knock, true), // Exact duplicates notify only once.
+			alarm(0, Tone::Bell, true),  // Different sounds at the same time survive.
+		];
+		let due = run(
+			&[event("standup", "work", at(10, 0))],
+			&settings,
+			&PlaceSettings::default(),
+		);
+		assert_eq!(due.len(), 4);
+		assert_eq!(due[0].at, at(9, 0));
+		assert_eq!(due[0].sound, Sound::Tone { tone: Tone::Bell });
+		assert_eq!(due[3].at, at(11, 0));
+		assert_eq!(
+			due[3].sound,
+			Sound::Tone {
+				tone: Tone::Kalimba
+			}
+		);
+		assert!(due[3].body.starts_with("Started 1 h ago"));
+		// Desktop polls after the event has already started too.
+		let later = plan(
+			&[event("standup", "work", at(10, 0))],
+			&Context {
+				settings: &settings,
+				calendar: &CalendarSettings::default(),
+				places: &PlaceSettings::default(),
+				app_calendar: APP,
+				time_format: TimeFormat::TwentyFourHour,
+			},
+			at(10, 59),
+			at(11, 0),
+		);
+		assert_eq!(later.len(), 1);
+		assert_eq!(later[0].at, at(11, 0));
+	}
+
+	#[test]
+	fn single_alarm_settings_migrate_and_empty_lists_stay_empty() {
+		let old: CategorySettings = serde_json::from_value(serde_json::json!({
+			"enabled": false, "minutes_before": 90, "sound": {"kind": "tone", "tone": "knock"}
+		}))
+		.unwrap();
+		assert!(!old.enabled);
+		assert_eq!(old.alarms.len(), 1);
+		assert_eq!(old.alarms[0].minutes_before, 90);
+		assert_eq!(old.alarms[0].sound, Sound::Tone { tone: Tone::Knock });
+		let json = serde_json::to_value(&old).unwrap();
+		assert!(json.get("minutes_before").is_none());
+		assert_eq!(json["alarms"][0]["sound"]["tone"], "knock");
+		let empty: CategorySettings =
+			serde_json::from_str(r#"{"enabled":true,"alarms":[]}"#).unwrap();
+		assert!(empty.alarms.is_empty());
+		let mut settings = enabled();
+		settings.use_calendar_reminders = false;
+		settings.events = empty;
+		assert!(
+			run(
+				&[event("standup", "work", at(9, 0))],
+				&settings,
+				&PlaceSettings::default()
+			)
+			.is_empty()
+		);
+	}
+
+	#[test]
 	fn sound_keys_change_with_the_sound_and_are_safe_ids() {
 		let a = Sound::Device {
 			name: "A".into(),
@@ -867,14 +1038,14 @@ mod tests {
 	#[test]
 	fn settings_round_trip_through_toml() {
 		let mut settings = enabled();
-		settings.events.sound = Sound::Tone {
+		settings.events.alarms[0].sound = Sound::Tone {
 			tone: Tone::Kalimba,
 		};
-		settings.sleep.sound = Sound::Device {
+		settings.sleep.alarms[0].sound = Sound::Device {
 			name: "Bell".into(),
 			uri: "/usr/share/sounds/bell.oga".into(),
 		};
-		settings.habits.sound = Sound::Silent;
+		settings.habits.alarms[0].sound = Sound::Silent;
 
 		let text = toml::to_string(&settings).unwrap();
 		let parsed: ReminderSettings = toml::from_str(&text).unwrap();
@@ -885,8 +1056,11 @@ mod tests {
 		)
 		.unwrap();
 		assert!(partial.enabled);
-		assert_eq!(partial.events.sound, Sound::Tone { tone: Tone::Rise });
+		assert_eq!(
+			partial.events.alarms[0].sound,
+			Sound::Tone { tone: Tone::Rise }
+		);
 		assert!(partial.events.enabled);
-		assert_eq!(partial.sleep.minutes_before, 30);
+		assert_eq!(partial.sleep.alarms[0].minutes_before, 30);
 	}
 }

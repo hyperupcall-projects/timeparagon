@@ -1601,28 +1601,12 @@ textarea {
     flex-direction: column;
 }
 
-/* A category's options hang under its switch, indented past the swatch. */
+/* Alarm rows sit below their category, indented past the swatch. */
 .reminder-details {
     display: flex;
     flex-direction: column;
     gap: 6px;
     padding: 0 0 10px 26px;
-}
-
-.reminder-subrow {
-    min-height: 34px;
-    font-size: 14px;
-}
-
-.reminder-sound {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-}
-
-.reminder-sound .client-input {
-    flex: 1;
-    min-width: 0;
 }
 
 .reminder-blocked {
@@ -5081,3 +5065,37 @@ textarea {
 .sleep-alarm-timing select { flex: 1; min-width: 0; }
 .sleep-alarm-timing input { width: 90px; }
 .sleep-alarm-editor input[type="range"] { width: 100%; min-height: 32px; }
+
+.reminder-alarm-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 4px 0;
+}
+
+.reminder-alarm-summary {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+}
+
+.reminder-alarm-switch.source-row {
+    flex: none;
+    width: auto;
+    min-height: 44px;
+    padding: 4px;
+}
+
+.reminder-add { align-self: flex-start; }
+.reminder-editor-backdrop { z-index: 80; }
+.reminder-editor-actions {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+    padding: 12px 12px max(12px, env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--hairline);
+}

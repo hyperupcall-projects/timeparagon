@@ -14,7 +14,7 @@ use iced::Task;
 use crate::app::{self, Message, State, SystemMessage};
 use crate::{alarm, blocking, config};
 
-pub use timeparagon_core::reminders::{Category, Due, ReminderSettings, Sound};
+pub use timeparagon_core::reminders::{Alarm, Category, Due, ReminderSettings, Sound};
 
 /// How often the calendar is checked while reminders are on. A minute's
 /// resolution is what a reminder needs; every 20 seconds keeps a reminder
@@ -33,6 +33,7 @@ const DEFAULT_SOUND_NAMES: [&str; 4] =
 /// The reminder state the app keeps between polls.
 #[derive(Debug, Default)]
 pub struct Reminders {
+	pub editor: Option<Editor>,
 	/// Keys of the reminders already delivered, so overlapping polls never
 	/// deliver one twice.
 	delivered: HashSet<String>,
@@ -46,6 +47,24 @@ pub struct Reminders {
 }
 
 #[derive(Debug, Clone)]
+pub struct Editor {
+	pub category: Category,
+	pub index: Option<usize>,
+	pub alarm: Alarm,
+	pub direction: i32,
+	pub minutes: String,
+}
+
+impl Editor {
+	pub fn valid_minutes(&self) -> Option<i32> {
+		self.minutes
+			.parse::<i32>()
+			.ok()
+			.filter(|minutes| (0..=60).contains(minutes))
+	}
+}
+
+#[derive(Debug, Clone)]
 pub enum Action {
 	Poll,
 	Planned {
@@ -55,10 +74,17 @@ pub enum Action {
 	Toggled(bool),
 	CalendarRemindersToggled(bool),
 	CategoryToggled(Category, bool),
-	LeadChanged(Category, u32),
-	SoundChanged(Category, Sound),
-	/// Plays the category's sound and posts a sample notification.
-	Test(Category),
+	Add(Category),
+	Edit(Category, usize),
+	AlarmToggled(Category, usize, bool),
+	Enabled(bool),
+	Direction(i32),
+	Minutes(String),
+	Sound(Sound),
+	Save,
+	Close,
+	Delete,
+	Test,
 }
 
 pub fn update(state: &mut State, action: Action) -> Task<Message> {
@@ -92,20 +118,105 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			state.config.reminders.get_mut(category).enabled = enabled;
 			app::queue_save(state)
 		}
-		Action::LeadChanged(category, minutes) => {
-			state.config.reminders.get_mut(category).minutes_before = minutes;
+		Action::Add(category) => {
+			state.reminders.editor = Some(Editor {
+				category,
+				index: None,
+				alarm: Alarm::default(),
+				direction: 1,
+				minutes: "0".into(),
+			});
+			Task::none()
+		}
+		Action::Edit(category, index) => {
+			if let Some(alarm) = state.config.reminders.get(category).alarms.get(index) {
+				state.reminders.editor = Some(Editor {
+					category,
+					index: Some(index),
+					alarm: alarm.clone(),
+					direction: if alarm.minutes_before < 0 { -1 } else { 1 },
+					minutes: alarm.minutes_before.unsigned_abs().to_string(),
+				});
+			}
+			Task::none()
+		}
+		Action::AlarmToggled(category, index, enabled) => {
+			if let Some(alarm) = state
+				.config
+				.reminders
+				.get_mut(category)
+				.alarms
+				.get_mut(index)
+			{
+				alarm.enabled = enabled;
+			}
 			app::queue_save(state)
 		}
-		Action::SoundChanged(category, sound) => {
-			state.config.reminders.get_mut(category).sound = sound;
-			Task::batch([app::queue_save(state), preview(state, category)])
+		Action::Enabled(enabled) => {
+			if let Some(editor) = &mut state.reminders.editor {
+				editor.alarm.enabled = enabled;
+			}
+			Task::none()
 		}
-		Action::Test(category) => {
-			let label = category.label();
-			let sound = state.config.reminders.get(category).sound.clone();
+		Action::Direction(direction) => {
+			if let Some(editor) = &mut state.reminders.editor {
+				editor.direction = direction;
+			}
+			Task::none()
+		}
+		Action::Minutes(minutes) => {
+			if let Some(editor) = &mut state.reminders.editor {
+				editor.minutes = minutes;
+			}
+			Task::none()
+		}
+		Action::Sound(sound) => {
+			if let Some(editor) = &mut state.reminders.editor {
+				editor.alarm.sound = sound;
+			}
+			Task::none()
+		}
+		Action::Save => {
+			let Some(mut editor) = state.reminders.editor.clone() else {
+				return Task::none();
+			};
+			let Some(minutes) = editor.valid_minutes() else {
+				return Task::none();
+			};
+			editor.alarm.minutes_before = minutes * editor.direction;
+			let alarms = &mut state.config.reminders.get_mut(editor.category).alarms;
+			if let Some(index) = editor.index {
+				if let Some(alarm) = alarms.get_mut(index) {
+					*alarm = editor.alarm;
+				}
+			} else {
+				alarms.push(editor.alarm);
+			}
+			state.reminders.editor = None;
+			app::queue_save(state)
+		}
+		Action::Delete => {
+			if let Some(editor) = state.reminders.editor.take() {
+				let alarms = &mut state.config.reminders.get_mut(editor.category).alarms;
+				if let Some(index) = editor.index.filter(|index| *index < alarms.len()) {
+					alarms.remove(index);
+				}
+			}
+			app::queue_save(state)
+		}
+		Action::Close => {
+			state.reminders.editor = None;
+			Task::none()
+		}
+		Action::Test => {
+			let Some(editor) = &state.reminders.editor else {
+				return Task::none();
+			};
+			let title = format!("{} reminder", editor.category.label());
+			let sound = editor.alarm.sound.clone();
 			deliver_with(
 				state,
-				format!("{label} reminder"),
+				title,
 				"This is how TimeParagon reminds you.".to_owned(),
 				&sound,
 			)
@@ -173,8 +284,7 @@ fn poll(state: &mut State) -> Task<Message> {
 }
 
 fn deliver(state: &mut State, due: Due) -> Task<Message> {
-	let sound = state.config.reminders.get(due.category).sound.clone();
-	deliver_with(state, due.title, due.body, &sound)
+	deliver_with(state, due.title, due.body, &due.sound)
 }
 
 fn deliver_with(state: &mut State, title: String, body: String, sound: &Sound) -> Task<Message> {
@@ -194,14 +304,6 @@ fn deliver_with(state: &mut State, title: String, body: String, sound: &Sound) -
 		tasks.push(play(state, choice));
 	}
 	Task::batch(tasks)
-}
-
-/// Plays a category's sound on its own, as the settings change it.
-fn preview(state: &mut State, category: Category) -> Task<Message> {
-	match resolve(&state.config.reminders.get(category).sound).0 {
-		Some(choice) => play(state, choice),
-		None => Task::none(),
-	}
 }
 
 fn play(state: &mut State, choice: config::SoundChoice) -> Task<Message> {
