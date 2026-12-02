@@ -333,7 +333,7 @@ impl iced::widget::canvas::Program<Message> for CalendarIcon {
 	}
 }
 
-/// "Nov. 30", with the year only when it is not this one.
+/// "Nov 30", with the year only when it is not this one.
 pub fn day_caption(day: NaiveDate) -> String {
 	let label = crate::calendar::month_day_label(day);
 	if day.year() == crate::clock::now().year() {
@@ -343,7 +343,7 @@ pub fn day_caption(day: NaiveDate) -> String {
 	}
 }
 
-/// A compact date trigger: "Nov. 30", with the year only when it is not this
+/// A compact date trigger: "Nov 30", with the year only when it is not this
 /// one. An `optional` day can be cleared from the picker.
 pub fn date_chip<'a>(
 	value: &str,

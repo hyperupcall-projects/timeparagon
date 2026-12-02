@@ -46,7 +46,7 @@ fn sleep_opens_its_editor_with_its_times() {
 		metrics.size,
 		ui::calendar::details_pane(&state, &metrics),
 	);
-	for label in ["8h", "Nov. 4, 2030"] {
+	for label in ["8h", "Nov 4, 2030"] {
 		assert!(view.find(label).is_ok(), "missing {label}");
 	}
 

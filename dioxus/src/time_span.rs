@@ -10,7 +10,7 @@ use chrono::{Datelike, NaiveDate, NaiveTime, Timelike};
 use dioxus::prelude::*;
 use timeparagon_core::calendar::{self, span, time_format::TimeFormat};
 
-/// "Nov. 30", with the year only when it is not this one.
+/// "Nov 30", with the year only when it is not this one.
 pub fn day_caption(day: NaiveDate) -> String {
 	let label = calendar::month_day_label(day);
 	if day.year() == timeparagon_core::clock::now().year() {
@@ -102,7 +102,7 @@ pub fn TimeSpan(
 	}
 }
 
-/// A day, shown as "Nov. 30" and chosen with the system date picker. An
+/// A day, shown as "Nov 30" and chosen with the system date picker. An
 /// empty `value` reads "Choose date".
 #[component]
 pub fn DateChip(

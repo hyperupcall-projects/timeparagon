@@ -872,7 +872,7 @@ fn sleep<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		..iced::Font::DEFAULT
 	};
 
-	// One line per night: "Mon. [11:45 p] to [8:00 a]".
+	// One line per night: "Mon [11:45 p] to [8:00 a]".
 	let mut schedule = column![].spacing(4);
 	let weekdays = settings.first_day_of_week.weekdays();
 	let labels = settings.first_day_of_week.short_labels();
@@ -895,7 +895,7 @@ fn sleep<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 		};
 		schedule = schedule.push(
 			row![
-				text(format!("{label}."))
+				text(label)
 					.size(metrics.label())
 					.font(bold)
 					.width(metrics.label() * 3.0),
@@ -1379,11 +1379,11 @@ mod tests {
 		let metrics = Metrics::of(size);
 		let mut ui = Simulator::with_size(Settings::default(), size, sleep(&state, &metrics));
 		// Each night is one line: the weekday, its bedtime and its wake-up.
-		let monday = ui.find("Mon.").unwrap().bounds();
-		let tuesday = ui.find("Tue.").unwrap().bounds();
+		let monday = ui.find("Mon").unwrap().bounds();
+		let tuesday = ui.find("Tue").unwrap().bounds();
 		assert!(monday.y + monday.height <= tuesday.y);
 		let alarms = ui.find("Sleep Alarms").unwrap().bounds();
-		let saturday = ui.find("Sat.").unwrap().bounds();
+		let saturday = ui.find("Sat").unwrap().bounds();
 		assert!(
 			saturday.y < alarms.y,
 			"Sleep Alarms comes after the schedule"
@@ -1402,7 +1402,7 @@ mod tests {
 			let positions: Vec<_> = first
 				.short_labels()
 				.into_iter()
-				.map(|label| ui.find(format!("{label}.")).unwrap().bounds().y)
+				.map(|label| ui.find(label).unwrap().bounds().y)
 				.collect();
 			assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
 		}

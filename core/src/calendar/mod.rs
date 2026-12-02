@@ -3195,14 +3195,13 @@ pub fn month_short(month: u32) -> &'static str {
 	}
 }
 
-/// A compact date for calendar navigation, e.g. "Nov. 5" or "May 5".
+/// A compact date for calendar navigation, e.g. "Nov 5" or "May 5".
 pub fn month_day_label(day: NaiveDate) -> String {
 	let month = month_short(day.month());
-	let period = if day.month() == 5 { "" } else { "." };
-	format!("{month}{period} {}", day.day())
+	format!("{month} {}", day.day())
 }
 
-/// A single day for calendar navigation, e.g. "Wed, Dec. 1".
+/// A single day for calendar navigation, e.g. "Wed, Dec 1".
 pub fn weekday_month_day_label(day: NaiveDate) -> String {
 	format!("{}, {}", weekday_short(day), month_day_label(day))
 }

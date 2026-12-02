@@ -299,7 +299,7 @@ fn the_calendar_offers_a_month_button_instead_of_day_arrows() -> Result<(), Erro
 		"the redundant day heading is still in the title bar"
 	);
 
-	let _ = ui.click("Thu, Oct. 1 ▾")?;
+	let _ = ui.click("Thu, Oct 1 ▾")?;
 
 	let messages: Vec<Message> = ui.into_messages().collect();
 
