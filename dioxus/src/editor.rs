@@ -126,8 +126,8 @@ pub fn Editor(
 fn Sheet(
 	title: String,
 	source: day::Source,
-	color: String,
 	on_close: EventHandler<()>,
+	title_control: Option<Element>,
 	color_chip: Option<Element>,
 	footer: Option<Element>,
 	children: Element,
@@ -136,10 +136,15 @@ fn Sheet(
 		div { class: "modal-backdrop editor-backdrop",
 			div { class: "modal editor", role: "dialog", aria_label: "{title}",
 				div { class: "modal-head",
-					div { class: "modal-mark", style: "background: {color};" }
 					div { class: "modal-titles",
 						div { class: "modal-title-row",
-							h2 { class: "modal-title", "{title}" }
+							h2 { class: "modal-title",
+								if let Some(control) = title_control {
+									{control}
+								} else {
+									"{title}"
+								}
+							}
 							if let Some(chip) = color_chip {
 								{chip}
 							} else {
@@ -162,6 +167,74 @@ fn Sheet(
 				if let Some(footer) = footer {
 					div { class: "editor-footer", {footer} }
 				}
+			}
+		}
+	}
+}
+
+/// The heading becomes a field only after a tap, as on the desktop.
+#[component]
+fn EditableTitle(
+	value: String,
+	busy: bool,
+	readonly: bool,
+	on_input: EventHandler<String>,
+	on_commit: Option<EventHandler<()>>,
+) -> Element {
+	let mut editing = use_signal(|| false);
+	let mut before_edit = use_signal(String::new);
+	let finish = use_callback(move |()| {
+		if !editing() {
+			return;
+		}
+		editing.set(false);
+		if let Some(commit) = on_commit {
+			commit.call(());
+		}
+	});
+	if readonly {
+		return rsx! { "{value}" };
+	}
+	if editing() {
+		rsx! {
+			input {
+				class: "client-input editor-title-input",
+				r#type: "text",
+				aria_label: "Title",
+				disabled: busy,
+				value,
+				onmounted: move |event| async move {
+					let _ = event.set_focus(true).await;
+				},
+				oninput: move |event| on_input.call(event.value()),
+				onblur: move |_| finish.call(()),
+				onkeydown: move |event| match event.key() {
+					Key::Enter if !event.is_composing() => {
+						event.prevent_default();
+						finish.call(());
+					}
+					Key::Escape => {
+						event.prevent_default();
+						event.stop_propagation();
+						editing.set(false);
+						on_input.call(before_edit());
+					}
+					_ => {}
+				},
+			}
+		}
+	} else {
+		rsx! {
+			button {
+				class: "editor-title-button",
+				r#type: "button",
+				aria_label: "Edit title: {value}",
+				disabled: busy,
+				onclick: move |_| {
+					before_edit.set(value.clone());
+					editing.set(true);
+				},
+				if value.is_empty() { "Add title" } else { "{value}" }
 			}
 		}
 	}
@@ -488,7 +561,6 @@ fn TaskEditor(
 		.map(|(start, end)| (start, end - start));
 	let status = tb::task_status(&current);
 	let source = day::source_label(&current, &context);
-	let color = css_color(current.display_color(&context.settings, &context.calendars));
 	let untriaged = day::untriaged(&current, &context);
 	let triage_error = task_edit::triage_error(&current, &context.settings.triage);
 	let place = places::place_of(
@@ -503,14 +575,27 @@ fn TaskEditor(
 	let projects_to_remove = projects.clone();
 	let label_task = current.clone();
 	let remove_labels = metadata.labels.clone();
-	let title = current.title.clone();
+	let title = values.title.clone();
 
 	rsx! {
 		Sheet {
 			title: "{title}",
 			source: source.clone(),
-			color,
 			on_close: close,
+			title_control: rsx! {
+				EditableTitle {
+					value: values.title.clone(), busy: is_busy,
+					readonly: event.linked_habit_id().is_some(),
+					on_input: move |value| fields.write().title = value,
+					on_commit: move |_| {
+						match fields.peek().title_change() {
+							Ok(title) if title != task.peek().title => apply.call(Change::Title(title)),
+							Ok(_) => {}
+							Err(message) => error.set(Some(message)),
+						}
+					},
+				}
+			},
 			color_chip: rsx! {
 				ColorChip { source, value: values.color_input.clone(), busy: is_busy,
 					on_input: move |v| fields.write().color_input = v,
@@ -524,23 +609,6 @@ fn TaskEditor(
 			},
 			if let Some(message) = error() {
 				p { class: "editor-error", role: "alert", "{message}" }
-			}
-			Field { label: "Title",
-				input {
-					class: "client-input",
-					r#type: "text",
-					disabled: is_busy,
-					readonly: event.linked_habit_id().is_some(),
-					value: "{values.title}",
-					oninput: move |event| fields.write().title = event.value(),
-					onchange: move |_| {
-						match fields.peek().title_change() {
-							Ok(title) if title != task.peek().title => apply.call(Change::Title(title)),
-							Ok(_) => {}
-							Err(message) => error.set(Some(message)),
-						}
-					},
-				}
 			}
 			FormSection { title: "Occurrence",
 				if tb::is_follower(&current) {
@@ -1136,7 +1204,6 @@ fn EventEditor(
 	let habit = source_event.is_habit();
 	let assigned = tb::is_assigned(&source_event);
 	let source = day::source_label(&source_event, &context);
-	let color = css_color(source_event.display_color(&context.settings, &context.calendars));
 	let place = match &values.place {
 		Some(pick) => pick.id,
 		None => places::place_of(
@@ -1147,7 +1214,7 @@ fn EventEditor(
 	}
 	.and_then(|id| context.places.place(id))
 	.cloned();
-	let title = source_event.title.clone();
+	let title = values.title.clone();
 	let series = source_event.is_recurring();
 	// A time block can take the tasks and habits planned in it along.
 	let block = tb::is_block(&source_event, &context.settings);
@@ -1307,8 +1374,14 @@ fn EventEditor(
 		Sheet {
 			title: "{title}",
 			source: source.clone(),
-			color,
 			on_close: close,
+			title_control: rsx! {
+				EditableTitle {
+					value: values.title.clone(), busy: is_busy,
+					readonly: event.linked_habit_id().is_some(),
+					on_input: move |value| draft.write().title = value,
+				}
+			},
 			color_chip: rsx! {
 				ColorChip { source, value: values.color_input.clone(), busy: is_busy,
 					on_input: move |v| draft.write().color_input = v,
@@ -1327,16 +1400,6 @@ fn EventEditor(
 				}
 			} else if values.loading {
 				p { class: "hint", role: "status", "Loading the repeat schedule…" }
-			}
-			Field { label: "Title",
-				input {
-					class: "client-input",
-					r#type: "text",
-					disabled: is_busy,
-					readonly: event.linked_habit_id().is_some(),
-					value: "{values.title}",
-					oninput: move |event| draft.write().title = event.value(),
-				}
 			}
 			FormSection { title: "Occurrence",
 				if assigned {
@@ -1825,7 +1888,6 @@ fn SleepEditor(
 		.flatten();
 	let timer_disabled = is_busy || !crate::sleep::can_press(&night);
 	let source = day::source_label(&event, &context);
-	let color = css_color(event.display_color(&context.settings, &context.calendars));
 	let weekday = calendar::sleep::weekday_label(record.wake_date);
 	let footer = if pending_scope() {
 		rsx! {
@@ -1870,7 +1932,6 @@ fn SleepEditor(
 		Sheet {
 			title: "Sleep",
 			source,
-			color,
 			on_close: close,
 			footer,
 			if let Some(message) = error() {
@@ -3082,7 +3143,7 @@ mod tests {
 		assert_offers(
 			&html,
 			&[
-				"Title",
+				"Edit title",
 				"Write report",
 				"Description",
 				"Projects",
@@ -3205,6 +3266,147 @@ mod tests {
 	}
 
 	#[test]
+	fn an_event_title_is_edited_in_the_heading() {
+		use dioxus::core::{AttributeValue, ElementId, Mutation, Mutations};
+		use dioxus::html::{
+			PlatformEventData, SerializedFocusData, SerializedFormData,
+			SerializedHtmlEventConverter, SerializedKeyboardData, SerializedMouseData,
+			set_event_converter,
+		};
+		use std::{any::Any, rc::Rc};
+
+		fn labelled(edits: &Mutations, label: &str) -> ElementId {
+			edits
+				.edits
+				.iter()
+				.find_map(|edit| match edit {
+					Mutation::SetAttribute {
+						name: "aria-label",
+						value: AttributeValue::Text(found),
+						id,
+						..
+					} if found == label => Some(*id),
+					Mutation::NewEventListener { name, id } if name == label => Some(*id),
+					_ => None,
+				})
+				.unwrap_or_else(|| panic!("missing {label}"))
+		}
+		fn dispatch(dom: &VirtualDom, name: &str, id: ElementId, data: impl Any) {
+			let data = Rc::new(PlatformEventData::new(Box::new(data))) as Rc<dyn Any>;
+			dom.runtime()
+				.handle_event(name, dioxus::core::Event::new(data, true), id);
+		}
+		set_event_converter(Box::new(SerializedHtmlEventConverter));
+		let mut dom = VirtualDom::new_with_props(
+			Harness,
+			HarnessProps {
+				event: event("m1", "work", "Sam OH"),
+			},
+		);
+		let initial = dom.rebuild_to_vec();
+		let html = dioxus_ssr::render(&dom);
+		assert_offers(
+			&html,
+			&[">Sam OH<", "aria-label=\"Change color for Event\""],
+		);
+		assert!(!html.contains("modal-mark"));
+		assert!(!html.contains("aria-label=\"Title\""));
+		assert!(!html.contains("editor-label\">Title"));
+
+		dispatch(
+			&dom,
+			"click",
+			labelled(&initial, "Edit title: Sam OH"),
+			SerializedMouseData::default(),
+		);
+		let editing = dom.render_immediate_to_vec();
+		let input = labelled(&editing, "input");
+		dispatch(
+			&dom,
+			"input",
+			input,
+			SerializedFormData::new("Sam office hours".into(), Vec::new()),
+		);
+		dom.render_immediate_to_vec();
+		dispatch(
+			&dom,
+			"keydown",
+			input,
+			SerializedKeyboardData::new(
+				Key::Enter,
+				Code::Enter,
+				Location::Standard,
+				false,
+				Modifiers::empty(),
+				false,
+			),
+		);
+		let finished = dom.render_immediate_to_vec();
+		let html = dioxus_ssr::render(&dom);
+		assert_offers(
+			&html,
+			&[
+				"aria-label=\"Sam office hours\"",
+				">Sam office hours<",
+				">Save<",
+			],
+		);
+		assert!(!html.contains("aria-label=\"Title\""));
+
+		// A second edit can be cancelled without losing the staged title.
+		dispatch(
+			&dom,
+			"click",
+			labelled(&finished, "Edit title: Sam office hours"),
+			SerializedMouseData::default(),
+		);
+		let editing = dom.render_immediate_to_vec();
+		let input = labelled(&editing, "input");
+		dispatch(
+			&dom,
+			"input",
+			input,
+			SerializedFormData::new("Discard this".into(), Vec::new()),
+		);
+		dom.render_immediate_to_vec();
+		dispatch(
+			&dom,
+			"keydown",
+			input,
+			SerializedKeyboardData::new(
+				Key::Escape,
+				Code::Escape,
+				Location::Standard,
+				false,
+				Modifiers::empty(),
+				false,
+			),
+		);
+		let finished = dom.render_immediate_to_vec();
+		assert!(dioxus_ssr::render(&dom).contains(">Sam office hours<"));
+
+		// Tapping another control also leaves the edit in the event draft.
+		dispatch(
+			&dom,
+			"click",
+			labelled(&finished, "Edit title: Sam office hours"),
+			SerializedMouseData::default(),
+		);
+		let editing = dom.render_immediate_to_vec();
+		let input = labelled(&editing, "input");
+		dispatch(
+			&dom,
+			"input",
+			input,
+			SerializedFormData::new("Sam OH updated".into(), Vec::new()),
+		);
+		dom.render_immediate_to_vec();
+		dispatch(&dom, "blur", input, SerializedFocusData::default());
+		dom.render_immediate_to_vec();
+		assert!(dioxus_ssr::render(&dom).contains(">Sam OH updated<"));
+	}
+
+	#[test]
 	fn an_all_day_event_has_days_but_no_times_or_length() {
 		let mut holiday = event("m1", "work", "Holiday");
 		holiday.all_day = true;
@@ -3296,7 +3498,7 @@ mod tests {
 				"Scheduled by its time block",
 			],
 		);
-		assert!(html.contains("readonly"));
+		assert!(!html.contains("aria-label=\"Edit title:"));
 		assert!(!html.contains("Complete task"));
 	}
 
@@ -3306,9 +3508,10 @@ mod tests {
 		habit.details.habit = true;
 		habit.details.habit_id = Some("read".into());
 		let html = render(habit);
-		assert_offers(&html, &[">Habit<", "readonly", "value=\"Read\""]);
+		assert_offers(&html, &[">Habit<", ">Read<"]);
+		assert!(!html.contains("aria-label=\"Edit title:"));
 		let html = render(event("e1", "work", "Meeting"));
-		assert!(!html.contains("readonly"));
+		assert!(html.contains("aria-label=\"Edit title:"));
 	}
 
 	#[test]
