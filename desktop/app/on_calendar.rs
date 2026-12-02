@@ -173,7 +173,10 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 					| Message::Event(EventMessage::EventTimeChanged { .. })
 					| Message::Task(TaskMessage::TaskToggled(_))
 					| Message::Habits(crate::habits::Action::ToggleCompleted(_))
-					| Message::EventDraft(EventDraftMessage::EventDraftStarted { .. })
+					| Message::EventDraft(
+						EventDraftMessage::EventDraftStarted { .. }
+							| EventDraftMessage::EventDraftAdjusted { .. },
+					)
 					| Message::TimeBlocking(
 						crate::timeblocking::Action::View(_)
 							| crate::timeblocking::Action::Plan(_)

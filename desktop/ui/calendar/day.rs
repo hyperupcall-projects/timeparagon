@@ -215,21 +215,30 @@ pub(super) fn day_canvas<'a>(
 	// then a click there is how the card is dismissed.
 	let can_create =
 		!state.calendar_details_open() && state.calendar.draft.is_none() && !state.alarms.mode;
-	// The range stays marked while the new event is filled in.
-	let new_event = state
-		.calendar
-		.edit_draft
-		.as_ref()
-		.filter(|draft| draft.id == crate::inbox::NEW_EVENT_ID && !draft.all_day)
-		.map(|draft| (draft.start, draft.end));
-	let chosen = state.calendar.draft.as_ref().map(|d| (d.start, d.end));
-	let selection = chosen.or(new_event).and_then(|(start, end)| {
+	let clamp_span = |(start, end): (DateTime<Local>, DateTime<Local>)| {
 		let start = minutes_into_day(start, day, offset);
 		let end = minutes_into_day(end, day, offset).min(DAY_MINUTES);
 		(0..DAY_MINUTES)
 			.contains(&start)
 			.then_some((start, end.max(start + 1)))
-	});
+	};
+	let draft_selection = state
+		.calendar
+		.draft
+		.as_ref()
+		.map(|d| (d.start, d.end))
+		.and_then(clamp_span);
+	// The range stays marked while the new event is filled in.
+	let selection = state
+		.calendar
+		.edit_draft
+		.as_ref()
+		.filter(|draft| {
+			(draft.id == crate::inbox::NEW_EVENT_ID || draft.id == crate::inbox::ENTRY_EVENT_ID)
+				&& !draft.all_day
+		})
+		.map(|draft| (draft.start, draft.end))
+		.and_then(clamp_span);
 
 	// While a task is in the air, show it where letting go would put it.
 	let dragged = state
@@ -286,6 +295,8 @@ pub(super) fn day_canvas<'a>(
 		day_start_hour,
 		day,
 		can_create,
+		draft_open: state.calendar.draft.is_some(),
+		draft_selection,
 		selection,
 		planned_block: state.timeblocking.block.clone(),
 		external_drag: state.timeblocking.dragging.is_some(),

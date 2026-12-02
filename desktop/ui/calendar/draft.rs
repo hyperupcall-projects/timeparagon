@@ -27,86 +27,67 @@ pub(crate) fn creation_title_input<'a>(
 		.width(Fill)
 }
 
-/// Only the title and type chooser float over the selected calendar range.
-pub(super) fn draft_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
-	let Some(draft) = state.calendar.draft.as_ref() else {
+/// A floating confirmation bar anchored to the chosen calendar range.
+///
+/// On timed grids (`timed_grid == true`), there is no full-screen backdrop so
+/// the user can move and resize the draft block directly underneath until they
+/// press Cancel or Confirm Time.
+pub(super) fn draft_overlay<'a>(
+	state: &'a State,
+	metrics: &Metrics,
+	timed_grid: bool,
+) -> Element<'a, Message> {
+	if state.calendar.draft.is_none() || state.draft_dragging {
 		return Space::new().into();
-	};
+	}
 	let weekly = state.weekly();
+	let scroll_x = if timed_grid && weekly {
+		state.week_scroll_x
+	} else {
+		0.0
+	};
+	let scroll_y = if timed_grid { state.grid_scroll.0 } else { 0.0 };
 	let metrics = *metrics;
-	let focused_kind = state.draft_kind_focus;
 	let overlay = responsive(move |size| {
-		let control_height = metrics.label() * 1.3 + 12.0;
-		let title = crate::ui::controls::text_input("Add title", &draft.title)
-			.id("calendar-draft-title")
-			.padding(6.0)
-			.on_input(|v0| Message::EventDraft(EventDraftMessage::EventDraftTitleChanged(v0)))
-			.size(metrics.label() + 2.0)
-			.width(Fill);
-		let kind_button = |label: &'static str, kind: calendar::DraftKind| {
-			button(text(label).size(metrics.label()).center())
-				.height(control_height)
-				.padding(6.0)
-				.width(Fill)
-				.on_press(Message::EventDraft(
-					EventDraftMessage::EventDraftKindSelected(kind),
-				))
-				.style(move |theme, status| {
-					if focused_kind == Some(kind) {
-						crate::ui::controls::primary(theme, status)
-					} else {
-						crate::ui::controls::secondary(theme, status)
-					}
-				})
-		};
-		let kinds: Element<'a, Message> = column![
-			row![
-				kind_button("Event", calendar::DraftKind::Event),
-				kind_button("Time Block", calendar::DraftKind::TimeBlock),
-			]
-			.spacing(6.0)
-			.width(Fill),
-			row![
-				kind_button("Task", calendar::DraftKind::Task),
-				kind_button("Habit", calendar::DraftKind::Habit),
-			]
-			.spacing(6.0)
-			.width(Fill),
+		let control_height = (metrics.label() * 1.3 + 12.0).ceil();
+		let actions = row![
 			button(text("Cancel").size(metrics.label()).center().width(Fill))
 				.height(control_height)
 				.padding(6.0)
 				.width(Fill)
 				.on_press(Message::EventDraft(EventDraftMessage::EventDraftCancelled))
 				.style(crate::ui::controls::secondary),
+			button(
+				text("Confirm Time")
+					.size(metrics.label())
+					.center()
+					.width(Fill)
+			)
+			.height(control_height)
+			.padding(6.0)
+			.width(Fill)
+			.on_press(Message::EventDraft(EventDraftMessage::EventDraftConfirmed))
+			.style(crate::ui::controls::primary),
 		]
 		.spacing(6.0)
-		.width(Fill)
-		.into();
+		.width(Fill);
 
-		let body = column![title, kinds].spacing(metrics.spacing);
-		let card = mouse_area(
-			container(crate::ui::controls::scrollable(body).height(Fill))
+		let card = iced::widget::opaque(
+			container(actions)
 				.padding(metrics.padding)
 				.width(Fill)
 				.height(Fill)
 				.style(crate::ui::controls::surface),
-		)
-		.on_press(Message::Ignored);
+		);
 
 		let width = 340.0_f32.min((size.width - 16.0).max(1.0));
-		// Match the input, three button rows, gaps and both padding edges.
-		let height = (2.0 * metrics.padding
-			+ (metrics.label() + 2.0) * 1.3
-			+ 12.0
-			+ 3.0 * control_height
-			+ metrics.spacing
-			+ 12.0)
-			.min((size.height - 16.0).max(1.0));
+		// Match the single button row and both padding edges.
+		let height = (2.0 * metrics.padding + control_height).min((size.height - 16.0).max(1.0));
 		let anchor = CREATE_ANCHOR.with(|a| a.get());
 		let root = ROOT_BOUNDS.with(|r| r.get());
 		let anchor = Rectangle {
-			x: anchor.x - root.x,
-			y: anchor.y - root.y,
+			x: anchor.x - scroll_x - root.x,
+			y: anchor.y - scroll_y - root.y,
 			..anchor
 		};
 		let position = draft_position(anchor, size, Size::new(width, height), weekly);
@@ -121,9 +102,13 @@ pub(super) fn draft_overlay<'a>(state: &'a State, metrics: &Metrics) -> Element<
 			.height(Fill)
 			.into()
 	});
-	let dismiss = mouse_area(container(Space::new()).width(Fill).height(Fill))
-		.on_press(Message::EventDraft(EventDraftMessage::EventDraftCancelled));
-	stack![dismiss, overlay].into()
+	if timed_grid {
+		overlay.into()
+	} else {
+		let dismiss = mouse_area(container(Space::new()).width(Fill).height(Fill))
+			.on_press(Message::EventDraft(EventDraftMessage::EventDraftCancelled));
+		stack![dismiss, overlay].into()
+	}
 }
 
 pub(super) fn draft_position(anchor: Rectangle, viewport: Size, card: Size, weekly: bool) -> Point {

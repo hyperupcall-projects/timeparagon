@@ -57,10 +57,6 @@ fn choosing_an_event_opens_the_creation_pane_without_saving() {
 	state.calendar.begin_draft("primary".into(), start, end);
 	let _ = update(
 		&mut state,
-		Message::EventDraft(EventDraftMessage::EventDraftTitleChanged("Planning".into())),
-	);
-	let _ = update(
-		&mut state,
 		Message::EventDraft(EventDraftMessage::EventDraftKindSelected(
 			calendar::DraftKind::Event,
 		)),
@@ -73,7 +69,7 @@ fn choosing_an_event_opens_the_creation_pane_without_saving() {
 		Some(crate::inbox::NEW_EVENT_ID)
 	);
 	let draft = state.calendar.edit_draft.as_ref().unwrap();
-	assert_eq!(draft.title, "Planning");
+	assert_eq!(draft.title, "");
 	assert_eq!((draft.start, draft.end), (start, end));
 	assert_eq!(draft.calendar_id, "primary");
 	assert!(draft.editing_title && draft.meeting.can_manage);
@@ -150,12 +146,6 @@ fn choosing_a_time_block_starts_the_block_write_instead_of_the_event_form() {
 	let start = calendar::at_clock(chrono::NaiveDate::from_ymd_opt(2026, 10, 28).unwrap(), 9, 0);
 	let end = start + chrono::Duration::minutes(45);
 	state.calendar.begin_draft("primary".into(), start, end);
-	let _ = update(
-		&mut state,
-		Message::EventDraft(EventDraftMessage::EventDraftTitleChanged(
-			"Deep work".into(),
-		)),
-	);
 	let _ = update(
 		&mut state,
 		Message::EventDraft(EventDraftMessage::EventDraftKindSelected(
@@ -2787,57 +2777,72 @@ fn recurring_meetings_choose_scope_before_guest_notifications() {
 }
 
 #[test]
-fn quick_create_cycles_types_without_committing_and_escape_dismisses() {
+fn draft_block_adjusts_and_confirms_into_the_creation_form() {
 	let mut state = State::blank();
 	let start = calendar::at_clock(state.calendar.day, 9, 0);
-	state
-		.calendar
-		.begin_draft("primary".into(), start, start + chrono::Duration::hours(1));
-	for expected in [
-		calendar::DraftKind::Event,
-		calendar::DraftKind::TimeBlock,
-		calendar::DraftKind::Task,
-		calendar::DraftKind::Habit,
-		calendar::DraftKind::Event,
-	] {
-		let _ = update(
-			&mut state,
-			Message::EventDraft(EventDraftMessage::EventDraftCycleKind {
-				reverse: false,
-				title_focused: false,
-			}),
-		);
-		assert_eq!(state.draft_kind_focus, Some(expected));
-		let draft = state.calendar.draft.as_ref().unwrap();
-		assert!(!draft.saving);
-	}
+	let end = start + chrono::Duration::hours(1);
+	state.calendar.begin_draft("primary".into(), start, end);
+
+	// Adjusting updates the draft range and clears the dragging flag.
 	let _ = update(
 		&mut state,
-		Message::EventDraft(EventDraftMessage::EventDraftCycleKind {
-			reverse: true,
-			title_focused: false,
+		Message::EventDraft(EventDraftMessage::EventDraftDragging(true)),
+	);
+	assert!(state.draft_dragging);
+	let adjusted_start = calendar::at_clock(state.calendar.day, 10, 30);
+	let adjusted_end = calendar::at_clock(state.calendar.day, 12, 30);
+	let _ = update(
+		&mut state,
+		Message::EventDraft(EventDraftMessage::EventDraftAdjusted {
+			start: adjusted_start,
+			end: adjusted_end,
 		}),
 	);
-	assert_eq!(state.draft_kind_focus, Some(calendar::DraftKind::Habit));
+	assert!(!state.draft_dragging);
+	let draft = state.calendar.draft.as_ref().unwrap();
+	assert_eq!((draft.start, draft.end), (adjusted_start, adjusted_end));
+
+	// Enter confirms; Escape dismisses.
 	assert!(matches!(
 		key_message(
 			&state,
 			Key::Named(keyboard::key::Named::Enter),
 			keyboard::Modifiers::default()
 		),
-		Some(Message::EventDraft(
-			EventDraftMessage::EventDraftKindSelected(calendar::DraftKind::Habit)
-		))
+		Some(Message::EventDraft(EventDraftMessage::EventDraftConfirmed))
 	));
-	// Clicking the title before another Tab restarts the cycle at Event.
+	assert!(matches!(
+		key_message(
+			&state,
+			Key::Named(keyboard::key::Named::Escape),
+			keyboard::Modifiers::default()
+		),
+		Some(Message::EventDraft(EventDraftMessage::EventDraftCancelled))
+	));
+
+	// Confirming opens the unified creation form on Event with the full range,
+	// and switching types preserves that range.
 	let _ = update(
 		&mut state,
-		Message::EventDraft(EventDraftMessage::EventDraftCycleKind {
-			reverse: false,
-			title_focused: true,
-		}),
+		Message::EventDraft(EventDraftMessage::EventDraftConfirmed),
 	);
-	assert_eq!(state.draft_kind_focus, Some(calendar::DraftKind::Event));
+	assert!(state.calendar.draft.is_none());
+	let inbox = state.inbox.draft.as_ref().unwrap();
+	assert_eq!(inbox.kind, Some(calendar::DraftKind::Event));
+	let edit = state.calendar.edit_draft.as_ref().unwrap();
+	assert_eq!((edit.start, edit.end), (adjusted_start, adjusted_end));
+
+	let _ = crate::inbox::creation::select(&mut state, calendar::DraftKind::TimeBlock);
+	let block = state.calendar.edit_draft.as_ref().unwrap();
+	assert_eq!((block.start, block.end), (adjusted_start, adjusted_end));
+
+	let _ = crate::inbox::creation::select(&mut state, calendar::DraftKind::Task);
+	let task = state.inbox.draft.as_ref().unwrap().event.as_ref().unwrap();
+	assert_eq!((task.start, task.end), (adjusted_start, adjusted_end));
+
+	// Starting a new draft and pressing Escape cancels it cleanly.
+	state.inbox.draft = None;
+	state.calendar.begin_draft("primary".into(), start, end);
 	let escape = key_message(
 		&state,
 		Key::Named(keyboard::key::Named::Escape),

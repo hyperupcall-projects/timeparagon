@@ -207,8 +207,14 @@ pub(super) struct DayCanvas {
 	/// Whether empty grid space draws out a new event. False while a card is
 	/// open, so a click there still dismisses it.
 	pub(super) can_create: bool,
-	/// The span, in minutes into this day, selected by the open new-event
-	/// draft. It stays highlighted after the pointer is released.
+	/// Whether an adjustable new-event time draft is open anywhere on the
+	/// calendar (possibly on another day column in week view).
+	pub(super) draft_open: bool,
+	/// The span, in minutes into this day, of the adjustable new-event draft.
+	/// It can be moved and resized directly on the grid before confirming.
+	pub(super) draft_selection: Option<(i32, i32)>,
+	/// The span, in minutes into this day, selected by the open new-event form.
+	/// It stays highlighted while the form is filled in.
 	pub(super) selection: Option<(i32, i32)>,
 	/// Keep the block being planned outlined when the pointer moves to its panel.
 	pub(super) planned_block: Option<String>,
@@ -263,6 +269,20 @@ pub(super) struct Drag {
 	pub(super) preview_end: i32,
 }
 
+/// A drag that moves or resizes the uncommitted draft block on the grid.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DraftDrag {
+	pub(super) mode: DragMode,
+	/// Where the pointer was when the drag started, in grid pixels.
+	pub(super) origin_y: f32,
+	/// The draft's start and end when the drag started, in minutes.
+	pub(super) start_min: i32,
+	pub(super) end_min: i32,
+	/// The times the draft is drawn at while the drag is in progress.
+	pub(super) preview_start: i32,
+	pub(super) preview_end: i32,
+}
+
 /// The control under the pointer, tracked separately from its event so moving
 /// between controls redraws the overlay without rebuilding the cached grid.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -298,6 +318,8 @@ pub(super) struct DrawState {
 	/// The new-event drag in progress, if any. Kept out of the grid cache for
 	/// the same reason as `drag`.
 	pub(super) create: std::cell::RefCell<Option<CreateDrag>>,
+	/// The move or resize of the adjustable draft block in progress, if any.
+	pub(super) draft_drag: std::cell::RefCell<Option<DraftDrag>>,
 }
 
 impl DrawState {
@@ -320,6 +342,16 @@ impl DrawState {
 	pub(super) fn set_create(&self, create: Option<CreateDrag>) {
 		*self.create.borrow_mut() = create;
 	}
+
+	/// A copy of the draft block drag in progress, if there is one.
+	pub(super) fn draft_drag(&self) -> Option<DraftDrag> {
+		*self.draft_drag.borrow()
+	}
+
+	/// Replaces the draft block drag in progress, or clears it with `None`.
+	pub(super) fn set_draft_drag(&self, drag: Option<DraftDrag>) {
+		*self.draft_drag.borrow_mut() = drag;
+	}
 }
 
 impl Default for DrawState {
@@ -331,6 +363,7 @@ impl Default for DrawState {
 			hovered: std::cell::Cell::new(None),
 			drag: std::cell::RefCell::new(None),
 			create: std::cell::RefCell::new(None),
+			draft_drag: std::cell::RefCell::new(None),
 		}
 	}
 }
@@ -384,6 +417,9 @@ impl canvas::Program<Message> for DayCanvas {
 				.and_capture(),
 			);
 		}
+		if !self.draft_open || self.draft_selection.is_none() {
+			state.set_draft_drag(None);
+		}
 		match event {
 			iced::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) => {
 				state.zoom_held.set(modifiers.command());
@@ -411,6 +447,21 @@ impl canvas::Program<Message> for DayCanvas {
 				)
 			}
 			iced::Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+				// Moving or resizing the draft block owns the pointer until
+				// release, even if the pointer briefly leaves the grid edges.
+				if let Some(draft_drag) = state.draft_drag() {
+					if let Some(position) = cursor.position() {
+						let moved = self.preview_draft(&draft_drag, position.y - bounds.y);
+						if moved.preview_start != draft_drag.preview_start
+							|| moved.preview_end != draft_drag.preview_end
+						{
+							state.set_draft_drag(Some(moved));
+							return Some(canvas::Action::request_redraw().and_capture());
+						}
+					}
+					return Some(canvas::Action::capture());
+				}
+
 				// A drag owns the pointer until it is released, so the hover
 				// highlight stays out of the way while the block follows it.
 				if let Some(drag) = state.drag() {
@@ -447,6 +498,34 @@ impl canvas::Program<Message> for DayCanvas {
 			iced::Event::Mouse(mouse::Event::CursorLeft) => self.track_hover(state, bounds, cursor),
 			iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
 				let point = cursor.position_in(bounds)?;
+
+				// While a draft block is open, grabbing it moves or resizes it,
+				// and clicking anywhere else on the grid cancels it without
+				// activating underlying events.
+				if self.draft_open {
+					if let Some((start_min, end_min, mode)) = self.grab_draft(point, bounds.width) {
+						state.set_draft_drag(Some(DraftDrag {
+							mode,
+							origin_y: point.y,
+							start_min,
+							end_min,
+							preview_start: start_min,
+							preview_end: end_min,
+						}));
+						return Some(
+							canvas::Action::publish(Message::EventDraft(
+								EventDraftMessage::EventDraftDragging(true),
+							))
+							.and_capture(),
+						);
+					}
+					return Some(
+						canvas::Action::publish(Message::EventDraft(
+							EventDraftMessage::EventDraftCancelled,
+						))
+						.and_capture(),
+					);
+				}
 
 				// An alarm's needle opens the alarm for editing.
 				if let Some(id) = self.alarm_at(point, bounds.width) {
@@ -567,18 +646,28 @@ impl canvas::Program<Message> for DayCanvas {
 				}
 			}
 			iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+				if let Some(draft_drag) = state.draft_drag.take() {
+					self.set_create_anchor(
+						bounds,
+						draft_drag.preview_start,
+						draft_drag.preview_end,
+					);
+					return Some(
+						canvas::Action::publish(Message::EventDraft(
+							EventDraftMessage::EventDraftAdjusted {
+								start: self.time_at(draft_drag.preview_start),
+								end: self.time_at(draft_drag.preview_end),
+							},
+						))
+						.and_capture(),
+					);
+				}
+
 				// A new-event drag is finished first: it never shares the
 				// pointer with a move or resize.
 				if let Some(create) = state.create.take() {
 					let (start, end) = self.create_range(&create);
-					CREATE_ANCHOR.with(|anchor| {
-						anchor.set(Rectangle {
-							x: bounds.x + self.gutter,
-							y: bounds.y + start as f32 * self.hour_height / 60.0,
-							width: (bounds.width - self.gutter).max(1.0),
-							height: (end - start) as f32 * self.hour_height / 60.0,
-						})
-					});
+					self.set_create_anchor(bounds, start, end);
 					return Some(
 						canvas::Action::publish(Message::EventDraft(
 							EventDraftMessage::EventDraftStarted {
@@ -626,6 +715,30 @@ impl canvas::Program<Message> for DayCanvas {
 
 		if self.external_drag {
 			return mouse::Interaction::Grabbing;
+		}
+
+		if self.draft_selection.is_some()
+			&& let Some(draft_drag) = state.draft_drag()
+		{
+			return match draft_drag.mode {
+				DragMode::Move => mouse::Interaction::Grabbing,
+				DragMode::ResizeStart | DragMode::ResizeEnd => {
+					mouse::Interaction::ResizingVertically
+				}
+			};
+		}
+
+		if self.draft_open {
+			return match cursor
+				.position_in(bounds)
+				.and_then(|point| self.grab_draft(point, bounds.width))
+			{
+				Some((_, _, DragMode::Move)) => mouse::Interaction::Grab,
+				Some((_, _, DragMode::ResizeStart | DragMode::ResizeEnd)) => {
+					mouse::Interaction::ResizingVertically
+				}
+				None => mouse::Interaction::default(),
+			};
 		}
 
 		if cursor
@@ -771,6 +884,7 @@ impl canvas::Program<Message> for DayCanvas {
 		self.draw_alarms(&mut overlay, cursor.position_in(bounds));
 		let hover = if !self.alarm_mode
 			&& state.create().is_none()
+			&& !self.draft_open
 			&& self.selection.is_none()
 			&& drag.is_none()
 			&& !self.external_drag
@@ -792,11 +906,24 @@ impl canvas::Program<Message> for DayCanvas {
 			if let Some(point) = cursor.position_in(bounds) {
 				self.draw_alarm_cursor(&mut overlay, point);
 			}
+		} else if self.draft_selection.is_some()
+			&& let Some(draft_drag) = state.draft_drag()
+		{
+			self.draw_create(
+				&mut overlay,
+				theme,
+				draft_drag.preview_start,
+				draft_drag.preview_end,
+				true,
+			);
+		} else if let Some((start, end)) = self.draft_selection {
+			self.set_create_anchor(bounds, start, end);
+			self.draw_create(&mut overlay, theme, start, end, true);
 		} else if let Some(create) = state.create() {
 			let (start, end) = self.create_range(&create);
-			self.draw_create(&mut overlay, theme, start, end);
+			self.draw_create(&mut overlay, theme, start, end, false);
 		} else if let Some((start, end)) = self.selection {
-			self.draw_create(&mut overlay, theme, start, end);
+			self.draw_create(&mut overlay, theme, start, end, false);
 		} else if let Some(drag) = drag {
 			let joined = dragging
 				.and_then(|index| corners.as_ref().map(|corners| corners[index]))
@@ -1520,17 +1647,87 @@ impl DayCanvas {
 		(start, end)
 	}
 
-	/// Draws the new-event preview: a translucent block in the target
-	/// calendar's color, labelled with the span being drawn.
-	pub(super) fn draw_create(&self, frame: &mut Frame, theme: &Theme, start: i32, end: i32) {
+	/// The rectangle of the uncommitted draft block on this grid.
+	pub(super) fn draft_rect(&self, start: i32, end: i32, width: f32) -> Rectangle {
 		let minute_height = self.hour_height / 60.0;
-		let grid_width = (frame.width() - self.gutter).max(40.0);
-		let bounds = Rectangle {
+		let grid_width = (width - self.gutter).max(40.0);
+		Rectangle {
 			x: self.gutter + EVENT_GAP / 2.0,
 			y: start as f32 * minute_height,
 			width: (grid_width - EVENT_GAP).max(8.0),
 			height: ((end - start) as f32 * minute_height).max(16.0),
+		}
+	}
+
+	/// Which part of the adjustable draft block is under `point`, if any.
+	pub(super) fn grab_draft(&self, point: Point, width: f32) -> Option<(i32, i32, DragMode)> {
+		let (start, end) = self.draft_selection?;
+		let bounds = self.draft_rect(start, end, width);
+		if !bounds.contains(point) {
+			return None;
+		}
+		let edge = EDGE_GRAB.min(bounds.height / 3.0);
+		let mode = if start >= 0 && point.y - bounds.y <= edge {
+			DragMode::ResizeStart
+		} else if end <= DAY_MINUTES && bounds.y + bounds.height - point.y <= edge {
+			DragMode::ResizeEnd
+		} else {
+			DragMode::Move
 		};
+		Some((start, end, mode))
+	}
+
+	/// The draft block drag as it stands with the pointer at `cursor_y`.
+	pub(super) fn preview_draft(&self, drag: &DraftDrag, cursor_y: f32) -> DraftDrag {
+		let minute_height = self.hour_height / 60.0;
+		let travel = (cursor_y - drag.origin_y) / minute_height;
+		let delta = (travel / SNAP_MINUTES as f32).round() as i32 * SNAP_MINUTES;
+		let duration = drag.end_min - drag.start_min;
+		let (start, end) = match drag.mode {
+			DragMode::Move => {
+				let start = (drag.start_min + delta).clamp(0, DAY_MINUTES - duration);
+				(start, start + duration)
+			}
+			DragMode::ResizeStart => {
+				let start = (drag.start_min + delta).clamp(0, drag.end_min - MIN_DURATION);
+				(start, drag.end_min)
+			}
+			DragMode::ResizeEnd => {
+				let end = (drag.end_min + delta).clamp(drag.start_min + MIN_DURATION, DAY_MINUTES);
+				(drag.start_min, end)
+			}
+		};
+		DraftDrag {
+			preview_start: start,
+			preview_end: end,
+			..*drag
+		}
+	}
+
+	/// Stores the draft block's unscrolled rectangle so the floating
+	/// confirmation popup anchors cleanly to it.
+	fn set_create_anchor(&self, bounds: Rectangle, start: i32, end: i32) {
+		CREATE_ANCHOR.with(|anchor| {
+			anchor.set(Rectangle {
+				x: bounds.x + self.gutter,
+				y: bounds.y + start as f32 * self.hour_height / 60.0,
+				width: (bounds.width - self.gutter).max(1.0),
+				height: (end - start) as f32 * self.hour_height / 60.0,
+			})
+		});
+	}
+
+	/// Draws the new-event preview: a translucent block labelled with the span
+	/// being drawn, outlined in the accent color while it can be adjusted.
+	pub(super) fn draw_create(
+		&self,
+		frame: &mut Frame,
+		theme: &Theme,
+		start: i32,
+		end: i32,
+		adjustable: bool,
+	) {
+		let bounds = self.draft_rect(start, end, frame.width());
 		let shape = Path::rounded_rectangle(
 			Point::new(bounds.x, bounds.y),
 			Size::new(bounds.width, bounds.height),
@@ -1538,15 +1735,24 @@ impl DayCanvas {
 		);
 
 		let palette = theme.extended_palette();
-		let (fill, outline) = if palette.is_dark {
+		let (fill, outline, width) = if adjustable {
+			let fill = if palette.is_dark {
+				Color::WHITE.scale_alpha(0.18)
+			} else {
+				Color::from_rgb8(0xEE, 0xEE, 0xF0)
+			};
+			(fill, palette.primary.base.color, 2.0)
+		} else if palette.is_dark {
 			(
 				Color::WHITE.scale_alpha(0.14),
 				Color::WHITE.scale_alpha(0.35),
+				1.0,
 			)
 		} else {
 			(
 				Color::from_rgb8(0xEE, 0xEE, 0xF0),
 				Color::BLACK.scale_alpha(0.22),
+				1.0,
 			)
 		};
 		frame.fill(&shape, fill);
@@ -1554,7 +1760,7 @@ impl DayCanvas {
 			&shape,
 			Stroke {
 				style: Style::Solid(outline),
-				width: 1.0,
+				width,
 				..Stroke::default()
 			},
 		);

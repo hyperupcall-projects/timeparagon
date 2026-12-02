@@ -235,7 +235,7 @@ pub fn weekly_view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 		content = content.push(dismiss);
 	}
 	let overlay = if state.calendar.draft.is_some() {
-		draft_overlay(state, metrics)
+		draft_overlay(state, metrics, !state.config.calendar.weekly_task_list)
 	} else if state.alarms.editor.is_some() {
 		super::super::alarms::editor_overlay(state, metrics)
 	} else if state.overview_month_open {

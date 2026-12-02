@@ -19,45 +19,34 @@ pub(super) fn update(state: &mut State, message: EventDraftMessage) -> Task<Mess
 			state.calendar.error = None;
 			state.calendar.begin_draft(calendar_id, start, end);
 			state.close_calendar_popup();
-			state.draft_kind_focus = None;
+			state.draft_dragging = false;
 			state.calendar.day = calendar::day_at(start, state.config.calendar.day_start_hour());
-			iced::widget::operation::focus("calendar-draft-title")
+			Task::none()
 		}
-		EventDraftMessage::EventDraftCycleKind {
-			reverse,
-			title_focused,
-		} => {
-			if state.calendar.draft.is_none() {
-				return Task::none();
-			}
-			let kinds = [
-				calendar::DraftKind::Event,
-				calendar::DraftKind::TimeBlock,
-				calendar::DraftKind::Task,
-				calendar::DraftKind::Habit,
-			];
-			let current = if title_focused {
-				None
-			} else {
-				state.draft_kind_focus
-			};
-			let index =
-				current.and_then(|kind| kinds.iter().position(|candidate| *candidate == kind));
-			let next = match index {
-				Some(index) if reverse => (index + kinds.len() - 1) % kinds.len(),
-				Some(index) => (index + 1) % kinds.len(),
-				None if reverse => kinds.len() - 1,
-				None => 0,
-			};
-			state.draft_kind_focus = Some(kinds[next]);
-			iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::unfocus())
+		EventDraftMessage::EventDraftDragging(dragging) => {
+			state.draft_dragging = dragging && state.calendar.draft.is_some();
+			Task::none()
 		}
-		EventDraftMessage::EventDraftTitleChanged(title) => {
-			state.draft_kind_focus = None;
-			if let Some(draft) = state.calendar.draft.as_mut() {
-				draft.title = title;
+		EventDraftMessage::EventDraftAdjusted { start, end } => {
+			state.draft_dragging = false;
+			if end > start
+				&& let Some(draft) = state.calendar.draft.as_mut()
+			{
+				draft.start = start;
+				draft.end = end;
+				state.calendar.day =
+					calendar::day_at(start, state.config.calendar.day_start_hour());
 			}
 			Task::none()
+		}
+		EventDraftMessage::EventDraftConfirmed => {
+			state.draft_dragging = false;
+			let Some(draft) = state.calendar.draft.take() else {
+				return Task::none();
+			};
+			let open = crate::inbox::new_something_at(state, String::new(), draft.start, draft.end);
+			let select = crate::inbox::creation::select(state, calendar::DraftKind::Event);
+			Task::batch([open, select])
 		}
 		EventDraftMessage::EventDraftKindSelected(calendar::DraftKind::Sleep) => {
 			let Some(draft) = state.calendar.draft.take() else {
@@ -138,7 +127,7 @@ pub(super) fn update(state: &mut State, message: EventDraftMessage) -> Task<Mess
 			open_new_event(state, draft)
 		}
 		EventDraftMessage::EventDraftCancelled => {
-			state.draft_kind_focus = None;
+			state.draft_dragging = false;
 			state.calendar.draft = None;
 			Task::none()
 		}

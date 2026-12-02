@@ -117,20 +117,23 @@ pub(crate) fn capture(state: &mut State, capture: Capture) -> Task<Message> {
 
 /// Where a new item starts: when the task being written is planned, or else
 /// this hour on the day in view.
-fn default_start(state: &State) -> chrono::DateTime<Local> {
+fn default_range(state: &State) -> (chrono::DateTime<Local>, chrono::DateTime<Local>) {
 	state
 		.inbox
 		.draft
 		.as_ref()
 		.and_then(|task| task.event.as_ref())
-		.filter(|event| !event.all_day)
-		.map(|event| event.start)
-		.unwrap_or_else(|| calendar::at_clock(state.calendar.day, crate::clock::now().hour(), 0))
+		.filter(|event| !event.all_day && event.end > event.start)
+		.map(|event| (event.start, event.end))
+		.unwrap_or_else(|| {
+			let start = calendar::at_clock(state.calendar.day, crate::clock::now().hour(), 0);
+			(start, start + Duration::hours(1))
+		})
 }
 
 /// The item being created, as the form that edits it reads it.
 fn entry_event(state: &State, kind: DraftKind) -> Event {
-	let start = default_start(state);
+	let (start, end) = default_range(state);
 	let settings = &state.config.calendar;
 	let app_calendar = settings.app_calendar.clone().unwrap_or_default();
 	let (calendar_id, color) = match kind {
@@ -150,7 +153,7 @@ fn entry_event(state: &State, kind: DraftKind) -> Event {
 		calendar_id,
 		title: String::new(),
 		start,
-		end: start + Duration::hours(1),
+		end,
 		all_day: false,
 		completed: false,
 		color,

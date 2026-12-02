@@ -354,7 +354,7 @@ pub(super) fn range_layers<'a>(
 		);
 	}
 	let overlay = if state.calendar.draft.is_some() {
-		draft_overlay(state, metrics)
+		draft_overlay(state, metrics, false)
 	} else if state.overview_month_open {
 		month_overlay(state, MonthPicker::Overview, metrics)
 	} else {

@@ -247,10 +247,6 @@ fn dragged_habit_stays_editable_after_description_and_project_done() {
 		&mut state,
 		Message::EventDraft(EventDraftMessage::EventDraftStarted { start, end }),
 	);
-	let _ = app::update(
-		&mut state,
-		Message::EventDraft(EventDraftMessage::EventDraftTitleChanged("Stretch".into())),
-	);
 	let _ = actions(app::update(
 		&mut state,
 		Message::EventDraft(EventDraftMessage::EventDraftKindSelected(

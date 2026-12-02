@@ -100,7 +100,7 @@ fn event_options_show_fields_and_emit_notification_changes() {
 }
 
 #[test]
-fn the_new_event_popup_offers_a_habit() {
+fn the_new_event_popup_confirms_or_cancels_the_chosen_time() {
 	let mut state = State::blank();
 	let start = calendar::at_clock(chrono::NaiveDate::from_ymd_opt(2026, 10, 28).unwrap(), 9, 0);
 	state.calendar.draft = Some(calendar::Draft::new(
@@ -112,19 +112,32 @@ fn the_new_event_popup_offers_a_habit() {
 	let mut ui = iced_test::Simulator::with_size(
 		iced_test::core::Settings::default(),
 		Size::new(800.0, 600.0),
-		draft_overlay(&state, &metrics),
+		draft_overlay(&state, &metrics, true),
 	);
-	ui.click("Habit").unwrap();
+	assert!(ui.find("Add title").is_err());
+	for removed in ["Event", "Time block", "Time Block", "Task", "Habit"] {
+		assert!(ui.find(removed).is_err(), "unexpected {removed}");
+	}
+	assert!(ui.find("Cancel").is_ok());
+	ui.click("Confirm Time").unwrap();
 	assert!(ui.into_messages().any(|message| matches!(
 		message,
-		Message::EventDraft(EventDraftMessage::EventDraftKindSelected(
-			calendar::DraftKind::Habit
-		))
+		Message::EventDraft(EventDraftMessage::EventDraftConfirmed)
 	)));
+
+	// While the draft block is being dragged, the tooltip stays out of the way.
+	state.draft_dragging = true;
+	let mut hidden = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(800.0, 600.0),
+		draft_overlay(&state, &metrics, true),
+	);
+	assert!(hidden.find("Confirm Time").is_err());
+	assert!(hidden.find("Cancel").is_err());
 }
 
 #[test]
-fn the_new_event_popup_cancels_from_a_full_width_button() {
+fn the_new_event_popup_cancels_from_its_button() {
 	let mut state = State::blank();
 	let start = calendar::at_clock(chrono::NaiveDate::from_ymd_opt(2026, 10, 28).unwrap(), 9, 0);
 	state.calendar.draft = Some(calendar::Draft::new(
@@ -136,7 +149,7 @@ fn the_new_event_popup_cancels_from_a_full_width_button() {
 	let mut ui = iced_test::Simulator::with_size(
 		iced_test::core::Settings::default(),
 		Size::new(800.0, 600.0),
-		draft_overlay(&state, &metrics),
+		draft_overlay(&state, &metrics, true),
 	);
 	ui.click("Cancel").unwrap();
 	assert!(ui.into_messages().any(|message| matches!(
@@ -1377,6 +1390,8 @@ fn canvas_with_one_block() -> DayCanvas {
 		day_start_hour: 0,
 		day: chrono::NaiveDate::from_ymd_opt(2026, 10, 1).unwrap(),
 		can_create: true,
+		draft_open: false,
+		draft_selection: None,
 		selection: None,
 		planned_block: None,
 		external_drag: false,
@@ -3162,54 +3177,127 @@ fn an_invitation_can_be_answered_but_its_guests_cannot_be_managed() {
 }
 
 #[test]
-fn quick_create_focuses_the_title_before_the_first_keystroke() {
-	use iced::advanced::renderer::Headless;
-	use iced::futures::{StreamExt, executor::block_on};
-	use iced_test::runtime::{Action, UserInterface, task, user_interface};
+fn the_draft_block_moves_and_resizes_with_matching_cursors() {
+	use iced::widget::canvas::Program;
 
-	let mut state = State::blank();
-	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
-	let start = calendar::at_clock(state.calendar.day, 9, 0);
-	let focus = crate::app::update(
+	let draft_canvas = || {
+		let mut canvas = canvas_with_one_block();
+		canvas.can_create = false;
+		canvas.draft_open = true;
+		// 11:00 to 12:00 at 60px/hour -> y in [660, 720].
+		canvas.draft_selection = Some((11 * 60, 12 * 60));
+		canvas
+	};
+	let drag_between = |from: Point, to: Point| -> Vec<Message> {
+		let element: Element<'_, Message> =
+			canvas_widget(draft_canvas()).width(600).height(1440).into();
+		let mut ui = iced_test::Simulator::with_size(
+			iced_test::core::Settings::default(),
+			Size::new(600.0, 1440.0),
+			element,
+		);
+		ui.point_at(from);
+		ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+			mouse::Button::Left,
+		))]);
+		ui.point_at(to);
+		ui.simulate([
+			iced::Event::Mouse(mouse::Event::CursorMoved { position: to }),
+			iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+		]);
+		ui.into_messages().collect()
+	};
+
+	let canvas = draft_canvas();
+	let bounds = Rectangle::new(Point::ORIGIN, Size::new(600.0, 1440.0));
+	let x = canvas.gutter + 80.0;
+	let top_edge = Point::new(x, 662.0);
+	let middle = Point::new(x, 690.0);
+	let bottom_edge = Point::new(x, 718.0);
+	let existing_event = Point::new(x, 9.0 * 60.0 + 15.0);
+
+	let mut state = DrawState::default();
+	assert_eq!(
+		canvas.mouse_interaction(&state, bounds, mouse::Cursor::Available(top_edge)),
+		mouse::Interaction::ResizingVertically
+	);
+	assert_eq!(
+		canvas.mouse_interaction(&state, bounds, mouse::Cursor::Available(middle)),
+		mouse::Interaction::Grab
+	);
+	assert_eq!(
+		canvas.mouse_interaction(&state, bounds, mouse::Cursor::Available(bottom_edge)),
+		mouse::Interaction::ResizingVertically
+	);
+	assert_eq!(
+		canvas.mouse_interaction(&state, bounds, mouse::Cursor::Available(existing_event)),
+		mouse::Interaction::default()
+	);
+
+	// Pressing the middle switches the cursor to Grabbing; pressing an edge keeps ResizingVertically.
+	let _ = canvas.update(
 		&mut state,
-		Message::EventDraft(EventDraftMessage::EventDraftStarted {
-			start,
-			end: start + chrono::Duration::minutes(30),
-		}),
+		&iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+		bounds,
+		mouse::Cursor::Available(middle),
 	);
-	let mut renderer = block_on(<iced::Renderer as Headless>::new(
-		iced::Font::DEFAULT,
-		iced::Pixels(16.0),
-		Some("tiny-skia"),
-	))
-	.unwrap();
-	let size = Size::new(800.0, 600.0);
-	let metrics = Metrics::of(size);
-	let mut ui = UserInterface::build(
-		draft_overlay(&state, &metrics),
-		size,
-		user_interface::Cache::default(),
-		&mut renderer,
+	assert_eq!(
+		canvas.mouse_interaction(&state, bounds, mouse::Cursor::Available(middle)),
+		mouse::Interaction::Grabbing
 	);
-	block_on(async {
-		let mut stream = task::into_stream(focus).expect("title focus task");
-		while let Some(action) = stream.next().await {
-			if let Action::Widget(mut operation) = action {
-				ui.operate(&renderer, operation.as_mut());
-			}
-		}
-	});
-	let mut messages = Vec::new();
-	ui.update(
-		&iced_test::simulator::typewrite("P").collect::<Vec<_>>(),
-		iced::mouse::Cursor::Unavailable,
-		&mut renderer,
-		&mut iced::advanced::clipboard::Null,
-		&mut messages,
+	let _ = canvas.update(
+		&mut state,
+		&iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+		bounds,
+		mouse::Cursor::Available(middle),
 	);
-	assert!(messages.iter().any(|message| matches!(message,
-		Message::EventDraft(EventDraftMessage::EventDraftTitleChanged(title)) if title == "P"
-	)));
+	let _ = canvas.update(
+		&mut state,
+		&iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+		bounds,
+		mouse::Cursor::Available(top_edge),
+	);
+	assert_eq!(
+		canvas.mouse_interaction(&state, bounds, mouse::Cursor::Available(top_edge)),
+		mouse::Interaction::ResizingVertically
+	);
+
+	// Moving the draft block down by 1 hour keeps its 1-hour duration.
+	let messages = drag_between(middle, Point::new(x, middle.y + 60.0));
+	assert!(matches!(
+		messages.as_slice(),
+		[
+			Message::EventDraft(EventDraftMessage::EventDraftDragging(true)),
+			Message::EventDraft(EventDraftMessage::EventDraftAdjusted { start, end }),
+		] if *start == canvas.time_at(12 * 60) && *end == canvas.time_at(13 * 60)
+	));
+
+	// Resizing the top edge up by 30 minutes keeps the end fixed.
+	let messages = drag_between(top_edge, Point::new(x, top_edge.y - 30.0));
+	assert!(matches!(
+		messages.as_slice(),
+		[
+			Message::EventDraft(EventDraftMessage::EventDraftDragging(true)),
+			Message::EventDraft(EventDraftMessage::EventDraftAdjusted { start, end }),
+		] if *start == canvas.time_at(10 * 60 + 30) && *end == canvas.time_at(12 * 60)
+	));
+
+	// Resizing the bottom edge down by 45 minutes keeps the start fixed.
+	let messages = drag_between(bottom_edge, Point::new(x, bottom_edge.y + 45.0));
+	assert!(matches!(
+		messages.as_slice(),
+		[
+			Message::EventDraft(EventDraftMessage::EventDraftDragging(true)),
+			Message::EventDraft(EventDraftMessage::EventDraftAdjusted { start, end }),
+		] if *start == canvas.time_at(11 * 60) && *end == canvas.time_at(12 * 60 + 45)
+	));
+
+	// Clicking elsewhere on the grid dismisses the draft without opening the event underneath.
+	let messages = click_at(draft_canvas(), existing_event);
+	assert!(matches!(
+		messages.as_slice(),
+		[Message::EventDraft(EventDraftMessage::EventDraftCancelled)]
+	));
 }
 
 #[test]

@@ -187,11 +187,12 @@ fn pressing_an_empty_cell_drafts_an_event_on_that_day() {
 	assert!(state.two_weekly());
 	assert_eq!(state.calendar_dates()[0], date(2026, 10, 26));
 	assert!(state.calendar.draft.is_some());
-	assert!(
-		render(&state, Size::new(1400.0, 1000.0))
-			.find("Add title")
-			.is_ok()
-	);
+	let mut ui = render(&state, Size::new(1400.0, 1000.0));
+	assert!(ui.find("Add title").is_err());
+	for label in ["Cancel", "Confirm Time"] {
+		assert!(ui.find(label).is_ok(), "missing {label}");
+	}
+	drop(ui);
 	let _ = app::update(
 		&mut state,
 		Message::EventDraft(EventDraftMessage::EventDraftCancelled),

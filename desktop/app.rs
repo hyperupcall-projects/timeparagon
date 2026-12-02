@@ -354,8 +354,8 @@ pub struct State {
 	pub activity: crate::activity::Activity,
 	/// Local edits not yet sent by database sync, as last read.
 	pub database_unsent: usize,
-	/// Keyboard choice in the calendar quick-create popup; None means title entry.
-	pub draft_kind_focus: Option<calendar::DraftKind>,
+	/// Whether the user is actively moving or resizing the calendar draft block.
+	pub draft_dragging: bool,
 	/// Persistent cursor and selection state for new events, event edits and habits.
 	pub task_description: text_editor::Content,
 	pub task_creation_window: bool,
@@ -881,12 +881,15 @@ pub enum EventDraftMessage {
 		start: DateTime<Local>,
 		end: DateTime<Local>,
 	},
-	/// The title typed into the chooser changed.
-	EventDraftTitleChanged(String),
-	EventDraftCycleKind {
-		reverse: bool,
-		title_focused: bool,
+	/// Whether the draft block is currently being moved or resized on the grid.
+	EventDraftDragging(bool),
+	/// The draft block's range after moving or resizing it on the grid.
+	EventDraftAdjusted {
+		start: DateTime<Local>,
+		end: DateTime<Local>,
 	},
+	/// The user confirmed the draft time range and wants to create an item there.
+	EventDraftConfirmed,
 	/// What the chosen range becomes was picked.
 	EventDraftKindSelected(calendar::DraftKind),
 	/// The chooser was dismissed without saving.
@@ -973,7 +976,7 @@ impl State {
 			clock_minutes: false,
 			activity: crate::activity::Activity::default(),
 			database_unsent: 0,
-			draft_kind_focus: None,
+			draft_dragging: false,
 			task_description: text_editor::Content::new(),
 			task_creation_window: false,
 			popup: None,
@@ -2010,31 +2013,6 @@ fn on_key(state: &mut State, key: Key, modifiers: keyboard::Modifiers) -> Task<M
 			Task::none()
 		};
 	}
-	if state.calendar.draft.is_some() && key == Key::Named(keyboard::key::Named::Tab) {
-		return iced::widget::operation::is_focused("calendar-draft-title").map(
-			move |title_focused| {
-				Message::EventDraft(EventDraftMessage::EventDraftCycleKind {
-					reverse: modifiers.shift(),
-					title_focused,
-				})
-			},
-		);
-	}
-	if state.calendar.draft.is_some()
-		&& matches!(
-			key.as_ref(),
-			Key::Named(keyboard::key::Named::Enter) | Key::Named(keyboard::key::Named::Space)
-		)
-		&& let Some(kind) = state.draft_kind_focus
-	{
-		return iced::widget::operation::is_focused("calendar-draft-title").map(move |focused| {
-			if focused {
-				Message::Ignored
-			} else {
-				Message::EventDraft(EventDraftMessage::EventDraftKindSelected(kind))
-			}
-		});
-	}
 	match key_message(state, key, modifiers) {
 		Some(message) => Task::done(message),
 		None => Task::none(),
@@ -2107,9 +2085,9 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 			Key::Named(Named::Escape) => {
 				Some(Message::EventDraft(EventDraftMessage::EventDraftCancelled))
 			}
-			Key::Named(Named::Enter) | Key::Named(Named::Space) => state
-				.draft_kind_focus
-				.map(|kind| Message::EventDraft(EventDraftMessage::EventDraftKindSelected(kind))),
+			Key::Named(Named::Enter) => {
+				Some(Message::EventDraft(EventDraftMessage::EventDraftConfirmed))
+			}
 			_ => None,
 		};
 	}
