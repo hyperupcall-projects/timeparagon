@@ -21,22 +21,21 @@ jobs:
       TIMEPARAGON_KEYSTORE_BASE64: ${{ secrets.TIMEPARAGON_KEYSTORE_BASE64 }}
       TIMEPARAGON_KEYSTORE_PASSWORD: ${{ secrets.TIMEPARAGON_KEYSTORE_PASSWORD }}
     steps:
-      - uses: actions/checkout@v7
-      # Same version as rust-toolchain.toml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
       # Keep the generated, signed Android project out of the Rust cache.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: false
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
           problem-matcher: true
       - name: Cache Gradle downloads
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Compiled Gradle scripts can contain signing passwords. Only cache
           # downloaded dependencies and distributions, never the full caches.
@@ -69,7 +68,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends imagemagick
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-binstall
       - run: cargo binstall --no-confirm dioxus-cli@0.7.11
@@ -78,7 +77,7 @@ jobs:
       - name: Name release asset
         run: |
           mv dist/timeparagon-arm64-v8a-release.apk "dist/timeparagon-arm64-v8a-${GITHUB_REF_NAME}.apk"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android
           path: dist/*.apk
@@ -92,12 +91,12 @@ jobs:
     env:
       CARGO_BUILD_JOBS: "2"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Same version as rust-toolchain.toml.
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.100.1
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Install native dependencies
         run: |
           sudo apt-get update
@@ -123,7 +122,7 @@ jobs:
           cp -aL "$cef/." "pkg/$name/lib/timeparagon/cef/"
           cp target/release/timeparagon "dist/$name"
           tar -C pkg -czf "dist/$name.tar.gz" "$name"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux
           path: dist/*
@@ -137,7 +136,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
