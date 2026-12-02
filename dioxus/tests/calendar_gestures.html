@@ -1,0 +1,138 @@
+<!doctype html>
+<!-- Open in a browser, or run Chrome with --headless --allow-file-access-from-files
+     --virtual-time-budget=10000 --dump-dom file:///absolute/path/to/this/file.
+     The result element reports passed/failed; no packages or server are needed. -->
+<meta charset="utf-8">
+<title>Calendar gesture corner regressions</title>
+<link rel="stylesheet" href="../assets/day.css">
+<style>
+    :root { --event-radius: 6px; --event-corners: var(--event-radius); --gesture-corners: initial; }
+    body { width: 600px; height: 1800px; }
+    .timeline-scroll { height: 1600px; }
+    .timeline { display: flex; height: 1440px; }
+    .grid { flex: 1; position: relative; height: 1440px; }
+    #result { position: fixed; top: 0; z-index: 100; background: white; color: black; }
+</style>
+<pre id="result" data-status="running">Running…</pre>
+<div class="timeline-scroll"><div class="timeline">
+    <div class="grid" data-calendar-day="2026-12-01" data-hour-start="0" data-clock="24"></div>
+    <div class="grid" data-calendar-day="2026-12-02" data-hour-start="0" data-clock="24"></div>
+</div></div>
+<script>
+    const messages = [];
+    window.dioxus = {send: message => messages.push(message)};
+</script>
+<script type="module" src="../src/calendar_gestures.js"></script>
+<script type="module">
+    const result = document.querySelector('#result');
+    const days = [...document.querySelectorAll('.grid')];
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const assert = (value, message) => { if (!value) throw new Error(message); };
+    const rounded = '6px 6px 6px 6px';
+    const preview = () => document.querySelector('.calendar-selection');
+    function corners(element, expected, message) {
+        const style = getComputedStyle(element);
+        const actual = ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomRightRadius', 'borderBottomLeftRadius']
+            .map(corner => parseFloat(style[corner]));
+        assert(JSON.stringify(actual) === JSON.stringify(expected), `${message}: ${actual} != ${expected}`);
+    }
+    function piece(grid, id, start, end, radius = rounded, left = 0, width = 100, travel = false) {
+        const element = document.createElement('div');
+        element.className = travel ? 'grid-travel' : 'grid-event block';
+        element.textContent = id;
+        element.style.cssText = `top:${start}px;height:${end - start}px;left:${left}%;width:${width}%;--event-corners:${radius}`;
+        Object.assign(element.dataset, {calendarEvent: id, eventCalendar: 'test', draggable: 'true',
+            startMin: start, endMin: end, beforeStart: 0, beforeEnd: 1800, duration: end - start});
+        grid.append(element);
+        return element;
+    }
+    function contact(type, target, grid, minute, touch = false) {
+        const rect = grid.getBoundingClientRect();
+        const clientX = rect.left + rect.width / 2, clientY = rect.top + minute;
+        if (touch) {
+            const point = new Touch({identifier: 7, target, clientX, clientY});
+            const active = !['end', 'cancel'].includes(type);
+            target.dispatchEvent(new TouchEvent('touch' + type, {bubbles: true, cancelable: true,
+                touches: active ? [point] : [], changedTouches: [point]}));
+        } else {
+            target.dispatchEvent(new PointerEvent('pointer' + ({start: 'down', end: 'up'}[type] || type),
+                {bubbles: true, cancelable: true, pointerId: 7, pointerType: 'mouse', button: 0, clientX, clientY}));
+        }
+    }
+    async function hold(source, touch = false) {
+        contact('start', source, days[0], 555, touch);
+        await delay(450);
+        assert(preview(), 'Long press selects the event');
+    }
+    function fixture() {
+        window.__calendarGesture.saved();
+        days.forEach(grid => grid.replaceChildren());
+        messages.length = 0;
+        return {
+            before: piece(days[0], 'before', 480, 540, '6px 6px 0px 0px'),
+            source: piece(days[0], 'held', 540, 570, '0px 0px 6px 6px'),
+            after: piece(days[0], 'after', 600, 660),
+        };
+    }
+    try {
+        for (let count = 0; !window.__calendarGesture && count < 100; count++) await delay(10);
+        assert(window.__calendarGesture, 'Gesture module loaded');
+        {
+            const {source, before, after} = fixture();
+            await hold(source);
+            corners(preview(), [0, 0, 6, 6], 'Stationary hold preserves top join');
+            contact('move', source, days[0], 585);
+            corners(preview(), [6, 6, 0, 0], 'Held preview joins new neighbour before release');
+            corners(before, [6, 6, 6, 6], 'Separated neighbour rounds before release');
+            corners(after, [0, 0, 6, 6], 'New neighbour joins before release');
+            assert(messages.length === 0, 'Moving does not save before release');
+            contact('move', source, days[0], 590);
+            corners(preview(), [6, 6, 6, 6], 'Overlapping boxes do not join');
+            corners(after, [6, 6, 6, 6], 'Moving past a join resets its neighbour');
+            contact('cancel', source, days[0], 590);
+            assert(!preview(), 'Cancel removes the preview');
+            corners(before, [6, 6, 0, 0], 'Cancel restores original neighbour');
+            corners(source, [0, 0, 6, 6], 'Cancel restores original event');
+            assert(!before.style.getPropertyValue('--gesture-corners'), 'Cancel clears temporary corners');
+        }
+        {
+            const {source, before} = fixture();
+            const trip = piece(days[1], 'trip', 540, 570, rounded, 0, 100, true);
+            const next = piece(days[1], 'next', 600, 660, rounded, 50, 50);
+            await hold(source, true);
+            contact('move', source, days[1], 585, true);
+            assert(preview().parentNode === days[1], 'Touch drag changes day');
+            corners(preview(), [0, 0, 0, 6], 'Only covered corners join in the destination day');
+            corners(trip, [6, 6, 0, 0], 'Travel box joins held event');
+            corners(next, [0, 0, 6, 6], 'Narrow neighbour joins held event');
+            corners(before, [6, 6, 6, 6], 'Original day rounds when the event leaves');
+            contact('cancel', source, days[1], 585, true);
+            corners(trip, [6, 6, 6, 6], 'Touch cancellation restores travel box');
+            corners(next, [6, 6, 6, 6], 'Touch cancellation restores destination neighbour');
+        }
+        {
+            const {source, after} = fixture();
+            await hold(source);
+            contact('end', source, days[0], 555);
+            const handle = preview().querySelector('.calendar-resize.end');
+            contact('start', handle, days[0], 570);
+            contact('move', handle, days[0], 600);
+            corners(preview(), [0, 0, 0, 0], 'Resizing updates both preview edges');
+            corners(after, [0, 0, 6, 6], 'Resizing updates stationary neighbour');
+            assert(messages.length === 0, 'Resizing does not save before release');
+            contact('end', handle, days[0], 600);
+            assert(messages[0]?.end_delta === 30, 'Resize saves the expected delta');
+            window.__calendarGesture.saved();
+            assert(!preview(), 'Save removes the preview');
+            assert(!after.style.getPropertyValue('--gesture-corners'), 'Save clears temporary corners');
+            // Simulate a later layout patch separating an originally joined event.
+            source.style.setProperty('--event-corners', rounded);
+            corners(source, [6, 6, 6, 6], 'Layout patch resets all formerly square corners');
+        }
+        result.dataset.status = 'passed';
+        result.textContent = 'PASS: mouse drag, touch drag across days, partial joins, travel, resize, cancel, save and corner reset';
+    } catch (error) {
+        result.dataset.status = 'failed';
+        result.textContent = 'FAIL: ' + error.stack;
+    }
+</script>

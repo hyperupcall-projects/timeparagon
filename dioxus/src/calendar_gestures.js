@@ -5,6 +5,7 @@ const controller = new AbortController(), signal = controller.signal;
 let pending = null, timer = null, selected = null, drag = null, quietUntil = 0, raf = 0;
 let pinch = null, pinching = false;
 let alarmDrag = null, alarmTap = null;
+const cornerOverrides = new Set();
 let zoom = +(document.documentElement.style.getPropertyValue('--calendar-zoom') || 1);
 // Only the timeline's vertical geometry scales; text and controls stay readable.
 const MIN_ZOOM = 0.5, MAX_ZOOM = 3;
@@ -35,6 +36,7 @@ function deselect(quiet) {
     clearHold(); cancelAnimationFrame(raf); raf = 0; drag = null;
     if (!selected) return;
     const draft = selected.draft;
+    clearCorners();
     selected.source?.classList.remove('gesture-source');
     selected.preview.remove(); selected = null;
     if (draft && !quiet) dioxus.send({cancel_range: true});
@@ -134,6 +136,36 @@ function render() {
     s.preview.style.height = Math.max(22, (end - start) / 1440 * s.grid.clientHeight) + 'px';
     s.when.classList[s.start + s.startDelta < 45 ? 'add' : 'remove']('below');
     s.when.textContent = clock(s.start + s.startDelta) + ' – ' + clock(s.end + s.endDelta);
+    if (!s.draft) renderCorners();
+}
+function clearCorners() {
+    for (const element of cornerOverrides) element.style.removeProperty('--gesture-corners');
+    cornerOverrides.clear();
+}
+// Read the visible boxes, including the preview in its current day, before
+// writing styles. The dimmed source is only a placeholder for the held event.
+function renderCorners() {
+    const days = grids().map(grid => [...grid.querySelectorAll('.grid-event, .grid-travel')]
+        .filter(element => !element.classList.contains('gesture-source'))
+        .map(element => ({element, rect: element.getBoundingClientRect()})));
+    const epsilon = 0.5; // Subpixel rounding must not break an aligned edge.
+    for (const boxes of days) for (const {element, rect} of boxes) {
+        const joined = [false, false, false, false];
+        for (const other of boxes) {
+            if (other.element === element) continue;
+            const r = other.rect;
+            const left = r.left <= rect.left + epsilon && rect.left < r.right - epsilon;
+            const right = r.left + epsilon < rect.right && rect.right <= r.right + epsilon;
+            if (Math.abs(r.bottom - rect.top) <= epsilon) {
+                joined[0] ||= left; joined[1] ||= right;
+            }
+            if (Math.abs(r.top - rect.bottom) <= epsilon) {
+                joined[3] ||= left; joined[2] ||= right;
+            }
+        }
+        element.style.setProperty('--gesture-corners', joined.map(value => value ? '0px' : 'var(--event-radius)').join(' '));
+        cornerOverrides.add(element);
+    }
 }
 function begin(target, x, y, id) {
     if (selected?.saving || document.querySelector('.modal-backdrop')) return;

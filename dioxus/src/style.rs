@@ -202,6 +202,9 @@ fn fixed_variables() -> String {
 	] {
 		let _ = write!(css, "--{name}:{value}px;");
 	}
+	// Each event supplies its corners; a gesture temporarily overrides them.
+	// `initial` leaves the fallback to the event's own corners active.
+	css.push_str("--event-corners:var(--event-radius);--gesture-corners:initial;");
 	// The desktop's panel footer is 22px; a finger gets a little more.
 	css.push_str("--footer-height:34px;");
 	// What a time block, habit or night leaves to its label beside its button.

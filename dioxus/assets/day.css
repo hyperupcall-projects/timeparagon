@@ -638,7 +638,7 @@ textarea {
     /* The desktop strokes its 1px edge along the outline, half on the event
        and half on the grid around it. */
     border: 0.5px solid var(--ev-edge);
-    border-radius: var(--event-radius);
+    border-radius: var(--gesture-corners, var(--event-corners, var(--event-radius)));
     box-shadow: 0 0 0 0.5px var(--event-edge-out), var(--shadow-event);
     cursor: pointer;
 }
@@ -776,7 +776,7 @@ textarea {
     text-overflow: ellipsis;
     white-space: nowrap;
     border: 1px solid var(--travel-edge);
-    border-radius: var(--event-radius);
+    border-radius: var(--gesture-corners, var(--event-corners, var(--event-radius)));
     pointer-events: none;
 }
 

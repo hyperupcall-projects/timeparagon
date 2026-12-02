@@ -1968,6 +1968,101 @@ fn a_short_block_still_has_a_middle_to_grab() {
 }
 
 #[test]
+fn dragging_updates_corners_on_the_preview_and_both_neighbours() {
+	let mut canvas = canvas_with_one_block();
+	for (id, start, end) in [("before", 480, 540), ("after", 600, 630)] {
+		canvas.blocks.push(Block {
+			id: id.into(),
+			start_min: start,
+			end_min: end,
+			..canvas.blocks[0].clone()
+		});
+	}
+	let drag = Drag {
+		id: "standup".into(),
+		mode: DragMode::Move,
+		origin_y: 0.0,
+		start_min: 540,
+		end_min: 570,
+		preview_start: 540,
+		preview_end: 570,
+	};
+	let initial = canvas.preview_corners(&drag);
+	assert_eq!(
+		initial[0].radii(EVENT_RADIUS),
+		[0.0, 0.0, EVENT_RADIUS, EVENT_RADIUS]
+	);
+	assert!(initial[1].bottom_left && initial[1].bottom_right);
+	let moved = canvas.preview(&drag, 30.0);
+	let corners = canvas.preview_corners(&moved);
+	assert_eq!(
+		corners[0].radii(EVENT_RADIUS),
+		[EVENT_RADIUS, EVENT_RADIUS, 0.0, 0.0]
+	);
+	assert_eq!(corners[1], layout::Joined::default());
+	assert!(corners[2].top_left && corners[2].top_right);
+	assert_ne!(corners_key(&initial), corners_key(&corners));
+	// Continuing through empty time keeps the cache until another join changes.
+	let separated = canvas.preview_corners(&canvas.preview(&drag, 105.0));
+	assert!(
+		separated
+			.iter()
+			.all(|joined| *joined == layout::Joined::default())
+	);
+	assert_eq!(
+		corners_key(&separated),
+		corners_key(&canvas.preview_corners(&canvas.preview(&drag, 120.0)))
+	);
+	// Cancelling restores the original joins without changing stored times.
+	assert_eq!(canvas.preview_corners(&drag), initial);
+	assert_eq!(
+		(canvas.blocks[0].start_min, canvas.blocks[0].end_min),
+		(540, 570)
+	);
+}
+
+#[test]
+fn resizing_updates_partial_corners_and_travel_joins_before_release() {
+	let mut canvas = canvas_with_one_block();
+	canvas.blocks.push(Block {
+		id: "after".into(),
+		start_min: 600,
+		end_min: 660,
+		columns: 2,
+		..canvas.blocks[0].clone()
+	});
+	canvas.travel = vec![trip_before_standup(25)];
+	let drag = Drag {
+		id: "standup".into(),
+		mode: DragMode::ResizeEnd,
+		origin_y: 0.0,
+		start_min: 540,
+		end_min: 570,
+		preview_start: 540,
+		preview_end: 570,
+	};
+	let corners = canvas.preview_corners(&canvas.preview(&drag, 30.0));
+	assert_eq!(
+		corners[0],
+		layout::Joined {
+			top_left: true,
+			top_right: true,
+			bottom_left: true,
+			bottom_right: false,
+		}
+	);
+	assert!(corners[1].top_left && corners[1].top_right);
+	assert!(corners[2].bottom_left && corners[2].bottom_right);
+	let drag = Drag {
+		mode: DragMode::ResizeStart,
+		..drag
+	};
+	let corners = canvas.preview_corners(&canvas.preview(&drag, 15.0));
+	assert_eq!(corners[0], layout::Joined::default());
+	assert_eq!(corners[2], layout::Joined::default());
+}
+
+#[test]
 fn moving_keeps_the_length_and_snaps_to_the_quarter_hour() {
 	let canvas = canvas_with_one_block();
 	let drag = Drag {

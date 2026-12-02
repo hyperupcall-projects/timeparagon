@@ -1182,16 +1182,13 @@ fn event_style(timed: &TimedEvent, joined: calendar::layout::Joined, search: &Se
 /// Squares the corners where an event meets a neighbour above or below it,
 /// so back-to-back events read as one continuous strip.
 fn joined_corners(joined: calendar::layout::Joined) -> String {
-	[
-		(joined.top_left, "top-left"),
-		(joined.top_right, "top-right"),
-		(joined.bottom_right, "bottom-right"),
-		(joined.bottom_left, "bottom-left"),
-	]
-	.into_iter()
-	.filter(|(joined, _)| *joined)
-	.map(|(_, corner)| format!("border-{corner}-radius:0;"))
-	.collect()
+	// Always reset all four corners. Omitting newly rounded corners can
+	// leave a previous square corner behind when the webview patches styles.
+	let corners = joined
+		.radii(look::EVENT_RADIUS)
+		.map(|radius| format!("{radius}px"))
+		.join(" ");
+	format!("--event-corners:{corners};")
 }
 
 /// An event's color and ink, and what the desktop lays over them: its edge,
@@ -1279,6 +1276,29 @@ fn merged_log(
 mod tests {
 	use super::*;
 	use chrono::TimeZone;
+
+	#[test]
+	fn separated_events_explicitly_reset_every_corner() {
+		let joined = joined_corners(calendar::layout::Joined {
+			top_left: true,
+			bottom_right: true,
+			..Default::default()
+		});
+		assert_eq!(
+			joined,
+			format!(
+				"--event-corners:0px {}px 0px {}px;",
+				look::EVENT_RADIUS,
+				look::EVENT_RADIUS
+			)
+		);
+		let separated = joined_corners(calendar::layout::Joined::default());
+		let radius = format!("{}px", look::EVENT_RADIUS);
+		assert_eq!(
+			separated,
+			format!("--event-corners:{};", [radius.as_str(); 4].join(" "))
+		);
+	}
 
 	#[test]
 	fn the_log_sheet_merges_sync_and_google_entries_newest_first() {

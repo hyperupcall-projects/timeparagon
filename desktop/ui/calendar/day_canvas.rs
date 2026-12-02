@@ -100,6 +100,20 @@ fn joined_radius(joined: layout::Joined) -> iced::border::Radius {
 /// of back-to-back events, or an event, the walk to the next and the next,
 /// reads as one continuous strip. `spans` are the blocks' packed minutes.
 pub(super) fn join_corners(spans: &[layout::Span], blocks: &mut [Block], travel: &mut [TravelBox]) {
+	let mut joined = corner_joins(spans, blocks, travel).into_iter();
+	for (block, joined) in blocks.iter_mut().zip(joined.by_ref()) {
+		block.joined = joined;
+	}
+	for (trip, joined) in travel.iter_mut().zip(joined) {
+		trip.joined = joined;
+	}
+}
+
+fn corner_joins(
+	spans: &[layout::Span],
+	blocks: &[Block],
+	travel: &[TravelBox],
+) -> Vec<layout::Joined> {
 	let slot = |column, columns, column_span| layout::Packed {
 		column,
 		columns,
@@ -118,13 +132,23 @@ pub(super) fn join_corners(spans: &[layout::Span], blocks: &mut [Block], travel:
 		));
 		slots.push(slot(trip.column, trip.columns, trip.column_span));
 	}
-	let mut joined = layout::joined_corners(&all_spans, &slots).into_iter();
-	for (block, joined) in blocks.iter_mut().zip(joined.by_ref()) {
-		block.joined = joined;
-	}
-	for (trip, joined) in travel.iter_mut().zip(joined) {
-		trip.joined = joined;
-	}
+	layout::joined_corners(&all_spans, &slots)
+}
+
+/// Only corner changes require retracing the stationary blocks during a drag.
+pub(super) fn corners_key(corners: &[layout::Joined]) -> u64 {
+	corners.iter().fold(0u64, |hash, joined| {
+		[
+			joined.top_left,
+			joined.top_right,
+			joined.bottom_right,
+			joined.bottom_left,
+		]
+		.into_iter()
+		.fold(hash, |hash, corner| {
+			hash.wrapping_mul(31).wrapping_add(u64::from(corner))
+		})
+	})
 }
 
 pub(super) use timeparagon_core::theme::TRAVEL_MIN_HEIGHT;
@@ -674,9 +698,9 @@ impl canvas::Program<Message> for DayCanvas {
 	) -> Vec<Geometry> {
 		// The dragged block is left out of the cached grid and drawn on top
 		// instead, so the preview can follow the pointer without retracing the
-		// day. The cache key carries which block that is, so the grid rebuilds
-		// once when the drag starts and once when it ends.
+		// day. Retrace stationary blocks only when their joined corners change.
 		let drag = state.drag();
+		let corners = drag.as_ref().map(|drag| self.preview_corners(drag));
 		let dragging = drag
 			.as_ref()
 			.and_then(|drag| self.blocks.iter().position(|block| block.id == drag.id));
@@ -691,15 +715,20 @@ impl canvas::Program<Message> for DayCanvas {
 		.wrapping_mul(31)
 		.wrapping_add(travel_key(&self.travel))
 		.wrapping_mul(31)
-		.wrapping_add(self.time_format as u64);
+		.wrapping_add(self.time_format as u64)
+		.wrapping_mul(31)
+		.wrapping_add(corners.as_deref().map_or(0, corners_key));
 		if state.key.get() != key {
 			state.grid.clear();
 			state.key.set(key);
 		}
 
 		let grid = state.grid.draw(renderer, bounds.size(), |frame| {
-			self.draw_grid(frame, dragging);
-			self.draw_travel(frame);
+			self.draw_grid(frame, dragging, corners.as_deref());
+			self.draw_travel(
+				frame,
+				corners.as_deref().map(|all| &all[self.blocks.len()..]),
+			);
 		});
 
 		let mut overlay = Frame::new(renderer, bounds.size());
@@ -769,7 +798,10 @@ impl canvas::Program<Message> for DayCanvas {
 		} else if let Some((start, end)) = self.selection {
 			self.draw_create(&mut overlay, theme, start, end);
 		} else if let Some(drag) = drag {
-			self.draw_drag(&mut overlay, &drag);
+			let joined = dragging
+				.and_then(|index| corners.as_ref().map(|corners| corners[index]))
+				.unwrap_or_default();
+			self.draw_drag(&mut overlay, &drag, joined);
 		} else if let Some(target) = hover {
 			self.draw_hover(&mut overlay, target);
 		}
@@ -779,7 +811,32 @@ impl canvas::Program<Message> for DayCanvas {
 }
 
 impl DayCanvas {
-	pub(super) fn draw_grid(&self, frame: &mut Frame, dragging: Option<usize>) {
+	/// Joins at the preview's times, keeping the columns drawn during the drag.
+	pub(super) fn preview_corners(&self, drag: &Drag) -> Vec<layout::Joined> {
+		let spans: Vec<_> = self
+			.blocks
+			.iter()
+			.map(|block| {
+				let (start, end) = if block.id == drag.id {
+					(drag.preview_start, drag.preview_end)
+				} else {
+					(block.start_min, block.end_min)
+				};
+				layout::Span {
+					start_min: start.clamp(0, DAY_MINUTES),
+					end_min: end.clamp(0, DAY_MINUTES),
+				}
+			})
+			.collect();
+		corner_joins(&spans, &self.blocks, &self.travel)
+	}
+
+	fn draw_grid(
+		&self,
+		frame: &mut Frame,
+		dragging: Option<usize>,
+		corners: Option<&[layout::Joined]>,
+	) {
 		let grid_left = self.gutter;
 		let label_size = if self.compact { 10.0 } else { 11.0 };
 
@@ -819,7 +876,11 @@ impl DayCanvas {
 			if Some(index) == dragging {
 				continue;
 			}
-			self.draw_block(frame, block);
+			self.draw_block_with_radius(
+				frame,
+				block,
+				joined_radius(corners.map_or(block.joined, |corners| corners[index])),
+			);
 		}
 	}
 
@@ -843,13 +904,22 @@ impl DayCanvas {
 
 	/// Draws one event block with its label, actions and planned capacity.
 	pub(super) fn draw_block(&self, frame: &mut Frame, block: &Block) {
+		self.draw_block_with_radius(frame, block, block.radius());
+	}
+
+	fn draw_block_with_radius(
+		&self,
+		frame: &mut Frame,
+		block: &Block,
+		radius: iced::border::Radius,
+	) {
 		{
 			let block_bounds = self.block_rect(block, frame.width());
 			let border = event_border(false);
 			let shape = Path::rounded_rectangle(
 				Point::new(block_bounds.x, block_bounds.y),
 				Size::new(block_bounds.width, block_bounds.height),
-				block.radius(),
+				radius,
 			);
 
 			let fill = block.color;
@@ -860,7 +930,7 @@ impl DayCanvas {
 					&Path::rounded_rectangle(
 						Point::new(block_bounds.x, block_bounds.y + drop),
 						Size::new(block_bounds.width, block_bounds.height),
-						block.radius(),
+						radius,
 					),
 					Color::BLACK.scale_alpha(alpha),
 				);
@@ -948,15 +1018,15 @@ impl DayCanvas {
 	}
 
 	/// Draws the gray boxes for the trips, over the events they lead to.
-	pub(super) fn draw_travel(&self, frame: &mut Frame) {
+	fn draw_travel(&self, frame: &mut Frame, corners: Option<&[layout::Joined]>) {
 		let size = if self.compact { 10.0 } else { 11.0 };
 
-		for trip in &self.travel {
+		for (index, trip) in self.travel.iter().enumerate() {
 			let bounds = self.travel_rect(trip, frame.width());
 			let shape = Path::rounded_rectangle(
 				Point::new(bounds.x, bounds.y),
 				Size::new(bounds.width, bounds.height),
-				joined_radius(trip.joined),
+				joined_radius(corners.map_or(trip.joined, |corners| corners[index])),
 			);
 
 			frame.fill(&shape, colors::TRAVEL);
@@ -1279,7 +1349,7 @@ impl DayCanvas {
 
 	/// Draws the block being dragged at its preview position, in its own
 	/// color with a black outline.
-	pub(super) fn draw_drag(&self, frame: &mut Frame, drag: &Drag) {
+	fn draw_drag(&self, frame: &mut Frame, drag: &Drag, joined: layout::Joined) {
 		let Some(block) = self.blocks.iter().find(|block| block.id == drag.id) else {
 			return;
 		};
@@ -1287,7 +1357,7 @@ impl DayCanvas {
 		let shape = Path::rounded_rectangle(
 			Point::new(bounds.x, bounds.y),
 			Size::new(bounds.width, bounds.height),
-			EVENT_RADIUS.into(),
+			joined_radius(joined),
 		);
 
 		let fill = block.color;
