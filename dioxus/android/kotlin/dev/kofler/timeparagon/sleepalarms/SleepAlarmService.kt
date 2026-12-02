@@ -20,13 +20,18 @@ import dev.kofler.timeparagon.R
 import org.json.JSONObject
 import java.io.File
 
-/** Per-player gain leaves the device's global alarm volume unchanged. */
+/**
+ * Temporarily pins Android's alarm stream to full scale while ringing so each
+ * alarm's own volume slider is independent of the phone's global alarm volume,
+ * then restores the previous alarm volume once playback stops.
+ */
 class SleepAlarmService : Service() {
     private val players = mutableMapOf<String, MediaPlayer>()
     private val deadlines = mutableMapOf<String, Long>()
     private val alarmEndListeners = mutableSetOf<() -> Unit>()
     private val ringing = SleepAlarmRinging()
     private val handler = Handler(Looper.getMainLooper())
+    private val volume by lazy { volumeController(this) }
     private var wakeLock: PowerManager.WakeLock? = null
     private var focus: AudioFocusRequest? = null
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
@@ -36,7 +41,7 @@ class SleepAlarmService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        current = this
+        synchronized(volumeLock) { current = this }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,6 +92,7 @@ class SleepAlarmService : Service() {
                     deadlines.remove(id)
                     ringing.finish(id)
                     players.remove(id)?.release()
+                    if (players.isEmpty()) releaseVolume()
                     publishRinging()
                     if (deadlines.isEmpty()) stopSelf()
                 }
@@ -121,10 +127,18 @@ class SleepAlarmService : Service() {
         stopSelf()
     }
 
+    private fun acquireVolume(): Boolean = synchronized(volumeLock) { volume.acquire() }
+
+    private fun releaseVolume() = synchronized(volumeLock) { volume.release() }
+
     private fun play(alarm: JSONObject, id: String) {
         players.remove(id)?.release()
         val sound = alarm.getJSONObject("sound")
-        if (sound.getString("kind") == "silent") return
+        val percent = alarm.optInt("volume", 80).coerceIn(0, 100)
+        if (sound.getString("kind") == "silent" || percent == 0) {
+            if (players.isEmpty()) releaseVolume()
+            return
+        }
         val fallback = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
         val uri = when (sound.getString("kind")) {
             "tone" -> Uri.parse("android.resource://$packageName/raw/${sound.getString("resource")}")
@@ -136,30 +150,38 @@ class SleepAlarmService : Service() {
             return try {
                 player.setAudioAttributes(attributes)
                 player.setDataSource(this, uri)
-                val gain = alarm.optInt("volume", 80).coerceIn(0, 100) / 100f
-                player.setVolume(gain, gain)
                 player.isLooping = true
                 player.setOnErrorListener { failed, _, _ ->
                     if (players[id] === failed) players.remove(id)
                     failed.release()
+                    if (players.isEmpty()) releaseVolume()
                     true
                 }
-                player.prepare(); player.start(); player
+                player.prepare()
+                val independent = acquireVolume()
+                val gain = SleepAlarmVolume.gain(percent, independent)
+                player.setVolume(gain, gain)
+                player.start()
+                player
             } catch (error: Exception) {
                 Log.w("SleepAlarms", "Could not play alarm sound", error)
                 player.release(); null
             }
         }
         (prepare(uri) ?: if (uri != fallback) prepare(fallback) else null)?.let { players[id] = it }
+        if (players.isEmpty()) releaseVolume()
     }
 
     override fun onDestroy() {
-        if (current === this) current = null
         handler.removeCallbacksAndMessages(null)
         ringing.stop()
         deadlines.clear()
         clearRinging(this)
-        players.values.forEach { it.release() }; players.clear()
+        synchronized(volumeLock) {
+            players.values.forEach { it.release() }; players.clear()
+            volume.release()
+            if (current === this) current = null
+        }
         wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null
         if (Build.VERSION.SDK_INT >= 26) focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -171,7 +193,42 @@ class SleepAlarmService : Service() {
     companion object {
         const val STOP = "dev.kofler.timeparagon.sleepalarms.STOP"
         const val RINGING = "sleep-alarm-ringing.json"
+        private const val VOLUME_PREFS = "sleep-alarm-volume"
+        private const val SAVED_VOLUME = "saved"
+        private val volumeLock = Any()
         @Volatile private var current: SleepAlarmService? = null
+
+        private fun volumeController(context: android.content.Context): SleepAlarmVolumeController {
+            val app = context.applicationContext
+            val audio = app.getSystemService(AudioManager::class.java)
+            val prefs = app.getSharedPreferences(VOLUME_PREFS, android.content.Context.MODE_PRIVATE)
+            return SleepAlarmVolumeController(
+                readVolume = { audio.getStreamVolume(AudioManager.STREAM_ALARM) },
+                minVolume = {
+                    if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(AudioManager.STREAM_ALARM) else 0
+                },
+                maxVolume = { audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) },
+                isFixed = { audio.isVolumeFixed },
+                writeVolume = { level ->
+                    runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, level, 0); true }
+                        .onFailure { Log.w("SleepAlarms", "Could not set alarm stream volume", it) }
+                        .getOrDefault(false)
+                },
+                loadSaved = { if (prefs.contains(SAVED_VOLUME)) prefs.getInt(SAVED_VOLUME, 0) else null },
+                saveSaved = { value ->
+                    prefs.edit().apply {
+                        if (value == null) remove(SAVED_VOLUME) else putInt(SAVED_VOLUME, value)
+                    }.commit()
+                },
+            )
+        }
+
+        internal fun restoreVolumeIfIdle(context: android.content.Context) {
+            synchronized(volumeLock) {
+                if (current != null) return
+                volumeController(context).restorePending()
+            }
+        }
 
         fun clearRinging(context: android.content.Context) { File(context.filesDir, RINGING).delete() }
 
@@ -191,8 +248,11 @@ class SleepAlarmService : Service() {
             val service = current
             if (service != null) {
                 service.handler.post { service.stopAndRecord() }
+            } else {
+                context.stopService(Intent(context, SleepAlarmService::class.java))
+                clearRinging(context)
+                restoreVolumeIfIdle(context)
             }
-            else { context.stopService(Intent(context, SleepAlarmService::class.java)); clearRinging(context) }
         }
     }
 }

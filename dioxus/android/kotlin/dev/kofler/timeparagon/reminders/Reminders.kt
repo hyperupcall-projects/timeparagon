@@ -370,8 +370,6 @@ object Reminders {
             .put("alarm_full_screen_allowed", dev.kofler.timeparagon.sleepalarms.SleepAlarmAccess.fullScreenAllowed(context))
             .put("alarm_dnd_access", dev.kofler.timeparagon.sleepalarms.SleepAlarmAccess.dndAccess(context))
             .put("alarm_dnd_allowed", dev.kofler.timeparagon.sleepalarms.SleepAlarmAccess.dndAllowsAlarms(context) ?: JSONObject.NULL)
-            .put("alarm_volume_audible", context.getSystemService(android.media.AudioManager::class.java)
-                .getStreamVolume(android.media.AudioManager.STREAM_ALARM) > 0)
             .put("alarm_sounds", alarmSounds(context))
             .put("sounds", sounds)
         val target = File(context.filesDir, "reminder-device.json")

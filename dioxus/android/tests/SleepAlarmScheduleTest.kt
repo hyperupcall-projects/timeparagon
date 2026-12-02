@@ -52,4 +52,92 @@ fun main() {
     ringing.start("2", "2030-11-05")
     check(ringing.stop() == setOf("2030-11-04", "2030-11-05"))
     println("Sleep alarm Stop: 6 checks passed")
+
+    check(SleepAlarmVolume.gain(-10) == 0f)
+    check(SleepAlarmVolume.gain(0) == 0f)
+    check(SleepAlarmVolume.gain(50) == 0.25f)
+    check(SleepAlarmVolume.gain(100) == 1f)
+    check(SleepAlarmVolume.gain(150) == 1f)
+    check(SleepAlarmVolume.gain(50, independent = false) == 0.5f)
+
+    var stream = 2
+    var saved: Int? = null
+    var min = 0
+    var max = 7
+    var fixed = false
+    var allowWrite = true
+    var writeCeiling = Int.MAX_VALUE
+    fun controller() = SleepAlarmVolumeController(
+        readVolume = { stream },
+        minVolume = { min },
+        maxVolume = { max },
+        isFixed = { fixed },
+        writeVolume = { level ->
+            if (!allowWrite) false else { stream = level.coerceAtMost(writeCeiling); true }
+        },
+        loadSaved = { saved },
+        saveSaved = { saved = it },
+    )
+
+    // Normal acquire raises the alarm stream and release restores it.
+    val normal = controller()
+    check(normal.acquire())
+    check(stream == 7 && saved == 2)
+    normal.release()
+    check(stream == 2 && saved == null)
+
+    // Muted global alarm volume (0) is raised for overlapping alarms and restored afterward.
+    stream = 0
+    val overlap = controller()
+    check(overlap.acquire())
+    check(stream == 7 && saved == 0)
+    stream = 4 // User pressed hardware volume down while ringing.
+    check(overlap.acquire()) // Second alarm keeps original saved level (0) and re-pins to max.
+    check(stream == 7 && saved == 0)
+    overlap.release()
+    check(stream == 0 && saved == null)
+
+    // Crash recovery: a new controller restores the saved level when idle, or preserves it if ringing resumes.
+    stream = 3
+    check(controller().acquire())
+    check(stream == 7 && saved == 3)
+    controller().restorePending()
+    check(stream == 3 && saved == null)
+
+    stream = 3
+    check(controller().acquire())
+    val resumed = controller()
+    check(resumed.acquire())
+    check(saved == 3 && stream == 7)
+    resumed.release()
+    check(stream == 3 && saved == null)
+
+    // Fixed volume or blocked writes fall back without leaving stale saved state.
+    stream = 2
+    fixed = true
+    check(!controller().acquire())
+    check(stream == 2 && saved == null)
+    fixed = false
+    allowWrite = false
+    check(!controller().acquire())
+    check(stream == 2 && saved == null)
+    allowWrite = true
+
+    // Partial write keeps saved volume so release still restores the original level.
+    stream = 2
+    writeCeiling = 5
+    val partial = controller()
+    check(!partial.acquire())
+    check(stream == 5 && saved == 2)
+    partial.release()
+    check(stream == 2 && saved == null)
+    writeCeiling = Int.MAX_VALUE
+
+    // Restoring clamps against the device's minimum stream volume.
+    min = 1
+    stream = 7
+    saved = 0
+    controller().restorePending()
+    check(stream == 1 && saved == null)
+    println("Sleep alarm volume: 22 checks passed")
 }

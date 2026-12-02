@@ -12,7 +12,7 @@ use crate::sleep_alarms::Action;
 use super::layout::Metrics;
 use super::settings::{choice, field, switch};
 
-pub const INFO: &str = "Alarm settings sync to your phone, where the alarms ring. They follow your sleep schedule or current sleep target. Stopping a morning alarm records your wake-up time and cancels later alarms for that night. Volume is relative to the phone’s alarm volume. Choose phone sounds, audio files and test alarms on your phone.";
+pub const INFO: &str = "Alarm settings sync to your phone, where the alarms ring. They follow your sleep schedule or current sleep target. Stopping a morning alarm records your wake-up time and cancels later alarms for that night. Each alarm uses its own volume, independent of the phone’s alarm volume. Choose phone sounds, audio files and test alarms on your phone.";
 
 fn msg(action: Action) -> Message {
 	Message::SleepAlarms(action)

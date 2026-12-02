@@ -322,7 +322,6 @@ fn alarm_access_ready(state: &crate::reminders::DeviceInfo) -> bool {
 		&& state.alarm_channel_enabled == Some(true)
 		&& state.alarm_dnd_access == Some(true)
 		&& state.alarm_dnd_allowed == Some(true)
-		&& state.alarm_volume_audible == Some(true)
 }
 
 /// What keeps sleep alarms from ringing as expected, each with how to fix it.
@@ -345,9 +344,6 @@ fn access_problems(state: &crate::reminders::DeviceInfo) -> Vec<&'static str> {
 	}
 	if state.alarm_dnd_access == Some(true) && state.alarm_dnd_allowed.is_none() {
 		problems.push("Android could not confirm whether Do Not Disturb allows alarms. Check its Alarms setting and test an alarm.");
-	}
-	if state.alarm_volume_audible == Some(false) {
-		problems.push("Your phone’s alarm volume is zero. Turn it up in Android’s sound settings to hear sleep alarms.");
 	}
 	problems
 }
@@ -497,7 +493,7 @@ fn AlarmSection(
 	}
 }
 
-const INFO: &str = "Alarm settings sync between devices. Alarms ring on your phone and follow your sleep schedule or current sleep target. Stopping a morning alarm records your wake-up time and cancels later alarms that night. Volume is relative to your phone’s alarm volume. Allow Modes access so alarms can ring through Do Not Disturb, and keep Alarms allowed in every mode you use. Test with that mode on.";
+const INFO: &str = "Alarm settings sync between devices. Alarms ring on your phone and follow your sleep schedule or current sleep target. Stopping a morning alarm records your wake-up time and cancels later alarms that night. Each alarm uses its own volume, independent of your phone’s alarm volume. Allow Modes access so alarms can ring through Do Not Disturb, and keep Alarms allowed in every mode you use. Test with that mode on.";
 
 #[component]
 fn AlarmHeading() -> Element {
@@ -746,13 +742,12 @@ mod tests {
 			"alarm_channel_enabled": true,
 			"alarm_dnd_access": true,
 			"alarm_dnd_allowed": true,
-			"alarm_volume_audible": true,
 		}))
 		.unwrap()
 	}
 
 	#[test]
-	fn alarm_access_requires_confirmed_dnd_policy_and_audible_volume() {
+	fn alarm_access_requires_confirmed_dnd_policy() {
 		let ready = ready_device();
 		assert!(alarm_access_ready(&ready));
 		let render = |state| dioxus_ssr::render_element(rsx! { AlarmPermissionStatus { state } });
@@ -763,13 +758,12 @@ mod tests {
 			"alarm_channel_enabled",
 			"alarm_dnd_access",
 			"alarm_dnd_allowed",
-			"alarm_volume_audible",
 		] {
 			for value in [serde_json::json!(false), serde_json::Value::Null] {
 				let mut json = serde_json::json!({
 					"notifications_enabled": true, "exact_alarms_enabled": true,
 					"alarm_channel_enabled": true, "alarm_dnd_access": true,
-					"alarm_dnd_allowed": true, "alarm_volume_audible": true,
+					"alarm_dnd_allowed": true,
 				});
 				json[key] = value;
 				let state = serde_json::from_value(json).unwrap();
@@ -785,15 +779,18 @@ mod tests {
 		let html = render(full_screen_denied);
 		assert!(html.contains("Sleep alarm access is enabled"));
 		assert!(html.contains(FULL_SCREEN_ACCESS_HINT));
-		let mut muted = ready;
-		muted.alarm_volume_audible = Some(false);
-		assert!(render(muted).contains("alarm volume is zero"));
-		// Device metadata from an older installation must not imply DND is safe.
+		// Device metadata from an older installation must not imply DND is safe,
+		// and a legacy muted alarm_volume_audible field must not block readiness.
 		let old = serde_json::from_str(
 			r#"{"notifications_enabled":true,"exact_alarms_enabled":true,"alarm_channel_enabled":true}"#,
 		)
 		.unwrap();
 		assert!(!alarm_access_ready(&old));
+		let legacy_muted = serde_json::from_str(
+			r#"{"notifications_enabled":true,"exact_alarms_enabled":true,"alarm_channel_enabled":true,"alarm_dnd_access":true,"alarm_dnd_allowed":true,"alarm_volume_audible":false}"#,
+		)
+		.unwrap();
+		assert!(alarm_access_ready(&legacy_muted));
 	}
 
 	#[test]
@@ -814,7 +811,7 @@ mod tests {
 			|enabled, device| dioxus_ssr::render_element(rsx! { Section { enabled, device } });
 		let mut blocked = ready_device();
 		blocked.alarm_dnd_access = Some(false);
-		blocked.alarm_volume_audible = Some(false);
+		blocked.alarm_dnd_allowed = Some(false);
 		let html = render(true, Some(blocked.clone()));
 		save_preview("list-warning.html", &html);
 		let heading = html.find("About Sleep Alarms").unwrap();
@@ -827,7 +824,7 @@ mod tests {
 		assert!(html.contains(
 			"Allow it for TimeParagon in Android’s settings under Apps → Special app access"
 		));
-		assert!(html.contains("Turn it up in Android’s sound settings"));
+		assert!(html.contains("Allow Alarms in Android’s Do Not Disturb or Modes settings"));
 		assert!(!html.contains("Check alarm access"));
 		let mut full_screen_denied = ready_device();
 		full_screen_denied.alarm_full_screen_allowed = Some(false);
@@ -861,10 +858,10 @@ mod tests {
 		}
 		let runtime = runtime();
 		let _runtime = runtime.enter();
-		let mut muted = ready_device();
-		muted.alarm_volume_audible = Some(false);
+		let mut blocked = ready_device();
+		blocked.alarm_dnd_allowed = Some(false);
 		let editor = |device| dioxus_ssr::render_element(rsx! { Editor { device } });
-		let html = editor(Some(muted));
+		let html = editor(Some(blocked));
 		save_preview("editor-warning.html", &html);
 		assert!(html.contains("Sleep alarms may not ring"));
 		assert!(!editor(Some(ready_device())).contains("may not ring"));

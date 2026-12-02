@@ -30,8 +30,11 @@ Selected files (up to 32 MB) are copied into private app storage, so moving the
 original file or losing access to its provider does not break playback. No
 permission to read the whole music library is needed.
 
-The volume slider scales that sound against the phone's system alarm volume;
-it does not change other alarms or the system volume. **Test alarm** plays it
+The volume slider controls that alarm's volume independently of the phone's
+system alarm volume. While an alarm is ringing, TimeParagon temporarily raises
+Android's alarm stream to full scale and scales each ringing sound with a
+perceptual curve, then restores the phone's previous alarm volume once playback
+stops (or on restart/sync if the service was interrupted). **Test alarm** plays it
 for ten seconds. While any sleep alarm is ringing, that same button turns
 primary and reads **Stop ringing**; press it to silence the alarm. It follows
 what the phone reports, so it returns to **Test alarm** when a test ends by
@@ -62,7 +65,7 @@ on Android 11+. When an alarm is added or re-enabled, or from Setup, the access
 flow also opens DND settings if alarms are still blocked. Apps
 targeting Android 15+ cannot relax the global DND policy with this API, so
 the user must allow alarms in system settings. Total silence, denied access,
-zero system alarm volume, a silent sound selection or a zero per-alarm volume
+a silent sound selection or a zero per-alarm volume
 can still prevent audible playback. No Android app can guarantee sound under
 every system configuration. A sound that cannot be opened falls back to the
 phone's default alarm sound.
@@ -81,7 +84,7 @@ where required, **Alarms & reminders** access. Adding or re-enabling an alarm au
 missing access and opens Android's permission prompt or system settings as
 needed. The same flow offers full-screen alarm access on Android 14 or later
 when it is off. Existing grants are retained. A ready status requires confirmed DND
-access, an alarm-allowing policy, audible system alarm volume, notification
+access, an alarm-allowing policy, notification
 access and exact-alarm access. These checks describe the current settings;
 they cannot predict a future mode with different restrictions. There is no
 permission-check button: the phone's access is checked automatically while
@@ -143,8 +146,10 @@ mode while the screen is locked and the app closed. With alarms disallowed
 or Total silence enabled, verify that the warning under Sleep Alarms reports
 the restriction and that re-enabling an alarm opens DND settings; allow alarms
 and repeat the sound test. Revoke DND
-access and mute the system alarm volume separately, verifying that each shows
-in the warning and neither state is reported ready. Press **Test alarm**,
+access and verify that it shows in the warning and is not reported ready. Mute
+or lower the phone's system alarm volume, verify that a sleep alarm still rings
+at its configured slider volume, and confirm the system alarm volume is restored
+when the alarm stops. Press **Test alarm**,
 verifying that it turns primary as **Stop ringing**, that pressing it silences
 the sound, and that an unattended test returns the button after ten seconds. Check that enabling alarm interruptions preserves
 call/message/conversation exceptions and visual suppression settings.

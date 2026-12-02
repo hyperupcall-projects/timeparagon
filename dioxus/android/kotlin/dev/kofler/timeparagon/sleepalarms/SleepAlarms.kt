@@ -97,6 +97,7 @@ object SleepAlarms {
 
     /** Only one upcoming occurrence per rule is armed, then advanced on fire. */
     @Synchronized fun sync(context: Context) {
+        SleepAlarmService.restoreVolumeIfIdle(context)
         if (wakeupFiles(context).isNotEmpty()) WidgetRefreshService.recordWakeups(context)
         ensureChannel(context)
         val manager = context.getSystemService(AlarmManager::class.java)
