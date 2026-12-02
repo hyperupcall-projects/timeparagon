@@ -7,6 +7,9 @@ import android.util.Log
 
 /** Channel bypass controls the notification; USAGE_ALARM playback needs alarms allowed too. */
 object SleepAlarmAccess {
+    fun fullScreenAllowed(context: Context): Boolean = Build.VERSION.SDK_INT < 34 ||
+        context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+
     fun dndAccess(context: Context): Boolean =
         context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
 

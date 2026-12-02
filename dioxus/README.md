@@ -68,8 +68,8 @@ with editors and other tools opening in sheets:
   can ring before/on/after wake-up, with a device alarm tone or audio file and
   its own volume. Setup offers the required notification/exact-alarm
   access. Native Android scheduling works with the app closed and restores
-  alarms after reboot. See [Sleep Alarms](../docs/sleep-alarms.md), including
-  findings about a custom lock-screen alarm UI.
+  alarms after reboot. A ringing alarm shows a full-screen **Dismiss alarm**
+  button on the lock screen when full-screen access is allowed. See [Sleep Alarms](../docs/sleep-alarms.md).
 - Reminders for events, tasks, time blocks, habits, sleep and travel, with
   multiple alarms and individual timing, sounds and enable switches (see [docs/reminders.md](../docs/reminders.md)).
 - Travel (**More → Travel**), with the desktop's Travel page: the saved locations,

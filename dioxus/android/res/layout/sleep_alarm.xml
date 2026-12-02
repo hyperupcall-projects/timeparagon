@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:padding="24dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:accessibilityHeading="true"
+            android:gravity="center"
+            android:text="@string/sleep_alarm_title"
+            android:textSize="36sp" />
+
+        <Button
+            android:id="@+id/dismiss_sleep_alarm"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="32dp"
+            android:minWidth="224dp"
+            android:minHeight="64dp"
+            android:backgroundTint="#C4B5FD"
+            android:text="@string/sleep_alarm_dismiss"
+            android:textAllCaps="false"
+            android:textColor="#171127"
+            android:textSize="20sp" />
+    </LinearLayout>
+</ScrollView>

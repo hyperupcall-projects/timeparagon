@@ -24,6 +24,7 @@ import java.io.File
 class SleepAlarmService : Service() {
     private val players = mutableMapOf<String, MediaPlayer>()
     private val deadlines = mutableMapOf<String, Long>()
+    private val alarmEndListeners = mutableSetOf<() -> Unit>()
     private val ringing = SleepAlarmRinging()
     private val handler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
@@ -44,7 +45,9 @@ class SleepAlarmService : Service() {
         SleepAlarms.ensureChannel(this)
         val stop = PendingIntent.getService(this, 0,
             Intent(this, SleepAlarmService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        val launch = packageManager.getLaunchIntentForPackage(packageName)
+        val showAlarm = PendingIntent.getActivity(this, 0,
+            Intent(this, SleepAlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, SleepAlarms.CHANNEL)
             else @Suppress("DEPRECATION") Notification.Builder(this).setPriority(Notification.PRIORITY_MAX)
         builder.setSmallIcon(R.drawable.timeparagon_reminder)
@@ -53,8 +56,9 @@ class SleepAlarmService : Service() {
                 else "Tap Stop to silence sleep alarms and record your wake-up time.")
             .setCategory(Notification.CATEGORY_ALARM).setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setContentIntent(showAlarm)
+            .setFullScreenIntent(showAlarm, true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
-        launch?.let { builder.setContentIntent(PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)) }
         if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         startForeground(7402, builder.build())
         if (wakeLock == null) {
@@ -159,6 +163,8 @@ class SleepAlarmService : Service() {
         wakeLock?.let { if (it.isHeld) it.release() }; wakeLock = null
         if (Build.VERSION.SDK_INT >= 26) focus?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) }
         stopForeground(STOP_FOREGROUND_REMOVE)
+        alarmEndListeners.forEach { it() }
+        alarmEndListeners.clear()
         super.onDestroy()
     }
 
@@ -168,6 +174,18 @@ class SleepAlarmService : Service() {
         @Volatile private var current: SleepAlarmService? = null
 
         fun clearRinging(context: android.content.Context) { File(context.filesDir, RINGING).delete() }
+
+        // The alarm screen and the service run on the same main thread.
+        internal fun watchForAlarmEnd(listener: () -> Unit): Boolean {
+            val service = current ?: return false
+            if (service.deadlines.isEmpty()) return false
+            service.alarmEndListeners.add(listener)
+            return true
+        }
+
+        internal fun unwatchForAlarmEnd(listener: () -> Unit) {
+            current?.alarmEndListeners?.remove(listener)
+        }
 
         fun stop(context: android.content.Context) {
             val service = current

@@ -10,13 +10,14 @@ import android.os.Bundle
 import android.provider.Settings
 import dev.kofler.timeparagon.reminders.Reminders
 
-/** Requests notification, exact-alarm and DND access in sequence, then re-arms. */
+/** Requests sleep alarm access in sequence, then re-arms. */
 class AlarmPermissionActivity : Activity() {
     private var notificationAsked = false
     private var channelAsked = false
     private var exactAsked = false
     private var dndAsked = false
     private var dndSettingsAsked = false
+    private var fullScreenAsked = false
     private var waiting = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -26,6 +27,7 @@ class AlarmPermissionActivity : Activity() {
         exactAsked = savedInstanceState?.getBoolean("exactAsked") ?: false
         dndAsked = savedInstanceState?.getBoolean("dndAsked") ?: false
         dndSettingsAsked = savedInstanceState?.getBoolean("dndSettingsAsked") ?: false
+        fullScreenAsked = savedInstanceState?.getBoolean("fullScreenAsked") ?: false
         waiting = savedInstanceState?.getBoolean("waiting") ?: false
         if (!waiting) advance()
     }
@@ -36,6 +38,7 @@ class AlarmPermissionActivity : Activity() {
         out.putBoolean("exactAsked", exactAsked)
         out.putBoolean("dndAsked", dndAsked)
         out.putBoolean("dndSettingsAsked", dndSettingsAsked)
+        out.putBoolean("fullScreenAsked", fullScreenAsked)
         out.putBoolean("waiting", waiting)
         super.onSaveInstanceState(out)
     }
@@ -76,6 +79,11 @@ class AlarmPermissionActivity : Activity() {
                 if (openSettings(Intent(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)) ||
                     openSettings(Intent(Settings.ACTION_SOUND_SETTINGS))) return
             }
+        }
+        if (Build.VERSION.SDK_INT >= 34 && !fullScreenAsked && !SleepAlarmAccess.fullScreenAllowed(this)) {
+            fullScreenAsked = true
+            if (openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                    .setData(Uri.parse("package:$packageName")))) return
         }
         Thread { runCatching { SleepAlarms.sync(applicationContext); Reminders.writeDeviceInfo(applicationContext) } }.start()
         finish()

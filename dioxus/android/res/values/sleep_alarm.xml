@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sleep_alarm_title">Sleep alarm</string>
+    <string name="sleep_alarm_dismiss">Dismiss alarm</string>
+
+    <style name="SleepAlarmTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#11111B</item>
+        <item name="android:statusBarColor">#11111B</item>
+        <item name="android:navigationBarColor">#11111B</item>
+    </style>
+</resources>

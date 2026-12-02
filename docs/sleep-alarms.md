@@ -35,12 +35,12 @@ it does not change other alarms or the system volume. **Test alarm** plays it
 for ten seconds. While any sleep alarm is ringing, that same button turns
 primary and reads **Stop ringing**; press it to silence the alarm. It follows
 what the phone reports, so it returns to **Test alarm** when a test ends by
-itself. The ringing notification has **Stop**, which silences all
-currently ringing sleep alarms and records the time you pressed it as that
-night's actual wake-up time, rounded down to the minute. **Stop ringing** in
-the alarm editor does the same for a real alarm. This works with the app closed and without
-a widget. The Stop timestamp is saved on the phone immediately; a background
-job applies it to the sleep record and syncs it when a connection is available.
+itself. **Dismiss alarm** on the full-screen alarm, **Stop** in the notification,
+and **Stop ringing** in the alarm editor all silence currently ringing sleep
+alarms and record the press as the night's actual wake-up time, rounded down to
+the minute. This works with the app closed and without a widget. The phone saves
+the timestamp immediately. A background job applies it to the sleep record and
+syncs it when a connection is available.
 Later alarms for that night are cancelled immediately. An existing actual
 wake-up time is preserved. If you did not press **Go to bed**, the scheduled
 bedtime is used and remains marked as estimated. Alarms stopped before the
@@ -79,7 +79,8 @@ Setup's **Notifications** page includes **Sleep alarm access**. Press **Allow
 sleep alarms** to grant notification access, **Modes access** and,
 where required, **Alarms & reminders** access. Adding or re-enabling an alarm automatically checks for
 missing access and opens Android's permission prompt or system settings as
-needed. Existing grants are retained. A ready status requires confirmed DND
+needed. The same flow offers full-screen alarm access on Android 14 or later
+when it is off. Existing grants are retained. A ready status requires confirmed DND
 access, an alarm-allowing policy, audible system alarm volume, notification
 access and exact-alarm access. These checks describe the current settings;
 they cannot predict a future mode with different restrictions. There is no
@@ -108,25 +109,18 @@ them. Android cannot deliver alarms with the phone powered off, after the app
 has been force-stopped until reopened, or when the required access is denied.
 See Android's [alarm scheduling documentation](https://developer.android.com/develop/background-work/services/alarms).
 
-## Can the alarm screen be customized?
+## Full-screen dismiss screen
 
-Yes. Android supports a full-screen notification intent pointing to a native
-Activity with our own layout: colors, background, wake-up information, and
-large Stop/Snooze controls. That activity can appear above the lock screen
-and turn the display on. This does not require permission to draw arbitrary
-overlays on other apps. When the device is unlocked, Android generally shows
-an expanded notification instead of taking over the screen. See
+A ringing sleep alarm can wake the display and show **Dismiss alarm** above the
+lock screen. The screen closes when the alarm stops or times out. When the
+phone is unlocked, Android normally shows a notification. Tap it to open the
+alarm screen, or use **Stop** directly. See Android's
 [time-sensitive notifications](https://developer.android.com/develop/ui/views/notifications/time-sensitive).
 
-A full-screen alarm UI would additionally declare `USE_FULL_SCREEN_INTENT`.
-On Android 14+, check `NotificationManager.canUseFullScreenIntent()` and offer
-`Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT` if it is disabled. Users
-control that access, and Google Play restricts automatic grants to eligible
-calling/alarm apps. Keep the notification's Stop action as the fallback.
-See [Android 14's full-screen intent restrictions](https://developer.android.com/about/versions/14/behavior-changes-14#secure-fsi-notifications).
-
-This implementation provides the ringing notification and Stop action; a
-custom full-screen activity and screen customization controls are not included.
+On Android 14 or later, use **Allow full-screen alarms** under **Settings → Sleep →
+Sleep Alarms** if access is off. The notification's **Stop** action works with
+full-screen access off. See
+[Android 14's full-screen intent restrictions](https://developer.android.com/about/versions/14/behavior-changes-14#secure-fsi-notifications).
 
 ## Verification
 
@@ -138,7 +132,11 @@ set `KOTLINC` to its executable. Build Android with `scripts/build-android.sh`.
 
 On a phone, verify grants and denials, pick a device tone and an audio file,
 set different volumes on two alarms, then schedule alarms with the app closed
-and screen locked. Also verify Stop, reboot restoration, revoked exact access,
+and screen locked. Verify that **Dismiss alarm** closes the screen and stops
+playback, and that notification **Stop** and the timeout close an open screen.
+On Android 14 or later, turn off full-screen access and verify the notification
+still shows **Stop**. While unlocked, tap the ringing notification to open the
+alarm screen. Also verify reboot restoration, revoked exact access,
 and finishing or editing a night before its pending alarm fires. Test with
 Do Not Disturb enabled, silent and vibrate ringer modes, and an active bedtime
 mode while the screen is locked and the app closed. With alarms disallowed

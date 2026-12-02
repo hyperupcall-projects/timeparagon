@@ -300,15 +300,21 @@ fn use_device_info() -> Signal<Option<crate::reminders::DeviceInfo>> {
 pub fn Permissions() -> Element {
 	let info = use_device_info();
 	let state = info().unwrap_or_default();
-	let ready = alarm_access_ready(&state);
+	let button = if !alarm_access_ready(&state) {
+		"Allow sleep alarms"
+	} else if state.alarm_full_screen_allowed == Some(false) {
+		"Allow full-screen alarms"
+	} else {
+		"Check alarm permissions"
+	};
 	rsx! {
 		p { class: "hint", "Allow notifications, Alarms & reminders, and Modes access so sleep alarms can ring with the app closed and the phone asleep. Modes access lets TimeParagon check and adjust Do Not Disturb so your alarms can ring through it. Keep Alarms allowed in every Do Not Disturb or bedtime mode you use." }
 		AlarmPermissionStatus { state }
-		button { class: "btn", r#type: "button", onclick: move |_| request_permission(),
-			if ready { "Check alarm permissions" } else { "Allow sleep alarms" }
-		}
+		button { class: "btn", r#type: "button", onclick: move |_| request_permission(), "{button}" }
 	}
 }
+
+const FULL_SCREEN_ACCESS_HINT: &str = "Allow full-screen alarms to see the dismiss screen when your phone is locked. You can still stop an alarm from its notification.";
 
 fn alarm_access_ready(state: &crate::reminders::DeviceInfo) -> bool {
 	state.notifications_enabled == Some(true)
@@ -353,6 +359,9 @@ fn AlarmPermissionStatus(state: crate::reminders::DeviceInfo) -> Element {
 		if ready { p { class: "setup-ok", role: "status", "Sleep alarm access is enabled. Test an alarm with your usual Do Not Disturb mode on." } }
 		for problem in access_problems(&state) {
 			p { key: "{problem}", class: "error-text", "{problem}" }
+		}
+		if state.alarm_full_screen_allowed == Some(false) {
+			p { class: "hint", "{FULL_SCREEN_ACCESS_HINT}" }
 		}
 	}
 }
@@ -439,7 +448,15 @@ fn AlarmSection(
 		.filter(|_| config().sleep_alarms.any_enabled());
 	rsx! {
 		AlarmHeading {}
-		if let Some(state) = access { AlarmAccessWarning { state } }
+		if let Some(state) = access {
+			if state.alarm_full_screen_allowed == Some(false) {
+				p { class: "hint", "{FULL_SCREEN_ACCESS_HINT}" }
+				div { class: "state-actions sleep-alarm-actions",
+					button { class: "btn", r#type: "button", onclick: move |_| request_permission(), "Allow full-screen alarms" }
+				}
+			}
+			AlarmAccessWarning { state }
+		}
 		if edited.is_none() {
 			if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
 		}
@@ -763,6 +780,11 @@ mod tests {
 		let mut blocked = ready.clone();
 		blocked.alarm_dnd_allowed = Some(false);
 		assert!(render(blocked).contains("Do Not Disturb is configured to silence alarms"));
+		let mut full_screen_denied = ready.clone();
+		full_screen_denied.alarm_full_screen_allowed = Some(false);
+		let html = render(full_screen_denied);
+		assert!(html.contains("Sleep alarm access is enabled"));
+		assert!(html.contains(FULL_SCREEN_ACCESS_HINT));
 		let mut muted = ready;
 		muted.alarm_volume_audible = Some(false);
 		assert!(render(muted).contains("alarm volume is zero"));
@@ -807,6 +829,12 @@ mod tests {
 		));
 		assert!(html.contains("Turn it up in Android’s sound settings"));
 		assert!(!html.contains("Check alarm access"));
+		let mut full_screen_denied = ready_device();
+		full_screen_denied.alarm_full_screen_allowed = Some(false);
+		let html = render(true, Some(full_screen_denied.clone()));
+		assert!(html.contains("Allow full-screen alarms</button>"));
+		assert!(!html.contains("Sleep alarms may not ring"));
+		assert!(!render(false, Some(full_screen_denied)).contains(FULL_SCREEN_ACCESS_HINT));
 		for quiet in [
 			render(false, Some(blocked)),
 			render(true, Some(ready_device())),

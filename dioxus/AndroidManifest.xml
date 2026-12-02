@@ -21,6 +21,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Sleep alarms need to allow the alarm audio stream during Do Not Disturb. -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
@@ -114,6 +115,10 @@
         </receiver>
         <service android:name="dev.kofler.timeparagon.sleepalarms.SleepAlarmService"
             android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <activity android:name="dev.kofler.timeparagon.sleepalarms.SleepAlarmActivity"
+            android:exported="false" android:excludeFromRecents="true"
+            android:launchMode="singleTask" android:taskAffinity="dev.kofler.timeparagon.sleepalarm"
+            android:theme="@style/SleepAlarmTheme" />
         <activity android:name="dev.kofler.timeparagon.sleepalarms.AlarmPermissionActivity"
             android:exported="false" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
