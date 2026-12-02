@@ -61,12 +61,16 @@ impl Scheme {
 				palettes::DARK_SURFACES,
 				Color::from_rgb8(0xA3, 0x9E, 0x95),
 			),
-			Self::LightHighContrast => {
-				palettes::high_contrast_extended(palette, palettes::LIGHT_HIGH_CONTRAST_SURFACES)
-			}
-			Self::DarkHighContrast => {
-				palettes::high_contrast_extended(palette, palettes::DARK_HIGH_CONTRAST_SURFACES)
-			}
+			Self::LightHighContrast => palettes::high_contrast_extended(
+				palette,
+				palettes::LIGHT_HIGH_CONTRAST_SURFACES,
+				Self::Light.extended().primary,
+			),
+			Self::DarkHighContrast => palettes::high_contrast_extended(
+				palette,
+				palettes::DARK_HIGH_CONTRAST_SURFACES,
+				Self::Dark.extended().primary,
+			),
 		}
 	}
 }
@@ -204,6 +208,26 @@ pub fn over(base: Color, overlay: Color) -> Color {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn high_contrast_keeps_the_everyday_primary() {
+		assert_eq!(
+			Scheme::LightHighContrast.palette().primary,
+			Scheme::Light.palette().primary
+		);
+		assert_eq!(
+			Scheme::LightHighContrast.extended().primary,
+			Scheme::Light.extended().primary
+		);
+		assert_eq!(
+			Scheme::DarkHighContrast.palette().primary,
+			Scheme::Dark.palette().primary
+		);
+		assert_eq!(
+			Scheme::DarkHighContrast.extended().primary,
+			Scheme::Dark.extended().primary
+		);
+	}
 
 	#[test]
 	fn only_the_dark_schemes_are_dark() {

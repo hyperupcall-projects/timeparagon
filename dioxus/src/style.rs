@@ -310,7 +310,15 @@ mod tests {
 		let css = scheme_variables(Scheme::LightHighContrast);
 		assert!(css.contains("--card:rgba(250, 250, 250, 1.00);"), "{css}");
 		assert!(css.contains("--edge:rgba(100, 100, 100, 1.00);"), "{css}");
-		assert!(css.contains("--accent:rgba(3, 73, 180, 1.00);"), "{css}");
+		let light = scheme_variables(Scheme::Light);
+		let accent = light
+			.split("--accent:")
+			.nth(1)
+			.unwrap()
+			.split(';')
+			.next()
+			.unwrap();
+		assert!(css.contains(&format!("--accent:{accent};")), "{css}");
 	}
 
 	#[test]

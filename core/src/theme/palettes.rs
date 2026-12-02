@@ -45,7 +45,7 @@ pub const DARK_SURFACES: [u32; 7] = [
 pub const LIGHT_HIGH_CONTRAST: Palette = Palette {
 	background: Color::WHITE,
 	text: Color::BLACK,
-	primary: rgb(0x0349B4),
+	primary: LIGHT.primary,
 	success: rgb(0x116329),
 	warning: rgb(0x744500),
 	danger: rgb(0xA40E26),
@@ -54,7 +54,7 @@ pub const LIGHT_HIGH_CONTRAST: Palette = Palette {
 pub const DARK_HIGH_CONTRAST: Palette = Palette {
 	background: rgb(0x0A0C10),
 	text: rgb(0xF0F3F6),
-	primary: rgb(0x71B7FF),
+	primary: DARK.primary,
 	success: rgb(0x26CD4D),
 	warning: rgb(0xF0B72F),
 	danger: rgb(0xFF6A69),
@@ -68,7 +68,11 @@ pub const DARK_HIGH_CONTRAST_SURFACES: [u32; 7] = [
 	0x010409, 0x171B21, 0x272B33, 0x343941, 0x7A828E, 0x9EA7B3, 0xBDC4CC,
 ];
 
-pub fn high_contrast_extended(palette: Palette, surfaces: [u32; 7]) -> Extended {
+pub fn high_contrast_extended(
+	palette: Palette,
+	surfaces: [u32; 7],
+	primary: palette::Primary,
+) -> Extended {
 	let mut extended = Extended::generate(palette);
 	let [weakest, weaker, weak, neutral, strong, stronger, strongest] =
 		surfaces.map(|hex| readable_pair(Pair::new(rgb(hex), palette.text)));
@@ -82,8 +86,6 @@ pub fn high_contrast_extended(palette: Palette, surfaces: [u32; 7]) -> Extended 
 		stronger,
 		strongest,
 	};
-	// The readout needs the same high contrast accent on either canvas.
-	extended.primary.strong = extended.primary.base;
 	// Secondary colors also carry labels and placeholders.
 	extended.secondary.base = Pair::new(
 		palette::mix(
@@ -105,9 +107,6 @@ pub fn high_contrast_extended(palette: Palette, surfaces: [u32; 7]) -> Extended 
 	);
 	// Preserve readable labels on selected, hover, and semantic button fills.
 	for pair in [
-		&mut extended.primary.base,
-		&mut extended.primary.weak,
-		&mut extended.primary.strong,
 		&mut extended.secondary.base,
 		&mut extended.secondary.weak,
 		&mut extended.secondary.strong,
@@ -123,6 +122,8 @@ pub fn high_contrast_extended(palette: Palette, surfaces: [u32; 7]) -> Extended 
 	] {
 		*pair = readable_pair(*pair);
 	}
+	// The accent stays the everyday theme's, including its softer and stronger steps.
+	extended.primary = primary;
 	extended
 }
 
