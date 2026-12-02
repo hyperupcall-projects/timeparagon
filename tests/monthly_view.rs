@@ -184,7 +184,7 @@ fn date_click_updates_day_panel_and_keeps_month_overlay_anchored() {
 			Size::new(400.0, 900.0),
 			timeparagon::ui::view(&state),
 		);
-		let month_button = format!("{} ▾", timeparagon::calendar::month_day_label(day));
+		let month_button = format!("{} ▾", timeparagon::calendar::weekday_month_day_label(day));
 		assert!(panel.find(month_button).is_ok());
 	}
 }

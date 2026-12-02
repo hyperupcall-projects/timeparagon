@@ -3202,6 +3202,11 @@ pub fn month_day_label(day: NaiveDate) -> String {
 	format!("{month}{period} {}", day.day())
 }
 
+/// A single day for calendar navigation, e.g. "Wed, Dec. 1".
+pub fn weekday_month_day_label(day: NaiveDate) -> String {
+	format!("{}, {}", weekday_short(day), month_day_label(day))
+}
+
 fn month_long(month: u32) -> &'static str {
 	match month {
 		1 => "January",

@@ -497,7 +497,7 @@ fn plan_day_shows_calendar_beside_each_task_list() -> Result<(), Error> {
 		ui.find("Actions")?;
 		ui.find(format!(
 			"{} ▾",
-			calendar::month_day_label(state.calendar.day)
+			calendar::weekday_month_day_label(state.calendar.day)
 		))?;
 	}
 	Ok(())

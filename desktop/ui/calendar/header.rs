@@ -33,7 +33,7 @@ pub(super) fn header<'a>(
 		(label, days.contains(&today))
 	} else {
 		(
-			calendar::month_day_label(state.calendar.day),
+			calendar::weekday_month_day_label(state.calendar.day),
 			state.calendar.day == today,
 		)
 	};

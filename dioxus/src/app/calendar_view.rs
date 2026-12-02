@@ -146,7 +146,7 @@ pub(super) fn DayHeader() -> Element {
 		div { class: "day-header {day_header_class}",
 			div { class: "day-controls",
 				{month_picker(
-					calendar::month_day_label(selected_day),
+					calendar::weekday_month_day_label(selected_day),
 					selected_day,
 					Vec::new(),
 					selected_day == today,
