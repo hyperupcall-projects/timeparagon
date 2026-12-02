@@ -59,7 +59,7 @@ pub fn Planner(
 	mut revision: Signal<u32>,
 	time_format: TimeFormat,
 	search: Search,
-	#[props(default)] header_actions: Option<Element>,
+	header_actions: Element,
 	on_day: EventHandler<NaiveDate>,
 	on_open: EventHandler<Event>,
 	on_block: EventHandler<Event>,
@@ -113,7 +113,6 @@ pub fn Planner(
 			});
 		}
 	});
-	let heading = calendar::month_heading(calendar::first_of_month(selected));
 	let (back_label, forward_label) = step_labels(period);
 	let raw_snapshot = use_memo(use_reactive!(|dates| loaded
 		.read()
@@ -171,15 +170,29 @@ pub fn Planner(
 	let notes_library = notes_read.as_deref().unwrap_or(&no_notes);
 	rsx! {
 		section { class: if full_month { "mobile-planner month-mode" } else { "mobile-planner" }, aria_label: "Planning calendar",
-			if full_month || agenda_mode {
-				div { class: "planner-toolbar",
-					button {
-						class: "planner-heading",
-						aria_label: if agenda_mode { "Jump to date" } else { "Show full month" },
-						onclick: move |_| { if agenda_mode { expanded.set(!expanded()); } else { view.set(PlanView::Month); } },
-						"{heading} ▾"
+			div { class: "day-header",
+				div { class: "day-controls planner-controls",
+					if full_month || agenda_mode {
+						button {
+							class: "btn planner-heading",
+							aria_label: if agenda_mode { "Jump to date" } else { "Show full month" },
+							aria_expanded: agenda_mode.then(|| expanded().to_string()),
+							onclick: move |_| { if agenda_mode { expanded.set(!expanded()); } else { view.set(PlanView::Month); } },
+							"{calendar::month_heading(selected)} ▾"
+						}
+					} else {
+						{crate::month_picker(
+							calendar::weekday_month_day_label(selected),
+							selected,
+							dates.clone(),
+							dates.contains(&today),
+							today,
+							settings.first_day_of_week,
+							month_open,
+							month_shown,
+							crate::Pick::Anchor(anchor),
+						)}
 					}
-					div { class: "spacer" }
 					div { class: "step-group", role: "group", aria_label: "Move through the calendar",
 						button { class: "btn step", aria_label: "{back_label}", title: "{back_label}",
 							onclick: move |_| anchor.set(step(period, anchor(), false)),
@@ -194,38 +207,8 @@ pub fn Planner(
 							{crate::step_icon(crate::Step::Forward)}
 						}
 					}
-				}
-			} else {
-				div { class: "day-header",
-					div { class: "day-controls multi-day-controls",
-						{crate::month_picker(
-							calendar::weekday_month_day_label(selected),
-							selected,
-							dates.clone(),
-							dates.contains(&today),
-							today,
-							settings.first_day_of_week,
-							month_open,
-							month_shown,
-							crate::Pick::Anchor(anchor),
-						)}
-						div { class: "step-group", role: "group", aria_label: "Move through the calendar",
-							button { class: "btn step", aria_label: "{back_label}", title: "{back_label}",
-								onclick: move |_| anchor.set(step(period, anchor(), false)),
-								{crate::step_icon(crate::Step::Back)}
-							}
-							button { class: "btn step", aria_label: "Today", title: "Today",
-								onclick: move |_| anchor.set(today),
-								{crate::step_icon(crate::Step::Today)}
-							}
-							button { class: "btn step", aria_label: "{forward_label}", title: "{forward_label}",
-								onclick: move |_| anchor.set(step(period, anchor(), true)),
-								{crate::step_icon(crate::Step::Forward)}
-							}
-						}
-						if let Some(actions) = header_actions {
-							{actions}
-						}
+					{header_actions}
+					if period == PlanView::MultiDay {
 						select {
 							class: "btn planner-days-select",
 							aria_label: "Days to show",
@@ -485,20 +468,14 @@ mod tests {
 		NaiveDate::from_ymd_opt(year, month, day).unwrap()
 	}
 
-	fn preview<const MODE: u8>() -> Element {
+	fn preview<const MODE: usize>() -> Element {
 		use_context_provider(crate::calendar_data::Loader::default);
 		let names = use_signal(timeparagon_core::habits::Library::default);
 		use_context_provider(|| crate::habits::EventNames(names));
 		let changes = use_signal(|| 0);
 		use_context_provider(|| crate::calendar_data::Changes(changes));
 		let day = date(2026, 11, 8);
-		let view = use_signal(|| {
-			if MODE == 0 {
-				PlanView::Month
-			} else {
-				PlanView::MultiDay
-			}
-		});
+		let view = use_signal(|| PlanView::ALL[MODE]);
 		let anchor = use_signal(move || day);
 		let revision = use_signal(|| 0);
 		let zoom = use_signal(|| 1.0f32);
@@ -506,6 +483,10 @@ mod tests {
 		rsx! { Planner {
 			config, zoom, settings: CalendarSettings::default(), view, anchor, today: day,
 			revision, time_format: TimeFormat::TwelveHour, search: Search::default(),
+			header_actions: rsx! {
+				button { class: "btn", "View" }
+				div { class: "month-anchor", button { class: "btn", "Actions" } }
+			},
 			on_day: |_| {}, on_open: |_| {}, on_block: |_| {},
 		} }
 	}
@@ -513,33 +494,47 @@ mod tests {
 	#[test]
 	fn calendar_controls_and_full_month_render_without_calendar_data() {
 		for (mode, app) in [
-			("month", preview::<0> as fn() -> Element),
-			("multi", preview::<1>),
+			("multi", preview::<0> as fn() -> Element),
+			("month", preview::<1>),
+			("schedule", preview::<2>),
 		] {
 			let mut dom = VirtualDom::new(app);
 			dom.rebuild_in_place();
 			let html = dioxus_ssr::render(&dom);
-			if mode == "month" {
+			let toolbar = html
+				.split_once("class=\"day-controls planner-controls\">")
+				.unwrap()
+				.1;
+			let actions = "</div><button class=\"btn\">View</button><div class=\"month-anchor\"><button class=\"btn\">Actions</button></div>";
+			assert!(toolbar.contains(actions), "{mode}: {toolbar}");
+			assert_eq!(html.matches("class=\"day-controls").count(), 1);
+			if mode == "multi" {
+				assert!(toolbar.contains("Sun, Nov 8"));
+				assert!(toolbar.contains("Previous day"));
+				assert!(toolbar.contains("Next day"));
+			} else {
+				assert!(html.contains("November 2026"));
 				assert!(html.contains("Previous month"));
 				assert!(html.contains("Next month"));
-				assert!(html.contains("Sunday, November 8, 2026"));
-			} else {
-				assert!(html.contains("Sun, Nov 8"));
-				assert!(html.contains("Previous day"));
-				assert!(html.contains("Next day"));
-				assert!(!html.contains("planner-weekdays"));
-				assert!(!html.contains("planner-dates"));
 			}
 			if mode == "month" {
+				assert!(html.contains("Sunday, November 8, 2026"));
 				assert!(html.contains("November 1, 2026"));
 				assert!(html.contains("November 30, 2026"));
 				assert!(!html.contains("Expand to month"));
 			} else {
+				assert!(!html.contains("planner-weekdays"));
+				assert!(!html.contains("planner-dates"));
+			}
+			if mode == "multi" {
 				assert!(html.contains("1 day"));
 				assert!(html.contains("2 days"));
 				assert!(html.contains("3 days"));
 				assert!(!html.contains("Expand month"));
 				assert!(!html.contains(">Month<"));
+			}
+			if mode == "schedule" {
+				assert!(html.contains("aria-label=\"Jump to date\""));
 			}
 			if let Ok(directory) = std::env::var("TIMEPARAGON_PLANNER_PREVIEW_DIR") {
 				let day = date(2026, 11, 8);

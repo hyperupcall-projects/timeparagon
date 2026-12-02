@@ -335,20 +335,7 @@ pub(super) fn DayScreen() -> Element {
 	let snapshot = snapshot_memo();
 	let time_format = config.read().appearance.time_format;
 	let range_page = (page() == Page::Plan).then(|| {
-		let is_multi_day = plan_view() == PlanView::MultiDay;
-		let header_actions = is_multi_day.then(|| {
-			rsx! {
-				HeaderActions {}
-			}
-		});
 		rsx! {
-			if !is_multi_day {
-				div { class: "day-header",
-					div { class: "day-controls",
-						HeaderActions {}
-					}
-				}
-			}
 			schedule::Planner {
 				config,
 				zoom: calendar_zoom,
@@ -359,7 +346,7 @@ pub(super) fn DayScreen() -> Element {
 				revision,
 				time_format,
 				search: search_state.read().clone(),
-				header_actions,
+				header_actions: rsx! { HeaderActions {} },
 				on_day: move |day| day_nav.go_to(day, day == day::today(&config.peek().calendar)),
 				on_block: move |event: Event| {
 					let day = day::event_day(&event, &config.peek().calendar);

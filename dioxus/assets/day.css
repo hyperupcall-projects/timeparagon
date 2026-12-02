@@ -4264,34 +4264,34 @@ textarea {
     border-top: 1px solid var(--edge);
 }
 
-.multi-day-controls > .btn,
-.multi-day-controls > .month-anchor > .btn,
-.multi-day-controls > .step-group > .btn {
+.planner-controls:has(> .planner-heading) {
+    flex-wrap: nowrap;
+}
+
+.planner-controls > .btn,
+.planner-controls > .month-anchor > .btn,
+.planner-controls > .step-group > .btn {
     height: 2em;
     min-height: 0;
     padding: 0 8px;
 }
 
-.multi-day-controls > .step-group > .btn.step {
+.planner-controls > .step-group > .btn.step {
     width: 2em;
     padding: 0;
 }
 
-.planner-toolbar, .planner-options {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 8px;
+.planner-controls > .planner-heading {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
-.planner-heading {
-    border: 0;
-    background: transparent;
-    padding: 6px 0;
-    font-size: 16px;
-    font-weight: 700;
-    cursor: pointer;
+
+.planner-controls:has(> .planner-heading) .actions-menu {
+    left: auto;
+    right: 0;
 }
+
 .planner-count { display: flex; gap: 2px; }
 .planner-count .nav-tab { min-height: 32px; padding: 4px 10px; }
 .planner-days-select { margin-left: auto; }
