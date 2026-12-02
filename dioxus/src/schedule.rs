@@ -48,17 +48,6 @@ fn step_labels(period: PlanView) -> (&'static str, &'static str) {
 	}
 }
 
-fn strip_dates(anchor: NaiveDate, expanded: bool, first: FirstDayOfWeek) -> Vec<NaiveDate> {
-	if expanded {
-		calendar::month_grid(anchor, first)
-	} else {
-		let start = first.week_start(anchor);
-		(0..7)
-			.map(|offset| start + Duration::days(offset))
-			.collect()
-	}
-}
-
 #[component]
 pub fn Planner(
 	config: Signal<Config>,
@@ -97,7 +86,7 @@ pub fn Planner(
 	let dates = schedule_dates(period, selected, days_count, settings.first_day_of_week);
 	let (loaded, disk_view) =
 		crate::calendar_data::use_calendar(dates.clone(), settings.clone(), revision, true);
-	// Keep Add and event sheets anchored to the date selected in the strip.
+	// Keep Add and event sheets on the planner's selected date.
 	use_effect(move || {
 		on_day.call(anchor());
 	});
@@ -124,11 +113,6 @@ pub fn Planner(
 			});
 		}
 	});
-	let strip = strip_dates(
-		selected,
-		expanded() || full_month || agenda_mode,
-		settings.first_day_of_week,
-	);
 	let heading = calendar::month_heading(calendar::first_of_month(selected));
 	let (back_label, forward_label) = step_labels(period);
 	let raw_snapshot = use_memo(use_reactive!(|dates| loaded
@@ -213,7 +197,7 @@ pub fn Planner(
 				}
 			} else {
 				div { class: "day-header",
-					div { class: "day-controls",
+					div { class: "day-controls multi-day-controls",
 						{crate::month_picker(
 							calendar::weekday_month_day_label(selected),
 							selected,
@@ -259,27 +243,25 @@ pub fn Planner(
 					}
 				}
 			}
-			if !agenda_mode || expanded() {
+			if full_month || (agenda_mode && expanded()) {
 			div { class: "planner-weekdays",
 				for weekday in settings.first_day_of_week.short_labels() {
 					span { key: "{weekday}", "{weekday}" }
 				}
 			}
 			div { class: if full_month { "planner-dates full-month" } else { "planner-dates" },
-				for date in strip {
+				for date in calendar::month_grid(selected, settings.first_day_of_week) {
 					{
 						let mut class = String::from("planner-date");
 						if date.month() != selected.month() { class.push_str(" outside"); }
 						if date == today { class.push_str(" today"); }
-						let in_range = !full_month && !agenda_mode && dates.contains(&date);
 						if date == selected { class.push_str(" selected"); }
-						else if in_range { class.push_str(" in-range"); }
 						let preview = month_rows.iter().find(|(day, _)| *day == date).map(|(_, preview)| preview);
 						rsx! {
 							button {
 								key: "{date}", class: "{class}",
 								aria_label: date.format("%A, %B %-d, %Y").to_string(),
-								aria_pressed: (date == selected || in_range).to_string(),
+								aria_pressed: (date == selected).to_string(),
 								aria_current: if date == today { "date" } else { "false" },
 								onclick: move |_| {
 									anchor.set(date);
@@ -540,12 +522,14 @@ mod tests {
 			if mode == "month" {
 				assert!(html.contains("Previous month"));
 				assert!(html.contains("Next month"));
+				assert!(html.contains("Sunday, November 8, 2026"));
 			} else {
 				assert!(html.contains("Sun, Nov 8"));
 				assert!(html.contains("Previous day"));
 				assert!(html.contains("Next day"));
+				assert!(!html.contains("planner-weekdays"));
+				assert!(!html.contains("planner-dates"));
 			}
-			assert!(html.contains("Sunday, November 8, 2026"));
 			if mode == "month" {
 				assert!(html.contains("November 1, 2026"));
 				assert!(html.contains("November 30, 2026"));
@@ -753,6 +737,9 @@ mod tests {
 			.skip(1)
 			.collect::<Vec<_>>();
 		assert_eq!(heads.len(), 3);
+		for (head, label) in heads.iter().zip(["Sun 8", "Mon 9", "Tue 10"]) {
+			assert!(head.contains(&format!("class=\"planner-day-title\">{label}</span>")));
+		}
 		for (head, expected, absent) in [
 			(
 				heads[0],
@@ -858,23 +845,6 @@ mod tests {
 		assert!(html.contains("Sleep (Day 2/2)"));
 		assert!(html.contains("schedule-row past"));
 		assert!(html.contains("22:00 – 06:00"));
-	}
-
-	#[test]
-	fn strip_keeps_selection_for_every_week_start() {
-		for first in FirstDayOfWeek::ALL {
-			for offset in 0..40 {
-				let selected = date(2026, 10, 25) + Duration::days(offset);
-				let week = strip_dates(selected, false, first);
-				let month = strip_dates(selected, true, first);
-				assert_eq!(week.len(), 7);
-				assert_eq!(week[0], first.week_start(selected));
-				assert!(week.contains(&selected));
-				assert!(month.contains(&selected));
-				assert_eq!(month.len() % 7, 0);
-				assert!(week.iter().all(|day| month.contains(day)));
-			}
-		}
 	}
 
 	#[test]
