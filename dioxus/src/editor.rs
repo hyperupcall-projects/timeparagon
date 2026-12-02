@@ -2579,8 +2579,7 @@ fn LocationField(
 			return;
 		}
 		let Some(key) = search_places_settings.key() else {
-			on_error
-				.call("Add a Mapbox access token in the desktop app's Settings first.".to_owned());
+			on_error.call("Add a Mapbox access token in Settings first.".to_owned());
 			return;
 		};
 		let proximity = search_places_settings.proximity();

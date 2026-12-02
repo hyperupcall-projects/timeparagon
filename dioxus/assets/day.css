@@ -1625,6 +1625,18 @@ textarea {
     margin: 4px 0 0;
 }
 
+/* Home in Travel settings: the address, the search, and its results. */
+.travel-home {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+}
+
+.settings-section .editor-wide {
+    white-space: normal;
+}
+
 /* A group inside a section, such as one AI input's provider and model. */
 .settings-section .settings-subheading {
     margin: 6px 0 0;

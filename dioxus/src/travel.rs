@@ -9,13 +9,15 @@ use chrono::NaiveDate;
 use dioxus::prelude::*;
 use timeparagon_core::calendar::{self, Snapshot};
 use timeparagon_core::config::{self as saved_config, Config};
-use timeparagon_core::places::{self, Leg, Place, PlaceSettings, Route, SavedRoute, TravelMode};
+use timeparagon_core::places::{
+	self, Found, Leg, MapApp, Place, PlaceSettings, Route, SavedRoute, TravelMode,
+};
 
 use crate::day;
 use crate::editor::worker;
 
 /// What is shown when a trip needs Mapbox and there is no token to ask with.
-const NO_KEY: &str = "Add a Mapbox access token in the desktop app's Settings first.";
+const NO_KEY: &str = "Add a Mapbox access token in Settings first.";
 
 /// The trips the sheet lists.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -363,7 +365,7 @@ pub fn TravelSheet(
 						}
 						if travel.places.is_empty() {
 							p { class: "empty-note",
-								"No locations yet. Add one to a task, or choose Home in the desktop app's Settings."
+								"No locations yet. Add one to a task, or choose Home in Settings."
 							}
 						}
 					}
@@ -934,27 +936,453 @@ mod tests {
 		assert!(html.contains("This trip is no longer available"));
 		assert!(!html.contains("→ "));
 	}
+
+	#[derive(Clone, PartialEq, Props)]
+	struct SettingsPreviewProps {
+		config: Config,
+	}
+
+	#[allow(non_snake_case)]
+	fn SettingsPreview(props: SettingsPreviewProps) -> Element {
+		let config = use_signal(|| props.config.clone());
+		rsx! { TravelSettings { config } }
+	}
+
+	fn render_settings(config: Config) -> String {
+		let mut dom = VirtualDom::new_with_props(SettingsPreview, SettingsPreviewProps { config });
+		dom.rebuild_in_place();
+		dioxus_ssr::render(&dom)
+	}
+
+	fn select<'a>(html: &'a str, id: &str) -> &'a str {
+		html.split_once(&format!("id=\"{id}\""))
+			.unwrap()
+			.1
+			.split_once("</select>")
+			.unwrap()
+			.0
+	}
+
+	#[test]
+	fn settings_offer_the_desktop_travel_choices_and_save_themselves() {
+		let mut config = Config::default();
+		config.travel.api_key = "pk.test".into();
+		config.travel.default_mode = TravelMode::Bike;
+		config.travel.map_app = MapApp::GoogleMaps;
+		let html = render_settings(config);
+		for text in [
+			"Mapbox access token",
+			"Usual travel method",
+			"Open in Maps uses",
+			"Home",
+			"Search for your home address",
+			"travel starts and ends at Home",
+		] {
+			assert!(html.contains(text), "{text} is missing from {html}");
+		}
+		assert!(
+			!html.contains("Save travel settings"),
+			"travel settings still have their own save button: {html}"
+		);
+		assert!(
+			!html.contains("type=\"submit\""),
+			"nothing is waiting on a submit: {html}"
+		);
+		assert!(select(&html, "travel-default-mode").contains("value=\"Bike\" selected"));
+		assert!(select(&html, "travel-map-app").contains("value=\"Google Maps\" selected"));
+		assert_eq!(
+			select(&html, "travel-default-mode")
+				.matches("<option")
+				.count(),
+			3
+		);
+		assert_eq!(
+			select(&html, "travel-map-app").matches("<option").count(),
+			2
+		);
+	}
+
+	#[test]
+	fn settings_show_the_saved_home_and_can_change_or_clear_it() {
+		let html = render_settings(config());
+		assert!(html.contains("12 Elm St"), "{html}");
+		assert!(html.contains(">Change</button>"), "{html}");
+		assert!(html.contains(">Clear</button>"), "{html}");
+		assert!(!html.contains("Search for your home address"), "{html}");
+	}
 }
 
-/// Travel's shared API token can also be changed directly on the phone.
+/// Writes one travel setting and shows the saved config, or the reason it failed.
+fn persist(
+	mut config: Signal<Config>,
+	mut error: Signal<Option<String>>,
+	result: Result<(), impl std::fmt::Display>,
+	what: &str,
+) -> bool {
+	match result {
+		Ok(()) => {
+			config.set(day::load_config());
+			error.set(None);
+			true
+		}
+		Err(message) => {
+			error.set(Some(format!("Could not save {what}: {message}")));
+			false
+		}
+	}
+}
+
+/// The same dropdown the other phone settings use, saved as soon as it changes.
+fn setting_select<T: Copy + std::fmt::Display + PartialEq + 'static>(
+	id: &'static str,
+	label: &'static str,
+	options: impl IntoIterator<Item = T>,
+	selected: T,
+	mut on_select: impl FnMut(T) + 'static,
+) -> Element {
+	let options: Vec<T> = options.into_iter().collect();
+	let choices = options.clone();
+	let current = selected.to_string();
+	rsx! {
+		div { class: "settings-field",
+			label { r#for: id, "{label}" }
+			select {
+				id,
+				class: "client-input",
+				value: "{current}",
+				onchange: move |event: FormEvent| {
+					if let Some(choice) = choices
+						.iter()
+						.find(|choice| choice.to_string() == event.value())
+					{
+						on_select(*choice);
+					}
+				},
+				for choice in options {
+					option {
+						key: "{choice}",
+						value: "{choice}",
+						selected: choice.to_string() == current,
+						"{choice}"
+					}
+				}
+			}
+		}
+	}
+}
+
+fn reset_home_search(
+	mut search_id: Signal<u64>,
+	mut open: Signal<bool>,
+	mut query: Signal<String>,
+	mut results: Signal<Vec<Found>>,
+	mut searched: Signal<bool>,
+	mut searching: Signal<bool>,
+	mut recents: Signal<bool>,
+) {
+	// A search already sent must not fill the field after it has been closed.
+	search_id.set(search_id() + 1);
+	open.set(false);
+	query.set(String::new());
+	results.set(Vec::new());
+	searched.set(false);
+	searching.set(false);
+	recents.set(false);
+}
+
+/// Where the day's travel starts and ends. Search Mapbox, or pick a place
+/// already saved, and the choice is kept at once.
+#[component]
+fn HomeField(mut config: Signal<Config>, mut error: Signal<Option<String>>) -> Element {
+	let mut open = use_signal(|| false);
+	let mut query = use_signal(String::new);
+	let mut searching = use_signal(|| false);
+	let mut results = use_signal(Vec::<Found>::new);
+	let mut searched = use_signal(|| false);
+	let mut recents = use_signal(|| false);
+	let mut search_id = use_signal(|| 0u64);
+
+	let mut search = move |_| {
+		let term = query().trim().to_owned();
+		if term.is_empty() || searching() {
+			return;
+		}
+		let travel = config.peek().travel.clone();
+		let Some(key) = travel.key() else {
+			error.set(Some(NO_KEY.to_owned()));
+			return;
+		};
+		let proximity = travel.proximity();
+		let id = search_id() + 1;
+		search_id.set(id);
+		searching.set(true);
+		searched.set(false);
+		error.set(None);
+		spawn(async move {
+			let result = worker(move || places::search_places(&key, &term, proximity)).await;
+			if search_id() != id {
+				return;
+			}
+			searching.set(false);
+			searched.set(true);
+			match result {
+				Ok(found) => results.set(found),
+				Err(message) => {
+					results.set(Vec::new());
+					error.set(Some(message));
+				}
+			}
+		});
+	};
+
+	let travel = config.read().travel.clone();
+	let home = travel.home.and_then(|id| travel.place(id)).cloned();
+	let saved: Vec<Place> = places::saved_matches(&travel.places, &query())
+		.into_iter()
+		.cloned()
+		.collect();
+	let no_places = travel.places.is_empty();
+	let has_key = travel.key().is_some();
+
+	rsx! {
+		div { class: "travel-home",
+			label { r#for: "travel-home", "Home" }
+			p { class: "hint",
+				"Your day’s travel starts and ends at Home. Place searches favor results near this address."
+			}
+			if open() {
+				form {
+					class: "editor-row",
+					onsubmit: move |event| {
+						event.prevent_default();
+						if recents() {
+							let places = config.peek().travel.places.clone();
+							let term = query.peek().clone();
+							if let Some(place) = places::saved_matches(&places, &term).first() {
+								let id = place.id;
+								if persist(config, error, saved_config::save_home(Some(id)), "Home") {
+									reset_home_search(search_id, open, query, results, searched, searching, recents);
+								}
+							}
+						} else {
+							search(());
+						}
+					},
+					input {
+						id: "travel-home",
+						class: "client-input",
+						r#type: "search",
+						placeholder: if recents() { "Search saved places" } else { "Search for a place" },
+						autocomplete: "off",
+						autocapitalize: "off",
+						spellcheck: "false",
+						value: "{query}",
+						oninput: move |event| query.set(event.value()),
+					}
+					if !recents() {
+						button {
+							class: "btn primary",
+							r#type: "submit",
+							disabled: searching() || query().trim().is_empty(),
+							if searching() { "Searching…" } else { "Search" }
+						}
+					}
+				}
+				div { class: "travel-actions",
+					button {
+						class: if recents() { "btn primary" } else { "btn" },
+						r#type: "button",
+						onclick: move |_| recents.set(!recents()),
+						if recents() { "Search Mapbox" } else { "Search recents" }
+					}
+				}
+				if recents() {
+					if saved.is_empty() {
+						p { class: "empty-note",
+							if no_places {
+								"No saved places yet. Places you choose are saved here."
+							} else {
+								"No saved places match"
+							}
+						}
+					}
+					for place in saved {
+						{
+							let chosen = place.clone();
+							rsx! {
+								button {
+									key: "{place.id}",
+									class: "editor-item editor-pick",
+									r#type: "button",
+									onclick: move |_| {
+										if persist(
+											config,
+											error,
+											saved_config::save_home(Some(chosen.id)),
+											"Home",
+										) {
+											reset_home_search(
+												search_id, open, query, results, searched, searching,
+												recents,
+											);
+										}
+									},
+									span { class: "editor-item-name",
+										"{place.name}"
+										if !place.address.is_empty() && place.address != place.name {
+											span { class: "hint editor-item-sub", "{place.address}" }
+										}
+									}
+								}
+							}
+						}
+					}
+				} else {
+					if !has_key {
+						p { class: "hint", "{NO_KEY}" }
+					} else if searched() && results().is_empty() {
+						p { class: "empty-note", "No places found" }
+					}
+					for found in results() {
+						{
+							let chosen = found.clone();
+							rsx! {
+								button {
+									key: "{found.place_id}",
+									class: "editor-item editor-pick",
+									r#type: "button",
+									onclick: move |_| {
+										match day::save_found_place(&chosen) {
+											Ok(place) => {
+												if persist(
+													config,
+													error,
+													saved_config::save_home(Some(place.id)),
+													"Home",
+												) {
+													reset_home_search(
+														search_id, open, query, results, searched,
+														searching, recents,
+													);
+												}
+											}
+											Err(message) => error.set(Some(message)),
+										}
+									},
+									span { class: "editor-item-name",
+										"{found.name}"
+										span { class: "hint editor-item-sub", "{found.address}" }
+									}
+								}
+							}
+						}
+					}
+				}
+				button {
+					class: "btn",
+					r#type: "button",
+					onclick: move |_| {
+						reset_home_search(search_id, open, query, results, searched, searching, recents);
+					},
+					"Cancel"
+				}
+			} else if let Some(place) = home {
+				p { class: "travel-name", "{place.name}" }
+				if !place.address.is_empty() && place.address != place.name {
+					p { class: "hint", "{place.address}" }
+				}
+				div { class: "travel-actions",
+					button {
+						id: "travel-home",
+						class: "btn",
+						r#type: "button",
+						onclick: move |_| open.set(true),
+						"Change"
+					}
+					button {
+						class: "btn",
+						r#type: "button",
+						onclick: move |_| {
+							persist(config, error, saved_config::save_home(None), "Home");
+						},
+						"Clear"
+					}
+				}
+			} else {
+				button {
+					id: "travel-home",
+					class: "btn editor-wide",
+					r#type: "button",
+					onclick: move |_| open.set(true),
+					"Search for your home address"
+				}
+			}
+		}
+	}
+}
+
+/// Travel settings, matching the desktop section and saved as they change.
 #[component]
 pub fn TravelSettings(mut config: Signal<Config>) -> Element {
 	let mut token = use_signal(|| config.peek().travel.api_key.clone());
-	let mut error = use_signal(|| None::<String>);
+	let error = use_signal(|| None::<String>);
+	let mode = config.read().travel.default_mode;
+	let map = config.read().travel.map_app;
 	rsx! {
 		h3 { class: "settings-heading", "Travel" }
-		form { class: "client-form settings-form", onsubmit: move |event| {
-			event.prevent_default();
-			match saved_config::save_mapbox_token(&token()) {
-				Ok(()) => { config.set(day::load_config()); error.set(None); }
-				Err(message) => error.set(Some(message.to_string())),
-			}
-		},
+		div { class: "settings-field",
 			label { r#for: "travel-api-token", "Mapbox access token" }
-			input { id: "travel-api-token", class: "client-input", r#type: "password", autocomplete: "off", value: "{token}", oninput: move |event| token.set(event.value()) }
-			p { class: "hint", "Used for places and travel times. Saved places and connections are in More → Travel." }
-			if let Some(message) = error() { p { class: "error-text", role: "alert", "{message}" } }
-			button { class: "btn", r#type: "submit", disabled: token() == config.read().travel.api_key, "Save travel settings" }
+			input {
+				id: "travel-api-token",
+				class: "client-input",
+				r#type: "password",
+				autocomplete: "off",
+				autocapitalize: "off",
+				spellcheck: "false",
+				value: "{token}",
+				oninput: move |event| {
+					let value = event.value();
+					token.set(value.clone());
+					if value.trim() == config.peek().travel.api_key {
+						return;
+					}
+					persist(config, error, saved_config::save_mapbox_token(&value), "the Mapbox access token");
+				},
+			}
+		}
+		p { class: "hint",
+			"Create a public access token from your Mapbox account. It is used to search for places and to calculate trip durations. Saved places and connections are in More → Travel."
+		}
+		{
+			setting_select(
+				"travel-default-mode",
+				"Usual travel method",
+				TravelMode::ALL,
+				mode,
+				move |mode| {
+					persist(
+						config,
+						error,
+						saved_config::save_default_travel_mode(mode),
+						"the travel method",
+					);
+				},
+			)
+		}
+		{
+			setting_select(
+				"travel-map-app",
+				"Open in Maps uses",
+				MapApp::ALL,
+				map,
+				move |app| {
+					persist(config, error, saved_config::save_map_app(app), "the map");
+				},
+			)
+		}
+		HomeField { config, error }
+		if let Some(message) = error() {
+			p { class: "error-text", role: "alert", "{message}" }
 		}
 	}
 }

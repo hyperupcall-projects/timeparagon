@@ -660,6 +660,28 @@ mod tests {
 			"{sleep_section}"
 		);
 		assert!(!sleep_section.contains("class=\"hint\""), "{sleep_section}");
+		let travel_section = &html
+			[html.find("aria-label=\"Travel\"").unwrap()..html.find("aria-label=\"AI\"").unwrap()];
+		for text in [
+			"Usual travel method",
+			"Open in Maps uses",
+			"Home",
+			"Search for your home address",
+			"Walk",
+			"Bike",
+			"Car",
+			"OpenStreetMap",
+			"Google Maps",
+		] {
+			assert!(
+				travel_section.contains(text),
+				"{text} missing from {travel_section}"
+			);
+		}
+		assert!(
+			!travel_section.contains("Save travel settings"),
+			"{travel_section}"
+		);
 		for (id, count) in [
 			("settings-time-format", 3),
 			("settings-first-day", 3),

@@ -1496,6 +1496,33 @@ pub fn save_mapbox_token(token: &str) -> io::Result<()> {
 	})
 }
 
+/// Stores the travel method used until a trip chooses its own.
+pub fn save_default_travel_mode(mode: crate::places::TravelMode) -> io::Result<()> {
+	save_default_travel_mode_at(&database()?, mode)
+}
+
+fn save_default_travel_mode_at(database: &Path, mode: crate::places::TravelMode) -> io::Result<()> {
+	update_at(database, |config| config.travel.default_mode = mode)
+}
+
+/// Stores which map "Open in Maps" opens a trip on.
+pub fn save_map_app(app: crate::places::MapApp) -> io::Result<()> {
+	save_map_app_at(&database()?, app)
+}
+
+fn save_map_app_at(database: &Path, app: crate::places::MapApp) -> io::Result<()> {
+	update_at(database, |config| config.travel.map_app = app)
+}
+
+/// Points Home at a saved place, or clears it. The place itself stays saved.
+pub fn save_home(place: Option<u64>) -> io::Result<()> {
+	save_home_at(&database()?, place)
+}
+
+fn save_home_at(database: &Path, place: Option<u64>) -> io::Result<()> {
+	update_at(database, |config| config.travel.home = place)
+}
+
 /// Saves which sources are switched off.
 pub fn save_calendar_visibility(settings: &CalendarSettings) -> io::Result<()> {
 	save_calendar_visibility_at(&database()?, settings)
@@ -2258,6 +2285,51 @@ mod tests {
 		assert_eq!(place.address, "1 Main St");
 		assert_eq!(place.place_id, "mapbox-1");
 		assert_eq!((place.lat, place.lng), (1.5, 2.5));
+	}
+
+	#[test]
+	fn travel_choices_and_home_save_without_touching_other_settings() {
+		use crate::places::{Found, MapApp, TravelMode};
+
+		let (_directory, path) = database();
+		crate::settings::update(&path, |config: &mut serde_json::Value| {
+			*config = serde_json::json!({
+				"appearance": {"theme": "Dark"},
+				"calendar": {"client_id": "keep-client"}
+			});
+		})
+		.unwrap();
+
+		let found = Found {
+			place_id: "mapbox-home".into(),
+			name: "Apartment".into(),
+			address: "9 Oak St".into(),
+			lat: 3.0,
+			lng: 4.0,
+		};
+		let id = save_found_place_at(&path, &found).unwrap();
+		save_default_travel_mode_at(&path, TravelMode::Car).unwrap();
+		save_map_app_at(&path, MapApp::GoogleMaps).unwrap();
+		save_home_at(&path, Some(id)).unwrap();
+
+		let saved = Config::load_from(&path);
+		assert_eq!(saved.travel.default_mode, TravelMode::Car);
+		assert_eq!(saved.travel.map_app, MapApp::GoogleMaps);
+		assert_eq!(saved.travel.home, Some(id));
+		assert_eq!(saved.travel.place(id).unwrap().address, "9 Oak St");
+		assert_eq!(saved.calendar.client_id, "keep-client");
+
+		save_home_at(&path, None).unwrap();
+		let cleared = Config::load_from(&path);
+		assert_eq!(cleared.travel.home, None);
+		assert_eq!(cleared.travel.default_mode, TravelMode::Car);
+		assert_eq!(cleared.travel.map_app, MapApp::GoogleMaps);
+		assert_eq!(cleared.travel.place(id).unwrap().name, "Apartment");
+
+		let all = crate::settings::load::<serde_json::Value>(&path, |_| {})
+			.unwrap()
+			.value;
+		assert_eq!(all["appearance"]["theme"], "Dark");
 	}
 
 	#[test]
