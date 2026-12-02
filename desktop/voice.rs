@@ -69,8 +69,9 @@ pub enum Action {
 	OpenRouterModel(InputSection, String),
 	ImageUrl(String),
 	ImageModel(String),
+	ExtractionUrl(String),
+	ExtractionModel(String),
 	OpenRouterToken(Token),
-	SaveOpenRouterToken,
 }
 #[derive(Default)]
 pub struct Session {
@@ -183,26 +184,27 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			return Task::none();
 		}
 		Action::OpenRouterToken(token) => {
-			state.inbox.voice.openrouter_token = token;
-			state.inbox.voice.token_status = None;
-			return Task::none();
-		}
-		Action::SaveOpenRouterToken => {
-			let token = state.inbox.voice.openrouter_token.0.trim();
+			let token = token.0.trim().to_string();
+			if state.inbox.voice.openrouter_token.0 == token {
+				return Task::none();
+			}
 			let result = crate::secrets::path()
 				.ok_or_else(|| std::io::Error::other("No secrets directory"))
 				.and_then(|path| {
 					if token.is_empty() {
 						crate::secrets::remove(&path, crate::secrets::keys::OPENROUTER_TOKEN)
 					} else {
-						crate::secrets::write(&path, crate::secrets::keys::OPENROUTER_TOKEN, token)
+						crate::secrets::write(&path, crate::secrets::keys::OPENROUTER_TOKEN, &token)
 					}
 				});
-			state.inbox.voice.token_status = Some(match result {
+			state.inbox.voice.token_status = Some(match &result {
 				Ok(()) if token.is_empty() => "Token removed",
 				Ok(()) => "Token saved",
 				Err(_) => "Could not save token. Check the private secrets file and try again.",
 			});
+			if result.is_ok() {
+				state.inbox.voice.openrouter_token = Token(token);
+			}
 			return Task::none();
 		}
 		Action::OpenRouterModel(section, model) => match section {
@@ -212,6 +214,8 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		},
 		Action::ImageUrl(url) => state.config.voice.image_ollama_url = url,
 		Action::ImageModel(model) => state.config.voice.image_ollama_model = model,
+		Action::ExtractionUrl(url) => state.config.voice.extraction_ollama_url = url,
+		Action::ExtractionModel(model) => state.config.voice.extraction_ollama_model = model,
 		Action::Binary(v) => state.config.voice.binary = v,
 		Action::WhisperModel(v) => state.config.voice.whisper_model = v,
 		Action::WhisperUrl(v) => state.config.voice.whisper_url = v,
@@ -709,10 +713,7 @@ fn provider_tabs<'a>(
 	size: f32,
 ) -> iced::Element<'a, Message> {
 	use iced::widget::{button, row, text};
-	let providers: &[Provider] = match section {
-		InputSection::Voice => &[Provider::Whisper, Provider::Ollama, Provider::OpenRouter],
-		_ => &[Provider::Ollama, Provider::OpenRouter],
-	};
+	let providers = providers_for(section);
 	row(providers.iter().map(|&provider| {
 		let label = match provider {
 			Provider::Whisper => "whisper.cpp",
@@ -733,6 +734,51 @@ fn provider_tabs<'a>(
 	.into()
 }
 
+fn providers_for(section: InputSection) -> &'static [Provider] {
+	match section {
+		InputSection::Voice => &[Provider::OpenRouter, Provider::Ollama, Provider::Whisper],
+		InputSection::Image | InputSection::Extraction => &[Provider::OpenRouter, Provider::Ollama],
+	}
+}
+
+/// API token and model for one OpenRouter tab. Every tab edits the same token.
+fn openrouter_fields<'a>(
+	section: InputSection,
+	model: &'a str,
+	token: &'a str,
+	token_status: Option<&'static str>,
+	size: f32,
+	spacing: f32,
+) -> iced::Element<'a, Message> {
+	use crate::ui::controls::{text_input, with_info};
+	use iced::Fill;
+	use iced::widget::{column, text};
+	let label = |value| text(value).size(size);
+	let mut fields = column![
+		with_info(
+			label("API token").width(Fill),
+			"Stored privately on this device as you type or paste. Clear the field to remove it. The same token is used for voice, image, and text extraction.",
+			size,
+		),
+		text_input("OpenRouter API token", token)
+			.size(size)
+			.secure(true)
+			.on_input(|value| msg(Action::OpenRouterToken(Token(value)))),
+	]
+	.spacing(spacing);
+	if let Some(status) = token_status {
+		fields = fields.push(label(status).style(text::secondary));
+	}
+	fields
+		.push(label("Model ID"))
+		.push(
+			text_input("provider/model", model)
+				.size(size)
+				.on_input(move |value| msg(Action::OpenRouterModel(section, value))),
+		)
+		.into()
+}
+
 /// The AI section of the settings page, sized and spaced like its other
 /// sections: label-sized text and inputs, and bold subsection titles.
 pub fn settings<'a>(
@@ -748,24 +794,16 @@ pub fn settings<'a>(
 	let heading = |label| crate::ui::settings::subsection_title(label, metrics);
 	let label = |label| text(label).size(size);
 	let input = |placeholder: &str, value: &str| text_input(placeholder, value).size(size);
-	let mut token = column![
-		heading("OpenRouter"),
-		with_info(
-			label("API token").width(Fill),
-			"Stored privately on this device. Clear and save to remove.",
+	let openrouter = |section, model: &'a str| {
+		openrouter_fields(
+			section,
+			model,
+			&voice.openrouter_token.0,
+			voice.token_status,
 			size,
-		),
-		input("OpenRouter API token", &voice.openrouter_token.0)
-			.secure(true)
-			.on_input(|s| msg(Action::OpenRouterToken(Token(s))))
-			.on_submit(msg(Action::SaveOpenRouterToken)),
-		crate::ui::controls::action_button(label("Save token"))
-			.on_press(msg(Action::SaveOpenRouterToken)),
-	]
-	.spacing(metrics.spacing);
-	if let Some(status) = voice.token_status {
-		token = token.push(label(status).style(text::secondary));
-	}
+			metrics.spacing,
+		)
+	};
 	let voice_heading: iced::Element<'a, Message> = if voice.voice_tab == Provider::Whisper {
 		with_info(
 			heading("Voice input").width(Fill),
@@ -809,12 +847,23 @@ pub fn settings<'a>(
 					.into(),
 			]);
 		}
-		Provider::Ollama => {}
+		Provider::Ollama => {
+			voice_fields = voice_fields.extend([
+				label("Ollama server").into(),
+				input("http://localhost:11434", &settings.ollama_url)
+					.on_input(|s| msg(Action::Url(s)))
+					.into(),
+				label("Ollama extraction model").into(),
+				input("", &settings.model)
+					.on_input(|s| msg(Action::Model(s)))
+					.into(),
+			]);
+		}
 		Provider::OpenRouter => {
-			voice_fields = voice_fields.push(label("Model ID")).push(
-				input("provider/model", &settings.voice_openrouter_model)
-					.on_input(|s| msg(Action::OpenRouterModel(InputSection::Voice, s))),
-			);
+			voice_fields = voice_fields.push(openrouter(
+				InputSection::Voice,
+				&settings.voice_openrouter_model,
+			));
 		}
 	}
 	if let Some(error) = &voice.error {
@@ -831,10 +880,10 @@ pub fn settings<'a>(
 	]
 	.spacing(metrics.spacing);
 	if image_tab == Provider::OpenRouter {
-		image = image.push(label("Model ID")).push(
-			input("provider/model", &settings.image_openrouter_model)
-				.on_input(|s| msg(Action::OpenRouterModel(InputSection::Image, s))),
-		);
+		image = image.push(openrouter(
+			InputSection::Image,
+			&settings.image_openrouter_model,
+		));
 	} else {
 		image = image.extend([
 			label("Ollama server").into(),
@@ -855,30 +904,30 @@ pub fn settings<'a>(
 	let mut extraction = column![
 		with_info(
 			heading("Text extraction").width(Fill),
-			"Reads events from typed or pasted text. Voice input always uses the Ollama extraction model.",
+			"Reads events from typed or pasted text.",
 			size,
 		),
 		provider_tabs(InputSection::Extraction, extraction_tab, size)
 	]
 	.spacing(metrics.spacing);
 	if extraction_tab == Provider::OpenRouter {
-		extraction = extraction.push(label("Model ID")).push(
-			input("provider/model", &settings.extraction_openrouter_model)
-				.on_input(|s| msg(Action::OpenRouterModel(InputSection::Extraction, s))),
-		);
+		extraction = extraction.push(openrouter(
+			InputSection::Extraction,
+			&settings.extraction_openrouter_model,
+		));
 	} else {
 		extraction = extraction.extend([
 			label("Ollama server").into(),
-			input("http://localhost:11434", &settings.ollama_url)
-				.on_input(|s| msg(Action::Url(s)))
+			input("http://localhost:11434", &settings.extraction_ollama_url)
+				.on_input(|s| msg(Action::ExtractionUrl(s)))
 				.into(),
 			label("Ollama extraction model").into(),
-			input("", &settings.model)
-				.on_input(|s| msg(Action::Model(s)))
+			input("", &settings.extraction_ollama_model)
+				.on_input(|s| msg(Action::ExtractionModel(s)))
 				.into(),
 		]);
 	}
-	column![token, voice_fields, image, extraction]
+	column![voice_fields, image, extraction]
 		.spacing(metrics.spacing * 2.0)
 		.into()
 }
@@ -942,14 +991,33 @@ model = "granite"
 		assert_eq!(settings.whisper_model, "/models/speech.bin");
 		assert_eq!(settings.ollama_url, "http://localhost:11434");
 		assert_eq!(settings.model, "granite");
+		assert!(settings.extraction_ollama_model.is_empty());
 		settings.voice_openrouter_model = "voice/model".into();
 		settings.image_openrouter_model = "image/model".into();
 		settings.extraction_openrouter_model = "text/model".into();
 		settings.image_ollama_url = "http://image-server:11434".into();
 		settings.image_ollama_model = "vision".into();
+		settings.extraction_ollama_url = "http://text-server:11434".into();
+		settings.extraction_ollama_model = "text".into();
 		let encoded = toml::to_string(&settings).unwrap();
 		assert_eq!(toml::from_str::<Settings>(&encoded).unwrap(), settings);
 		assert!(!encoded.contains("token"));
+	}
+
+	#[test]
+	fn ai_provider_tabs_lead_with_openrouter() {
+		assert_eq!(
+			providers_for(InputSection::Voice),
+			&[Provider::OpenRouter, Provider::Ollama, Provider::Whisper]
+		);
+		assert_eq!(
+			providers_for(InputSection::Image),
+			&[Provider::OpenRouter, Provider::Ollama]
+		);
+		assert_eq!(
+			providers_for(InputSection::Extraction),
+			&[Provider::OpenRouter, Provider::Ollama]
+		);
 	}
 
 	#[test]

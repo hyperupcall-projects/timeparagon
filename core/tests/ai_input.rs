@@ -169,8 +169,8 @@ fn text_requests_use_the_configured_extraction_model_and_return_every_event() {
 	]});
 	let (url, server) = model_server(json!({"message":{"content":events.to_string()}}));
 	let settings = Settings {
-		ollama_url: url,
-		model: "selected-text".into(),
+		extraction_ollama_url: url,
+		extraction_ollama_model: "selected-text".into(),
 		..Default::default()
 	};
 	let message = "Dentist tomorrow at 9.\nBook club next Tuesday 7:30pm at the library.";

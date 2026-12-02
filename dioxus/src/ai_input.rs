@@ -242,7 +242,7 @@ pub fn Controls(
 		let missing = if settings.extraction_provider == "openrouter" {
 			settings.extraction_openrouter_model.trim().is_empty()
 		} else {
-			settings.model.trim().is_empty()
+			settings.extraction_ollama_model.trim().is_empty()
 		};
 		if missing {
 			error.set(Some(
@@ -459,6 +459,8 @@ fn setting<'a>(settings: &'a mut Settings, key: &str) -> &'a mut String {
 		"whisper_url" => &mut settings.whisper_url,
 		"ollama_url" => &mut settings.ollama_url,
 		"model" => &mut settings.model,
+		"extraction_ollama_url" => &mut settings.extraction_ollama_url,
+		"extraction_ollama_model" => &mut settings.extraction_ollama_model,
 		"image_ollama_url" => &mut settings.image_ollama_url,
 		"image_ollama_model" => &mut settings.image_ollama_model,
 		"image_openrouter_model" => &mut settings.image_openrouter_model,
@@ -489,8 +491,8 @@ pub fn ModelSettings(mut config: Signal<Config>) -> Element {
 		vec![("extraction_openrouter_model", "OpenRouter text model")]
 	} else {
 		vec![
-			("ollama_url", "Ollama extraction server"),
-			("model", "Ollama extraction model"),
+			("extraction_ollama_url", "Ollama extraction server"),
+			("extraction_ollama_model", "Ollama extraction model"),
 		]
 	};
 	let image_fields = if draft().image_provider == "openrouter" {
@@ -559,7 +561,7 @@ pub fn ModelSettings(mut config: Signal<Config>) -> Element {
 		}
 		{fields.into_iter().map(field)}
 		p { class: "hint",
-			"Reads events from typed or pasted text. Voice input always uses the Ollama extraction model."
+			"Reads events from typed or pasted text."
 		}
 		h4 { class: "settings-subheading", "OpenRouter" }
 		label { r#for: "settings-ai-openrouter-token", "API token" }

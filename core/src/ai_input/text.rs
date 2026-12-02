@@ -32,15 +32,18 @@ pub fn extract(text: &str, settings: &Settings) -> anyhow::Result<Vec<Found>> {
 		)
 	} else {
 		anyhow::ensure!(
-			!settings.model.trim().is_empty(),
+			!settings.extraction_ollama_model.trim().is_empty(),
 			"Set the Ollama extraction model in Settings → AI → Text extraction"
 		);
 		// Ollama's default context window would silently cut off a long text,
 		// and with it the answer: make room for both.
 		let context = (chars / 3 + 8192).next_multiple_of(4096);
 		(
-			format!("{}/api/chat", settings.ollama_url.trim_end_matches('/')),
-			json!({"model":settings.model,"stream":false,"think":false,"format":events::schema(),"options":{"temperature":0,"num_predict":8192,"num_ctx":context},"messages":messages}),
+			format!(
+				"{}/api/chat",
+				settings.extraction_ollama_url.trim_end_matches('/')
+			),
+			json!({"model":settings.extraction_ollama_model,"stream":false,"think":false,"format":events::schema(),"options":{"temperature":0,"num_predict":8192,"num_ctx":context},"messages":messages}),
 		)
 	};
 	events::ask(

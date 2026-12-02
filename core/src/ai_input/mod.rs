@@ -18,6 +18,8 @@ pub struct Settings {
 	pub image_provider: String,
 	pub image_ollama_model: String,
 	pub image_openrouter_model: String,
+	pub extraction_ollama_url: String,
+	pub extraction_ollama_model: String,
 	pub extraction_openrouter_model: String,
 	/// "ollama" or "openrouter": which reads events out of typed or pasted text.
 	pub extraction_provider: String,
@@ -35,6 +37,8 @@ impl Default for Settings {
 			image_provider: "ollama".into(),
 			image_ollama_model: String::new(),
 			image_openrouter_model: String::new(),
+			extraction_ollama_url: "http://localhost:11434".into(),
+			extraction_ollama_model: String::new(),
 			extraction_openrouter_model: String::new(),
 			extraction_provider: "ollama".into(),
 		}

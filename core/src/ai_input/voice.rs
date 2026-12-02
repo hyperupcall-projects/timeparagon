@@ -262,11 +262,14 @@ model = "granite"
 		assert_eq!(settings.whisper_model, "/models/speech.bin");
 		assert_eq!(settings.ollama_url, "http://localhost:11434");
 		assert_eq!(settings.model, "granite");
+		assert!(settings.extraction_ollama_model.is_empty());
 		settings.voice_openrouter_model = "voice/model".into();
 		settings.image_openrouter_model = "image/model".into();
 		settings.extraction_openrouter_model = "text/model".into();
 		settings.image_ollama_url = "http://image-server:11434".into();
 		settings.image_ollama_model = "vision".into();
+		settings.extraction_ollama_url = "http://text-server:11434".into();
+		settings.extraction_ollama_model = "text".into();
 		let encoded = toml::to_string(&settings).unwrap();
 		assert_eq!(toml::from_str::<Settings>(&encoded).unwrap(), settings);
 		assert!(!encoded.contains("token"));
