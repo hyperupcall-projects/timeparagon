@@ -1,11 +1,9 @@
 //! Navbar line icons, drawn independently of the installed fonts.
 
-use iced::widget::canvas::{
-	self, Fill, Frame, Geometry, LineCap, LineJoin, Path, Stroke, fill, gradient,
-};
-use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
+use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
+use iced::{Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use timeparagon_core::more_menu::{MASONRY_TILE_RADIUS, MASONRY_TILES};
-use timeparagon_core::theme::{life_tree, settings_gear};
+use timeparagon_core::theme::{life_tree, settings_sliders};
 
 use crate::app::Message;
 
@@ -59,16 +57,6 @@ impl canvas::Program<Message> for NavIcon {
 			line_join: LineJoin::Round,
 			..Default::default()
 		};
-		// Lit from above: lighter at the top, darker at the bottom.
-		let lit = |top: Color, bottom: Color, from: f32, to: f32| Fill {
-			style: canvas::Style::Gradient(
-				gradient::Linear::new(point(12.0, from), point(12.0, to))
-					.add_stop(0.0, top)
-					.add_stop(1.0, bottom)
-					.into(),
-			),
-			rule: fill::Rule::EvenOdd,
-		};
 		match self.icon {
 			Icon::Masonry => {
 				for (item, [x, y, width, height]) in MASONRY_TILES {
@@ -81,29 +69,34 @@ impl canvas::Program<Message> for NavIcon {
 				}
 			}
 			Icon::Settings => {
-				// A brass gear with a hole through its hub, outlined in the
-				// icon's ink so that it stands out on a lit tab too.
-				let outline = Path::new(|builder| {
-					for (i, (x, y)) in settings_gear::outline().into_iter().enumerate() {
-						let p = point(x, y);
-						if i == 0 {
-							builder.move_to(p);
-						} else {
-							builder.line_to(p);
-						}
-					}
-					builder.close();
-					builder.circle(point(12.0, 12.0), settings_gear::HUB_RADIUS * scale);
-				});
-				let [top, bottom] = settings_gear::colors(palette.is_dark);
-				frame.fill(&outline, lit(top, bottom, 2.0, 22.0));
-				frame.stroke(
-					&outline,
-					Stroke {
-						width: settings_gear::STROKE_WIDTH * scale,
-						..stroke
-					},
-				);
+				// Two horizontal sliders (top knob right, bottom knob left),
+				// with each active track and knob ring in color and the
+				// remaining track in the icon's ink.
+				let accents = settings_sliders::colors(palette.is_dark);
+				let slider_stroke = |paint| Stroke {
+					style: canvas::Style::Solid(paint),
+					width: settings_sliders::STROKE_WIDTH * scale,
+					..stroke
+				};
+				for (slider, accent) in settings_sliders::SLIDERS.into_iter().zip(accents) {
+					let (active_from, active_to) = slider.active_track();
+					let (rest_from, rest_to) = slider.rest_track();
+					frame.stroke(
+						&Path::line(point(active_from, slider.y), point(active_to, slider.y)),
+						slider_stroke(accent),
+					);
+					frame.stroke(
+						&Path::line(point(rest_from, slider.y), point(rest_to, slider.y)),
+						slider_stroke(color),
+					);
+					frame.stroke(
+						&Path::circle(
+							point(slider.knob_x, slider.y),
+							settings_sliders::KNOB_RADIUS * scale,
+						),
+						slider_stroke(accent),
+					);
+				}
 			}
 			Icon::Info => {
 				frame.stroke(&Path::circle(point(12.0, 12.0), 10.0 * scale), stroke);

@@ -6,7 +6,7 @@
 
 pub mod life_tree;
 pub mod palettes;
-pub mod settings_gear;
+pub mod settings_sliders;
 
 use iced_core::Color;
 use iced_core::theme::Palette;

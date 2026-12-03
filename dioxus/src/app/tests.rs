@@ -110,6 +110,9 @@ fn topbar_orders_the_icons_and_opens_life_and_settings() {
 			let settings = html.find("title=\"Settings\"").unwrap();
 			assert!(more < life && life < settings);
 			assert_eq!(html[more..life].matches("<rect").count(), 4);
+			let settings_end = settings + html[settings..].find("</button>").unwrap();
+			assert_eq!(html[settings..settings_end].matches("<line").count(), 4);
+			assert_eq!(html[settings..settings_end].matches("<circle").count(), 2);
 		}
 		let buttons: Vec<_> = initial
 			.edits

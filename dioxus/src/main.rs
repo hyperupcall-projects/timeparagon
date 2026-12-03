@@ -250,7 +250,7 @@ enum NavIcon {
 
 /// Navbar icons use the desktop's 24-unit drawings.
 fn nav_icon(icon: NavIcon) -> Element {
-	use look::life_tree;
+	use look::{life_tree, settings_sliders};
 	use timeparagon_core::more_menu::{MASONRY_TILE_RADIUS, MASONRY_TILES};
 
 	let drawing = match icon {
@@ -269,7 +269,32 @@ fn nav_icon(icon: NavIcon) -> Element {
 				circle { cx: x, cy: y, r: radius, fill: "var(--life-leaf-{shade})", stroke: "none" }
 			}
 		},
-		NavIcon::Settings => settings_gear_icon(),
+		NavIcon::Settings => rsx! {
+			for (index, slider) in settings_sliders::SLIDERS.into_iter().enumerate() {
+				line {
+					x1: slider.active_track().0,
+					y1: slider.y,
+					x2: slider.active_track().1,
+					y2: slider.y,
+					stroke: "var(--settings-slider-{index})",
+					stroke_width: settings_sliders::STROKE_WIDTH,
+				}
+				line {
+					x1: slider.rest_track().0,
+					y1: slider.y,
+					x2: slider.rest_track().1,
+					y2: slider.y,
+					stroke_width: settings_sliders::STROKE_WIDTH,
+				}
+				circle {
+					cx: slider.knob_x,
+					cy: slider.y,
+					r: settings_sliders::KNOB_RADIUS,
+					stroke: "var(--settings-slider-{index})",
+					stroke_width: settings_sliders::STROKE_WIDTH,
+				}
+			}
+		},
 	};
 	rsx! {
 		svg {
@@ -278,36 +303,6 @@ fn nav_icon(icon: NavIcon) -> Element {
 			stroke_linecap: "round", stroke_linejoin: "round",
 			"aria-hidden": "true", "focusable": "false",
 			{drawing}
-		}
-	}
-}
-
-fn settings_gear_icon() -> Element {
-	use look::settings_gear;
-
-	let teeth = settings_gear::outline()
-		.into_iter()
-		.enumerate()
-		.map(|(i, (x, y))| format!("{}{x} {y}", if i == 0 { "M" } else { "L" }))
-		.collect::<Vec<_>>()
-		.join(" ");
-	let r = settings_gear::HUB_RADIUS;
-	let left = 12.0 - r;
-	let across = r * 2.0;
-	let path =
-		format!("{teeth} Z M{left} 12 a{r} {r} 0 1 1 {across} 0 a{r} {r} 0 1 1 -{across} 0 Z");
-	rsx! {
-		defs {
-			linearGradient {
-				id: "settings-gear", gradient_units: "userSpaceOnUse",
-				x1: "12", y1: "2", x2: "12", y2: "22",
-				stop { offset: "0", stop_color: "var(--settings-gear-top)" }
-				stop { offset: "1", stop_color: "var(--settings-gear-bottom)" }
-			}
-		}
-		path {
-			d: "{path}", fill: "url(#settings-gear)", fill_rule: "evenodd",
-			stroke_width: settings_gear::STROKE_WIDTH,
 		}
 	}
 }

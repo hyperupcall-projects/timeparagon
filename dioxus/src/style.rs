@@ -30,8 +30,7 @@ fn shadow(elevation: Elevation, is_dark: bool) -> String {
 fn scheme_variables(scheme: Scheme) -> String {
 	let palette = scheme.extended();
 	let dark = palette.is_dark;
-	let [gear_top, gear_bottom] = look::settings_gear::colors(dark);
-	let colors: [(&str, Color); 30] = [
+	let colors: [(&str, Color); 28] = [
 		("bg", palette.background.base.color),
 		("text", palette.background.base.text),
 		("card", palette.background.weakest.color),
@@ -90,8 +89,6 @@ fn scheme_variables(scheme: Scheme) -> String {
 		("warning", palette.warning.base.color),
 		("warning-soft", palette.warning.weak.color),
 		("on-warning-soft", palette.warning.weak.text),
-		("settings-gear-top", gear_top),
-		("settings-gear-bottom", gear_bottom),
 	];
 	let shadows = [
 		("shadow-card", look::CARD),
@@ -110,6 +107,9 @@ fn scheme_variables(scheme: Scheme) -> String {
 	}
 	for (shade, color) in look::life_tree::colors(dark).into_iter().enumerate() {
 		let _ = write!(css, "--life-leaf-{shade}:{};", css_color(color));
+	}
+	for (index, color) in look::settings_sliders::colors(dark).into_iter().enumerate() {
+		let _ = write!(css, "--settings-slider-{index}:{};", css_color(color));
 	}
 	css.push_str(&grid_variables(palette.background.weakest.color));
 	for (name, elevation) in shadows {
