@@ -134,6 +134,13 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 		}
 		EventEditMessage::EventEditRecurrence(action) => {
 			if let Some(draft) = state.calendar.edit_draft.as_mut() {
+				if (draft.id == crate::habits::NEW_HABIT_ID
+					|| draft.id == crate::inbox::ENTRY_HABIT_ID)
+					&& action
+						== crate::recurrence::Action::Repeat(crate::recurrence::RepeatMode::Never)
+				{
+					return Task::none();
+				}
 				draft.recurrence_changed = true;
 				draft.rule.apply_action(action, draft.start.date_naive());
 			}

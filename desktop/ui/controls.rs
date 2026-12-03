@@ -1341,6 +1341,22 @@ pub fn toggler_style(
 	theme: &Theme,
 	status: iced::widget::toggler::Status,
 ) -> iced::widget::toggler::Style {
+	toggler_style_with(theme, status, false)
+}
+
+/// The muted look of a toggler whose value is fixed and cannot be flipped.
+pub fn disabled_toggler_style(
+	theme: &Theme,
+	status: iced::widget::toggler::Status,
+) -> iced::widget::toggler::Style {
+	toggler_style_with(theme, status, true)
+}
+
+fn toggler_style_with(
+	theme: &Theme,
+	status: iced::widget::toggler::Status,
+	disabled: bool,
+) -> iced::widget::toggler::Style {
 	let palette = theme.extended_palette();
 	let on = matches!(
 		status,
@@ -1348,21 +1364,27 @@ pub fn toggler_style(
 			| iced::widget::toggler::Status::Hovered { is_toggled: true }
 			| iced::widget::toggler::Status::Disabled { is_toggled: true }
 	);
+	let alpha = if disabled { 0.45 } else { 1.0 };
 	let edge = if on {
 		palette.primary.strong.color
 	} else {
 		palette.background.stronger.color
-	};
+	}
+	.scale_alpha(alpha);
 	iced::widget::toggler::Style {
 		background: if on {
 			palette.primary.base.color
 		} else {
 			palette.background.weak.color
 		}
+		.scale_alpha(alpha)
 		.into(),
 		background_border_width: 1.0,
 		background_border_color: edge,
-		foreground: card_color(theme).color.into(),
+		foreground: card_color(theme)
+			.color
+			.scale_alpha(if disabled { 0.75 } else { 1.0 })
+			.into(),
 		foreground_border_width: 1.0,
 		foreground_border_color: edge,
 		text_color: None,
@@ -2242,6 +2264,35 @@ mod tests {
 			overflows.children()[0].size().width,
 			200.0 - SCROLLBAR_GUTTER
 		);
+	}
+
+	#[test]
+	fn disabled_toggler_dims_its_track_and_knob_in_each_theme() {
+		let catalog = crate::theme::Catalog::built_in();
+		let on = iced::widget::toggler::Status::Disabled { is_toggled: true };
+		for name in ["Light", "Dark", "Light high contrast", "Dark high contrast"] {
+			let theme = &catalog.get(name).unwrap().theme;
+			let active = toggler_style(theme, on);
+			let muted = disabled_toggler_style(theme, on);
+			let iced::Background::Color(active_bg) = active.background else {
+				panic!("{name}: active track color");
+			};
+			let iced::Background::Color(muted_bg) = muted.background else {
+				panic!("{name}: muted track color");
+			};
+			assert!(muted_bg.a < active_bg.a, "{name}: track should dim");
+			assert!(
+				muted.background_border_color.a < active.background_border_color.a,
+				"{name}: border should dim"
+			);
+			let iced::Background::Color(active_knob) = active.foreground else {
+				panic!("{name}: active knob color");
+			};
+			let iced::Background::Color(muted_knob) = muted.foreground else {
+				panic!("{name}: muted knob color");
+			};
+			assert!(muted_knob.a < active_knob.a, "{name}: knob should dim");
+		}
 	}
 
 	#[test]

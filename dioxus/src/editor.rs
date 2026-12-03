@@ -1051,6 +1051,11 @@ fn EventEditor(
 	let seed = event.clone();
 	let mut draft = use_signal(move || {
 		let mut draft = EditDraft::from_event(&seed);
+		if seed.id == crate::habits::NEW_HABIT_ID
+			&& draft.rule.repeat == recurrence::RepeatMode::Never
+		{
+			draft.rule = recurrence::Rule::weekly(seed.start.date_naive());
+		}
 		// A series' occurrence does not carry its repeat rule; that comes from
 		// the master, which is loaded below.
 		draft.loading = recurring;
@@ -1616,7 +1621,11 @@ fn EventEditor(
 					anchor,
 					first_day: context.settings.first_day_of_week,
 					busy: is_busy || assigned,
+					always_repeat: new,
 					on_action: move |action: recurrence::Action| {
+						if new && action == recurrence::Action::Repeat(recurrence::RepeatMode::Never) {
+							return;
+						}
 						let mut draft = draft.write();
 						draft.recurrence_changed = true;
 						let anchor = draft.start.date_naive();
@@ -4321,6 +4330,24 @@ mod tests {
 		assert_offers(&html, &[">Habit<", "Mark as done"]);
 		assert!(!html.contains("aria-label=\"Edit title:"));
 		assert!(!html.contains("Complete task"));
+	}
+
+	#[test]
+	fn a_new_habit_always_repeats_with_the_switch_disabled() {
+		let mut habit = event(crate::habits::NEW_HABIT_ID, "blocks", "Stretch");
+		habit.details.habit = true;
+		habit.details.habit_id = Some("stretch".into());
+		let html = render(habit);
+		let switch = html
+			.split("repeat-switch")
+			.nth(1)
+			.unwrap()
+			.split("</button>")
+			.next()
+			.unwrap();
+		assert!(switch.contains("aria-checked=\"true\""), "{switch}");
+		assert!(switch.contains("disabled=true"), "{switch}");
+		assert_offers(&html, &["Preview", "When", "Finishes"]);
 	}
 
 	#[test]

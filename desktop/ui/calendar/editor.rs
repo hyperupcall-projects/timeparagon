@@ -304,11 +304,13 @@ pub fn event_editor<'a>(
 		))
 		.padding(iced::Padding::ZERO.bottom(6.0)),
 	);
+	let new_habit = is_new_habit(event);
 	scheduling = scheduling.push(super::super::recurrence::editor(
 		&draft.rule,
 		state.config.calendar.first_day_of_week,
 		metrics,
 		false,
+		new_habit,
 		Some(Message::EventEdit(
 			EventEditMessage::EventEditRepeatPreview(Some(calendar::first_of_month(
 				draft.start.date_naive(),
@@ -334,7 +336,6 @@ pub fn event_editor<'a>(
 			.width(Fill),
 		);
 	}
-	let new_habit = is_new_habit(event);
 	// Notes and places attach to something that already exists.
 	let unsaved = new_habit || creating || event.id == crate::inbox::NEW_EVENT_ID;
 

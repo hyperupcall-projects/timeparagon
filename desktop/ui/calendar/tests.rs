@@ -1191,6 +1191,63 @@ fn the_new_event_pane_shows_the_shared_repeat_controls() {
 }
 
 #[test]
+fn creating_a_habit_keeps_repeat_enabled_and_disables_the_switch() {
+	let start = calendar::at_clock(chrono::NaiveDate::from_ymd_opt(2026, 10, 28).unwrap(), 9, 0);
+	let mut state = State::blank();
+	state.calendar.draft = Some(calendar::Draft::new(
+		"primary".into(),
+		start,
+		start + chrono::Duration::minutes(30),
+	));
+	let _ = crate::app::update(
+		&mut state,
+		Message::EventDraft(EventDraftMessage::EventDraftKindSelected(
+			calendar::DraftKind::Habit,
+		)),
+	);
+	let metrics = Metrics::of(Size::new(800.0, 2400.0));
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(800.0, 2400.0),
+		details_pane(&state, &metrics),
+	);
+	assert!(ui.find("When").is_ok());
+	ui.click("Repeat").unwrap();
+	assert!(ui.into_messages().next().is_none());
+
+	// Even a direct Never action cannot turn repeating off on a new habit.
+	let _ = crate::app::update(
+		&mut state,
+		Message::EventEdit(EventEditMessage::EventEditRecurrence(
+			crate::recurrence::Action::Repeat(crate::recurrence::RepeatMode::Never),
+		)),
+	);
+	assert_eq!(
+		state.calendar.edit_draft.as_ref().unwrap().rule.repeat,
+		crate::recurrence::RepeatMode::Weekly
+	);
+
+	// The sidebar creation form disables the switch for Habit too.
+	let mut state = State::blank();
+	let _ = crate::app::update(&mut state, Message::Inbox(crate::inbox::Action::NewTask));
+	let _ = crate::app::update(
+		&mut state,
+		Message::Inbox(crate::inbox::Action::KindSelected(
+			calendar::DraftKind::Habit,
+		)),
+	);
+	let entry = state.inbox.draft.as_ref().unwrap().entry.as_ref().unwrap();
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(800.0, 2400.0),
+		event_editor(&state, entry, &metrics),
+	);
+	assert!(ui.find("When").is_ok());
+	ui.click("Repeat").unwrap();
+	assert!(ui.into_messages().next().is_none());
+}
+
+#[test]
 fn task_visibility_keeps_time_block_actions_in_place() {
 	use crate::timeblocking::{self as tb, Metadata};
 	let mut state = State::blank();
