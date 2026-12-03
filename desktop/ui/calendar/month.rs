@@ -714,7 +714,9 @@ pub(crate) fn color_chip<'a>(
 
 /// An item's title with its kind chip pinned to the top-right, so the chip
 /// stays put however many lines the title wraps onto. With `color_menu`, the
-/// chip opens it as a dropdown for choosing the item's color.
+/// chip opens it as a dropdown for choosing the item's color. Events with a
+/// Google Calendar link also get an "Open in Google Calendar" icon button to
+/// the left of the chip.
 pub(crate) fn titled<'a>(
 	state: &State,
 	event: &Event,
@@ -735,7 +737,39 @@ pub(crate) fn titled<'a>(
 		),
 		None => kind_chip(kind, color, metrics),
 	};
-	row![container(title).width(Fill), chip]
+	let mut trailing = row![].spacing(6).align_y(Alignment::Center);
+	if event.task_ref().is_none() && event.details.sleep.is_none() && !event.details.link.is_empty()
+	{
+		let link = event.details.link.clone();
+		let open_btn = container(
+			button(
+				container(crate::ui::section_icon::action(
+					crate::ui::section_icon::ActionIcon::OpenExternal,
+					15.0,
+					|theme| theme.extended_palette().secondary.base.color,
+				))
+				.center_x(Fill)
+				.center_y(Fill),
+			)
+			.width(24.0)
+			.height(24.0)
+			.padding(0)
+			.on_press(Message::OpenEventLink(link))
+			.style(crate::ui::controls::ghost),
+		)
+		.id(iced::widget::Id::new("open-in-google-calendar"));
+		let tipped = iced::widget::tooltip(
+			open_btn,
+			container(text("Open in Google Calendar").size(12))
+				.padding([2, 6])
+				.style(crate::ui::controls::surface),
+			iced::widget::tooltip::Position::Bottom,
+		)
+		.gap(4);
+		trailing = trailing.push(tipped);
+	}
+	trailing = trailing.push(chip);
+	row![container(title).width(Fill), trailing]
 		.spacing(8)
 		.align_y(Alignment::Start)
 		.width(Fill)

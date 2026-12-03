@@ -334,28 +334,50 @@ pub fn event_editor<'a>(
 			.width(Fill),
 		);
 	}
-	let mut information = column![super::super::description::preview(
-		&event.id,
-		&draft.description,
-		metrics,
-	)]
-	.spacing(metrics.spacing);
 	let new_habit = is_new_habit(event);
 	// Notes and places attach to something that already exists.
 	let unsaved = new_habit || creating || event.id == crate::inbox::NEW_EVENT_ID;
-	if !unsaved {
-		if let Some(target) = crate::notes::target_of(state, event) {
-			information = information.push(super::super::notes::staged_section(
-				state, target, draft, metrics,
-			));
-		} else {
-			information = information.push(
-				text("Choose a habit above to keep notes on it.")
-					.size(metrics.label())
-					.style(text::secondary),
-			);
-		}
+
+	// Details: Calendar first, then Description, then Location.
+	let mut details_section = column![].spacing(metrics.spacing).width(Fill);
+	if let Some(source) = source {
+		details_section = details_section.push(source);
 	}
+	details_section = details_section.push(super::super::description::inline_editor(
+		&event.id,
+		&state.form_editors.event_edit,
+		&draft.description,
+		draft.saving,
+		metrics,
+		|action| {
+			Message::Event(EventMessage::FormEdited(
+				crate::app::FormField::EventEdit,
+				action,
+			))
+		},
+	));
+	if !unsaved {
+		let place =
+			crate::travel::shown_place(state, event).and_then(|id| state.config.travel.place(id));
+		if place.is_none() && draft.place.is_none() && !event.details.location.is_empty() {
+			details_section = details_section.push(detail_line(
+				"Location",
+				event.details.location.clone(),
+				metrics,
+			));
+		}
+		details_section =
+			details_section
+				.push(label("Location"))
+				.push(super::super::travel::location_control(
+					state,
+					crate::travel::PickTarget::Event(event.id.clone()),
+					place,
+					"Add location",
+					metrics,
+				));
+	}
+
 	let color = item_color_picker(
 		&draft.color_input,
 		metrics,
@@ -374,75 +396,37 @@ pub fn event_editor<'a>(
 			super::super::timeblocking::scheduled_by_block(state, event, scheduling, metrics),
 			metrics
 		),
-		item_section(Section::Information, information, metrics),
+		item_section(Section::Details, details_section, metrics),
 	]
 	.spacing(metrics.spacing)
 	.width(Fill);
+
+	// Organization: Projects, Labels (or Habit), and Notes at the bottom.
 	let mut organization = column![].spacing(metrics.spacing).width(Fill);
-	if let Some(source) = source {
-		organization = organization.push(source);
-	}
 	organization = organization.push(event_projects(state, &draft.projects, metrics, |v| {
 		Message::EventEdit(EventEditMessage::EventEditProjects(v))
 	}));
 	if event.is_habit() {
 		organization = organization.push(event_habit_picker(state, event, metrics));
 	} else {
-		let mut labels = column![label("Labels")].spacing(6).width(Fill);
-		for value in &draft.labels {
-			labels = labels.push(
-				row![
-					text(value).size(metrics.label()).width(Fill),
-					button("×")
-						.on_press(Message::Event(EventMessage::EventLabelRemove(
-							value.clone()
-						)))
-						.style(crate::ui::controls::ghost)
-				]
-				.spacing(6),
+		organization = organization.push(event_labels(state, draft, metrics));
+	}
+	if !unsaved {
+		if let Some(target) = crate::notes::target_of(state, event) {
+			organization = organization.push(super::super::notes::staged_section(
+				state, target, draft, metrics,
+			));
+		} else {
+			organization = organization.push(
+				text("Choose a habit above to keep notes on it.")
+					.size(metrics.label())
+					.style(text::secondary),
 			);
 		}
-		labels = labels.push(
-			row![
-				crate::ui::controls::text_input("Add a label…", &draft.label_draft)
-					.on_input(|v0| Message::Event(EventMessage::EventLabelDraft(v0)))
-					.on_submit(Message::Event(EventMessage::EventLabelAdd))
-					.size(metrics.label()),
-				crate::ui::controls::action_button("Add")
-					.on_press(Message::Event(EventMessage::EventLabelAdd)),
-			]
-			.spacing(8),
-		);
-		organization = organization.push(labels);
-	}
-
-	if !unsaved {
-		let place =
-			crate::travel::shown_place(state, event).and_then(|id| state.config.travel.place(id));
-		if place.is_none() && draft.place.is_none() && !event.details.location.is_empty() {
-			organization = organization.push(detail_line(
-				"Location",
-				event.details.location.clone(),
-				metrics,
-			));
-		}
-		organization =
-			organization
-				.push(label("Location"))
-				.push(super::super::travel::location_control(
-					state,
-					crate::travel::PickTarget::Event(event.id.clone()),
-					place,
-					"Add location",
-					metrics,
-				));
 	}
 	body = body.push(item_section(Section::Organization, organization, metrics));
 	if !event.is_task() && !event.details.habit && !new_habit {
 		let mut meeting = column![].spacing(metrics.spacing).width(Fill);
-		for link in super::super::meetings::links(event) {
-			meeting = meeting.push(super::super::meetings::join_button(link, metrics));
-		}
 		if !block {
 			meeting = meeting.push(meeting_section(
 				state,
@@ -451,20 +435,27 @@ pub fn event_editor<'a>(
 				metrics,
 				|v| Message::EventEdit(EventEditMessage::EventEditMeeting(v)),
 			));
-		}
-		if !event.details.organizer.is_empty() {
-			meeting = meeting.push(detail_line(
-				"Organizer",
-				event.details.organizer.clone(),
-				metrics,
-			));
-		}
-		if !event.details.attendees.is_empty() && event.details.attendance.guests.is_empty() {
-			meeting = meeting.push(detail_line(
-				"Guests",
-				event.details.attendees.join("\n"),
-				metrics,
-			));
+		} else {
+			if !event.details.organizer.is_empty() {
+				meeting = meeting.push(
+					column![
+						label("Organizer"),
+						super::super::links::text(event.details.organizer.clone(), metrics.label()),
+					]
+					.spacing(4)
+					.width(Fill),
+				);
+			}
+			for link in super::super::meetings::links(event) {
+				meeting = meeting.push(super::super::meetings::join_button(link, metrics));
+			}
+			if !event.details.attendees.is_empty() && event.details.attendance.guests.is_empty() {
+				meeting = meeting.push(detail_line(
+					"Guests",
+					event.details.attendees.join("\n"),
+					metrics,
+				));
+			}
 		}
 		body = body.push(item_section(Section::Meeting, meeting, metrics));
 	}
@@ -684,7 +675,7 @@ pub(super) fn event_presence<'a>(
 	.into()
 }
 
-/// Split save button with independent, generously sized pointer targets.
+/// Split save button with independent pointer targets and an upward scope menu.
 pub(super) fn event_save_control<'a>(
 	state: &'a State,
 	event: &Event,
@@ -699,18 +690,22 @@ pub(super) fn event_scope_control<'a>(
 	metrics: &Metrics,
 	deleting: bool,
 ) -> Element<'a, Message> {
+	use crate::ui::section_icon::{ActionIcon, action as action_icon};
+
+	let height = 40.0;
 	if event.id == crate::habits::NEW_HABIT_ID && !deleting {
 		return button(
 			text(if state.habits.busy {
 				"Saving…"
 			} else {
-				"Save changes"
+				"Save"
 			})
 			.size(metrics.label())
 			.center()
 			.width(Fill),
 		)
 		.width(Fill)
+		.height(height)
 		.on_press_maybe(
 			(!state.habits.busy)
 				.then_some(Message::EventEdit(EventEditMessage::EventEditSaveRequested)),
@@ -734,7 +729,6 @@ pub(super) fn event_scope_control<'a>(
 	} else {
 		Message::EventEdit(EventEditMessage::EventEditSaveRequested)
 	};
-	let height = 40.0;
 	// "Current and future" and "all" only mean something for a series. Sleep
 	// uses "current and future" to change its shared schedule, and a habit is
 	// always a series even before its master has loaded.
@@ -745,28 +739,46 @@ pub(super) fn event_scope_control<'a>(
 	// A single block only offers that when something is planned in it.
 	let single_with_tasks =
 		with_tasks && !scoped_choices && !crate::timeblocking::assigned(state, event).is_empty();
+
+	let trash_icon = || {
+		container(action_icon(ActionIcon::Trash, 18.0, |theme| {
+			theme.extended_palette().background.base.text
+		}))
+		.center_x(Fill)
+		.center_y(Fill)
+	};
+
 	if !scoped_choices && !single_with_tasks {
+		if deleting {
+			let single = button(trash_icon())
+				.width(44.0)
+				.height(height)
+				.padding(0)
+				.on_press_maybe((!busy).then_some(request))
+				.style(super::super::view_half_style(false));
+			return container(single)
+				.id(iced::widget::Id::new("event-delete"))
+				.clip(true)
+				.style(super::super::view_button_style(false))
+				.into();
+		}
 		let single = button(
-			text(if deleting {
-				"Delete"
-			} else if saving {
-				"Saving…"
-			} else {
-				"Save"
-			})
-			.size(metrics.label())
-			.center()
-			.width(Fill),
+			text(if saving { "Saving…" } else { "Save" })
+				.size(metrics.label())
+				.center()
+				.width(Fill),
 		)
 		.width(Fill)
 		.height(height)
 		.on_press_maybe((!busy).then_some(request))
-		.style(super::super::view_half_style(!deleting));
+		.style(super::super::view_half_style(true));
 		return container(single)
+			.id(iced::widget::Id::new("event-save"))
 			.clip(true)
-			.style(super::super::view_button_style(!deleting))
+			.style(super::super::view_button_style(true))
 			.into();
 	}
+
 	let toggle = if deleting {
 		Message::EventEdit(EventEditMessage::EventEditDeleteMenuToggled)
 	} else {
@@ -779,40 +791,82 @@ pub(super) fn event_scope_control<'a>(
 			Message::EventEdit(EventEditMessage::EventEditSaveScoped(scope))
 		}
 	};
-	let main = button(
-		text(if deleting {
-			"Delete"
-		} else if saving {
-			"Saving…"
-		} else {
-			"Save current event"
-		})
-		.size(metrics.label())
-		.center()
-		.width(Fill),
-	)
-	.width(Fill)
-	.height(height)
-	.on_press_maybe((!busy).then_some(request))
-	.style(super::super::view_half_style(!deleting));
-	let arrow = button(text("▾").size(metrics.label()).center().width(Fill))
-		.width(48.0)
+
+	let main: Element<'a, Message> = if deleting {
+		container(
+			button(trash_icon())
+				.width(38.0)
+				.height(height)
+				.padding(0)
+				.on_press_maybe((!busy).then_some(request.clone()))
+				.style(super::super::view_half_style(false)),
+		)
+		.id(iced::widget::Id::new("event-delete"))
+		.into()
+	} else {
+		container(
+			button(
+				text(if saving { "Saving…" } else { "Save" })
+					.size(metrics.label())
+					.center()
+					.width(Fill),
+			)
+			.width(Fill)
+			.height(height)
+			.on_press_maybe((!busy).then_some(request.clone()))
+			.style(super::super::view_half_style(true)),
+		)
+		.id(iced::widget::Id::new("event-save"))
+		.width(Fill)
+		.into()
+	};
+
+	let arrow_color: fn(&Theme) -> Color = if deleting {
+		|theme| theme.extended_palette().background.base.text
+	} else {
+		|theme| theme.extended_palette().primary.base.text
+	};
+	let arrow = container(
+		button(
+			container(action_icon(ActionIcon::ChevronUp, 17.0, arrow_color))
+				.center_x(Fill)
+				.center_y(Fill),
+		)
+		.width(if deleting { 30.0 } else { 36.0 })
 		.height(height)
+		.padding(0)
 		.on_press_maybe((!busy).then_some(toggle.clone()))
-		.style(super::super::view_half_style(!deleting));
-	let divider = container(Space::new().height(24.0))
+		.style(super::super::view_half_style(!deleting)),
+	)
+	.id(iced::widget::Id::new(if deleting {
+		"event-delete-menu"
+	} else {
+		"event-save-menu"
+	}));
+
+	let divider = container(Space::new().height(22.0))
 		.width(1.0)
-		.style(|theme: &Theme| container::Style {
-			background: Some(theme.extended_palette().background.stronger.color.into()),
+		.style(move |theme: &Theme| container::Style {
+			background: Some(
+				if deleting {
+					theme.extended_palette().background.stronger.color
+				} else {
+					theme.extended_palette().primary.base.text.scale_alpha(0.35)
+				}
+				.into(),
+			),
 			..Default::default()
 		});
+
 	let split = container(
 		row![main, divider, arrow]
 			.spacing(0)
 			.align_y(Alignment::Center),
 	)
+	.width(if deleting { Length::Shrink } else { Fill })
 	.clip(true)
 	.style(super::super::view_button_style(!deleting));
+
 	let open = state.calendar.edit_draft.as_ref().is_some_and(|draft| {
 		if deleting {
 			draft.delete_menu_open
@@ -836,22 +890,35 @@ pub(super) fn event_scope_control<'a>(
 		})
 	};
 	let choices = if single_with_tasks {
-		column![choice(
-			"Delete including planned tasks",
-			Message::Event(EventMessage::EventDeleteWithTasks(
-				event.id.clone(),
-				calendar::SaveScope::Current,
-			)),
-		)]
+		column![
+			choice("Delete current event", request),
+			choice(
+				"Delete including planned tasks",
+				Message::Event(EventMessage::EventDeleteWithTasks(
+					event.id.clone(),
+					calendar::SaveScope::Current,
+				)),
+			),
+		]
 	} else {
-		column![choice(
-			if deleting {
-				"Delete current and future events"
-			} else {
-				"Save current and future events"
-			},
-			scoped(calendar::SaveScope::CurrentAndFuture),
-		)]
+		column![
+			choice(
+				if deleting {
+					"Delete current event"
+				} else {
+					"Save current event"
+				},
+				request,
+			),
+			choice(
+				if deleting {
+					"Delete current and future events"
+				} else {
+					"Save current and future events"
+				},
+				scoped(calendar::SaveScope::CurrentAndFuture),
+			),
+		]
 		.push(with_tasks_choice(
 			"Delete current and future events including planned tasks",
 			calendar::SaveScope::CurrentAndFuture,
@@ -874,7 +941,15 @@ pub(super) fn event_scope_control<'a>(
 		.padding(6)
 		.width(Fill)
 		.style(super::super::controls::surface);
-	super::super::anchored_menu::anchored_menu(split, menu, open, toggle)
+	let menu_width = (metrics.size.width - metrics.padding * 2.0).clamp(220.0, 320.0);
+	super::super::anchored_menu::anchored_menu_above(
+		split,
+		menu,
+		open,
+		toggle,
+		Some(menu_width),
+		deleting,
+	)
 }
 
 /// The same add/search/remove flow used for task projects, staged until Save.
@@ -923,7 +998,7 @@ pub(super) fn event_projects<'a>(
 			text(if selection.open {
 				"Done"
 			} else {
-				"+ Add project"
+				"Add project"
 			})
 			.size(metrics.label())
 			.center()
@@ -983,6 +1058,102 @@ pub(super) fn event_projects<'a>(
 		content = content.push(
 			container(crate::ui::controls::scrollable(choices).height(Length::Shrink))
 				.max_height(160),
+		);
+	}
+	content.into()
+}
+
+/// The same add/search/remove flow as [`event_projects`], plus a "Create label"
+/// button so a label that doesn't exist yet can always be created.
+fn event_labels<'a>(
+	state: &'a State,
+	draft: &'a calendar::EditDraft,
+	metrics: &Metrics,
+) -> Element<'a, Message> {
+	let mut content = column![crate::ui::controls::field_label("Labels", metrics.label())]
+		.spacing(6)
+		.width(Fill);
+	if draft.labels.is_empty() {
+		content = content.push(
+			text("No labels")
+				.size(metrics.label())
+				.style(text::secondary),
+		);
+	}
+	for value in &draft.labels {
+		content = content.push(
+			row![
+				text(value).size(metrics.label()).width(Fill),
+				button(text("×").size(metrics.label()))
+					.on_press(Message::Event(EventMessage::EventLabelRemove(
+						value.clone()
+					)))
+					.style(crate::ui::controls::ghost),
+			]
+			.spacing(6)
+			.align_y(Alignment::Center),
+		);
+	}
+	content = content.push(
+		button(
+			text(if draft.label_picker_open {
+				"Done"
+			} else {
+				"Add label"
+			})
+			.size(metrics.label())
+			.center()
+			.width(Fill),
+		)
+		.width(Fill)
+		.on_press(Message::Event(EventMessage::EventLabelPickerToggled))
+		.style(crate::ui::controls::secondary),
+	);
+	if draft.label_picker_open {
+		content = content.push(
+			crate::ui::controls::text_input("Search labels…", &draft.label_draft)
+				.on_input(|v0| Message::Event(EventMessage::EventLabelDraft(v0)))
+				.on_submit(Message::Event(EventMessage::EventLabelAdd))
+				.size(metrics.label())
+				.width(Fill),
+		);
+		let available =
+			calendar::available_labels(&state.calendar.events, &draft.labels, &draft.label_draft);
+		if available.is_empty() {
+			content = content.push(
+				text(if draft.label_draft.trim().is_empty() {
+					"No other labels yet"
+				} else {
+					"No matching labels"
+				})
+				.size(metrics.label())
+				.style(text::secondary),
+			);
+		} else {
+			let mut choices = column![].spacing(4);
+			for label in available {
+				choices = choices.push(
+					button(text(label.clone()).size(metrics.label()).width(Fill))
+						.width(Fill)
+						.on_press(Message::Event(EventMessage::EventLabelPicked(label)))
+						.style(crate::ui::controls::ghost),
+				);
+			}
+			content = content.push(
+				container(crate::ui::controls::scrollable(choices).height(Length::Shrink))
+					.max_height(160),
+			);
+		}
+		content = content.push(
+			button(
+				text("Create label")
+					.size(metrics.label())
+					.center()
+					.width(Fill),
+			)
+			.width(Fill)
+			.on_press(Message::Event(EventMessage::EventLabelAdd))
+			.style(crate::ui::controls::secondary),
 		);
 	}
 	content.into()

@@ -45,6 +45,8 @@ pub enum Action {
 	ProjectQuery(String),
 	/// Open or close the project picker for this task.
 	ProjectPicker(String, bool),
+	/// Open or close the label picker for this task.
+	LabelPicker(String, bool),
 	/// The label being typed for this task changed.
 	LabelDraft(String),
 	/// Add this label to the task.
@@ -314,6 +316,16 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			}
 			return Task::none();
 		}
+		Action::LabelPicker(id, open) => {
+			if open {
+				state.task_editor_mut().label_picker = Some(id);
+			} else if state.task_editor().label_picker.as_deref() == Some(id.as_str()) {
+				state.task_editor_mut().label_picker = None;
+			}
+			state.task_editor_mut().label_draft.clear();
+			state.task_editor_mut().label_error = None;
+			return Task::none();
+		}
 		Action::LabelDraft(value) => {
 			state.task_editor_mut().label_draft = value;
 			state.task_editor_mut().label_error = None;
@@ -455,6 +467,8 @@ pub struct Editor {
 	pub color_input: Option<(String, String)>,
 	/// The name being edited for the open task, before it is saved.
 	pub title: String,
+	/// The description being edited inline for the open task.
+	pub description: String,
 	pub editing_title: bool,
 	pub title_error: Option<String>,
 	/// The task whose rename is in flight, so a failure stays on the name field.
@@ -463,6 +477,8 @@ pub struct Editor {
 	pub project_query: String,
 	/// The task whose project picker is open.
 	pub project_picker: Option<String>,
+	/// The task whose label picker is open.
+	pub label_picker: Option<String>,
 	/// The task whose backlog destination choices are open.
 	pub backlog_picker: Option<String>,
 	/// The label being typed for the open task, before it is added.

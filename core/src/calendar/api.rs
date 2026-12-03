@@ -1462,25 +1462,37 @@ fn event_patch_body(
 	Ok(body)
 }
 
-fn move_event_url(source: &str, event_id: &str, destination: &str) -> String {
-	format!(
+fn move_event_url(
+	source: &str,
+	event_id: &str,
+	destination: &str,
+	send_updates: Option<&str>,
+) -> String {
+	let mut url = format!(
 		"{EVENTS}/{}/events/{}/move?destination={}",
 		urlencoding::encode(source),
 		urlencoding::encode(event_id),
 		urlencoding::encode(destination),
-	)
+	);
+	if let Some(updates) = send_updates {
+		url.push_str("&sendUpdates=");
+		url.push_str(urlencoding::encode(updates).as_ref());
+	}
+	url
 }
 
-/// Moves an event, or a whole series by its master's id, to another calendar.
+/// Moves an event, or a whole series by its master's id, to another calendar
+/// (or another user's primary calendar email to transfer its organizer).
 /// Google keeps the event's id. It refuses to move a single occurrence.
 fn move_event(
 	access_token: &str,
 	source: &str,
 	event_id: &str,
 	destination: &str,
+	send_updates: Option<&str>,
 ) -> Result<(), GoogleError> {
 	post(
-		&move_event_url(source, event_id, destination),
+		&move_event_url(source, event_id, destination, send_updates),
 		access_token,
 		"",
 		"Google Calendar",
@@ -1489,7 +1501,8 @@ fn move_event(
 }
 
 /// Writes a single occurrence, its whole series, or a new series from here,
-/// taking it to `draft.calendar_id` when that is not where it is now.
+/// taking it to `draft.calendar_id` (or transferring ownership to
+/// `draft.meeting.new_organizer`) when requested.
 ///
 /// The fields are written before the move, so retrying after a refused move
 /// repeats harmless writes rather than looking on the wrong calendar.
@@ -1503,18 +1516,24 @@ pub fn save_event_scope(
 ) -> Result<Saved, GoogleError> {
 	use super::SaveScope;
 	let source = original.calendar_id.as_str();
-	let destination = draft.calendar_id.as_str();
-	let moving = source != destination;
+	let new_organizer = draft.meeting.new_organizer.as_deref().filter(|email| {
+		!email.is_empty() && !email.eq_ignore_ascii_case(&original.details.organizer_email)
+	});
+	let destination = new_organizer.unwrap_or(draft.calendar_id.as_str());
+	let moving = source != destination || new_organizer.is_some();
+	let move_updates = new_organizer.map(|_| if draft.meeting.notify { "all" } else { "none" });
 	let url = format!("{EVENTS}/{}/events", urlencoding::encode(source));
 	let instance_url = format!("{url}/{}", urlencoding::encode(&original.id));
 	let instance: serde_json::Value = get(&instance_url, access_token)?;
 	let series_id = instance["recurringEventId"].as_str();
 	if moving && scope == SaveScope::Current && series_id.is_some() {
-		return Err(
-            "One occurrence can't change calendar. Save all events, or the current and future ones."
-                .to_owned()
-                .into(),
-        );
+		return Err(if new_organizer.is_some() {
+			"One occurrence can't change organizer. Save all events, or the current and future ones."
+		} else {
+			"One occurrence can't change calendar. Save all events, or the current and future ones."
+		}
+		.to_owned()
+		.into());
 	}
 	let recurrence = draft.recurrence_lines()?;
 	let mut changes = event_patch_body(
@@ -1603,7 +1622,7 @@ pub fn save_event_scope(
 		super::calendar_tasks::write_data(&mut changes, &data)?;
 	}
 	let request_id = super::meeting::request_id()?;
-	let calendars = if moving {
+	let calendars = if moving && new_organizer.is_none() {
 		vec![source.to_owned(), destination.to_owned()]
 	} else {
 		vec![source.to_owned()]
@@ -1616,8 +1635,14 @@ pub fn save_event_scope(
 		patch_event_changes(&instance_url, access_token, &changes, notify)?;
 		let mut link = instance["htmlLink"].as_str().unwrap_or_default().to_owned();
 		if moving {
-			move_event(access_token, source, &original.id, destination)?;
-			if written.zoom_needed {
+			move_event(
+				access_token,
+				source,
+				&original.id,
+				destination,
+				move_updates,
+			)?;
+			if written.zoom_needed && new_organizer.is_none() {
 				link = link_after_move(access_token, destination, &original.id)?;
 			}
 		}
@@ -1626,7 +1651,12 @@ pub fn save_event_scope(
 		if series_id.is_none()
 			&& (!recurrence.is_empty() || !original.details.recurrence.is_empty())
 		{
-			super::series::note(destination, &original.id, calendars);
+			let owner_cal = if new_organizer.is_some() {
+				source
+			} else {
+				destination
+			};
+			super::series::note(owner_cal, &original.id, calendars);
 		}
 		return Ok(Saved {
 			link,
@@ -1721,12 +1751,17 @@ pub fn save_event_scope(
 		}
 		let mut link = master["htmlLink"].as_str().unwrap_or_default().to_owned();
 		if moving {
-			move_event(access_token, source, series_id, destination)?;
-			if written.zoom_needed {
+			move_event(access_token, source, series_id, destination, move_updates)?;
+			if written.zoom_needed && new_organizer.is_none() {
 				link = link_after_move(access_token, destination, series_id)?;
 			}
 		}
-		super::series::note(destination, series_id, calendars);
+		let owner_cal = if new_organizer.is_some() {
+			source
+		} else {
+			destination
+		};
+		super::series::note(owner_cal, series_id, calendars);
 		return Ok(Saved {
 			link,
 			zoom_needed: written.zoom_needed,
@@ -1768,13 +1803,19 @@ pub fn save_event_scope(
 	replacement["extendedProperties"]["private"][SPLIT_FROM] = serde_json::to_string(&ancestry)
 		.map_err(|e| e.to_string())?
 		.into();
-	// The new series starts out on the destination; the old one just ends. The
-	// conference it copied only survives if Google is asked to read it.
+	// The new series starts out on the user's calendar (or destination calendar);
+	// when transferring ownership to another organizer, create on the user's
+	// calendar first and then transfer via events.move.
+	let create_calendar = if new_organizer.is_some() {
+		draft.calendar_id.as_str()
+	} else {
+		destination
+	};
 	let query = super::meeting::write_query(&replacement, notify);
 	let response = post(
 		&format!(
 			"{EVENTS}/{}/events{query}",
-			urlencoding::encode(destination)
+			urlencoding::encode(create_calendar)
 		),
 		access_token,
 		&replacement.to_string(),
@@ -1792,7 +1833,7 @@ pub fn save_event_scope(
 		&truncated.to_string(),
 		"Google Calendar",
 	) {
-		if let Err(rollback) = delete_event(access_token, destination, &created.id) {
+		if let Err(rollback) = delete_event(access_token, create_calendar, &created.id) {
 			return Err(GoogleError {
 				detail: format!(
 					"{error}. Could not remove the replacement series: {rollback}. Refresh before retrying."
@@ -1803,9 +1844,22 @@ pub fn save_event_scope(
 		}
 		return Err(error);
 	}
+	if let Some(org_email) = new_organizer {
+		move_event(
+			access_token,
+			create_calendar,
+			&created.id,
+			org_email,
+			move_updates,
+		)?;
+	}
 	// The old series now ends before this occurrence; the new one carries on.
 	super::series::note(source, series_id, vec![source.to_owned()]);
-	super::series::note(destination, &created.id, vec![destination.to_owned()]);
+	super::series::note(
+		create_calendar,
+		&created.id,
+		vec![create_calendar.to_owned()],
+	);
 	Ok(Saved {
 		link: created.html_link,
 		zoom_needed: written.zoom_needed,
@@ -2430,6 +2484,11 @@ fn details_of(entry: &EventEntry) -> crate::calendar::Details {
 		link: entry.html_link.clone(),
 		meeting,
 		organizer: person_label(entry.organizer.as_ref(), false),
+		organizer_email: entry
+			.organizer
+			.as_ref()
+			.map(|person| person.email.clone())
+			.unwrap_or_default(),
 		attendees: entry
 			.attendees
 			.iter()
@@ -2709,21 +2768,28 @@ pub fn post(
 	body: &str,
 	context: &str,
 ) -> Result<String, GoogleError> {
-	let value: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
-	let (address, value) = super::event_color::prepare(url, access_token, &value)?;
-	let url = address.as_str();
-	let encoded = value.to_string();
-	let body = encoded.as_str();
+	let (address, encoded);
+	let (url, body) = if body.is_empty() {
+		(url, body)
+	} else {
+		let value: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
+		let prepared = super::event_color::prepare(url, access_token, &value)?;
+		address = prepared.0;
+		encoded = prepared.1.to_string();
+		(address.as_str(), encoded.as_str())
+	};
 
 	#[cfg(test)]
 	if let Some(answer) = faked_google("POST", url, Some(body)) {
 		return answer;
 	}
-	let result = agent()
+	let mut request = agent()
 		.post(url)
-		.header("Authorization", &format!("Bearer {access_token}"))
-		.header("Content-Type", "application/json")
-		.send(body);
+		.header("Authorization", &format!("Bearer {access_token}"));
+	if !body.is_empty() {
+		request = request.header("Content-Type", "application/json");
+	}
+	let result = request.send(body);
 
 	google::send(context, result)?
 		.into_body()
@@ -3192,12 +3258,70 @@ mod tests {
 	#[test]
 	fn moving_an_event_names_both_calendars_encoded() {
 		assert_eq!(
-			super::move_event_url("me@example.com", "abc", "team#x@group.calendar.google.com"),
+			super::move_event_url(
+				"me@example.com",
+				"abc",
+				"team#x@group.calendar.google.com",
+				None
+			),
 			format!(
 				"{}/me%40example.com/events/abc/move?destination=team%23x%40group.calendar.google.com",
 				super::EVENTS
 			)
 		);
+		assert_eq!(
+			super::move_event_url("me@example.com", "abc", "bob@example.com", Some("all")),
+			format!(
+				"{}/me%40example.com/events/abc/move?destination=bob%40example.com&sendUpdates=all",
+				super::EVENTS
+			)
+		);
+	}
+
+	#[test]
+	fn changing_organizer_calls_google_events_move_api() {
+		let mut original = super::super::sample_snapshot().events.remove(0);
+		original.calendar_id = "alice@example.com".into();
+		original.details.organizer = "Alice".into();
+		original.details.organizer_email = "alice@example.com".into();
+		original.details.attendance.organizer = true;
+		let mut draft = super::super::EditDraft::from_event(&original);
+		draft
+			.meeting
+			.update(super::super::meeting::Action::OrganizerSelect {
+				email: "bob@example.com".into(),
+				name: "Bob".into(),
+			});
+		let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::<(String, String)>::new()));
+		let recorded = calls.clone();
+		super::with_transport(
+			Box::new(move |method, url, _body| {
+				recorded
+					.borrow_mut()
+					.push((method.to_owned(), url.to_owned()));
+				Ok(
+					r#"{"id":"standup","htmlLink":"https://calendar.google.com/event?eid=1"}"#
+						.into(),
+				)
+			}),
+			|| {
+				super::save_event_scope(
+					"token",
+					&original,
+					&draft,
+					super::super::SaveScope::Current,
+					&draft.description,
+					None,
+				)
+				.unwrap();
+			},
+		);
+		let calls = calls.borrow();
+		assert!(calls.iter().any(|(method, url)| {
+			method == "POST"
+				&& url.contains("/events/")
+				&& url.contains("/move?destination=bob%40example.com&sendUpdates=all")
+		}));
 	}
 
 	#[test]

@@ -1308,6 +1308,7 @@ impl TaskFields {
 }
 
 /// Labels already used on the day's tasks, offered so they need no retyping.
+#[cfg(test)]
 pub fn label_suggestions(events: &[Event], current: &[String], query: &str) -> Vec<String> {
 	let query = query.trim().to_lowercase();
 	if query.is_empty() {

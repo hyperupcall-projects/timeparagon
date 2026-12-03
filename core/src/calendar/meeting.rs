@@ -299,6 +299,30 @@ pub struct Form {
 	pub reply_to_series: bool,
 	pub can_manage: bool,
 	pub can_invite: bool,
+	/// Current organizer's display name (or email if unnamed).
+	#[serde(default)]
+	pub organizer: String,
+	/// Current organizer's email address, when known.
+	#[serde(default)]
+	pub organizer_email: String,
+	/// Whether the user is allowed to transfer ownership of this event.
+	#[serde(default)]
+	pub can_change_organizer: bool,
+	/// Staged new organizer email, transferred on Save via Google's events.move API.
+	#[serde(default)]
+	pub new_organizer: Option<String>,
+	/// Display name of the staged new organizer, when picked from contacts.
+	#[serde(default)]
+	pub new_organizer_name: String,
+	/// Whether the change-organizer picker is currently open.
+	#[serde(default)]
+	pub changing_organizer: bool,
+	/// Search query / email typed into the change-organizer field.
+	#[serde(default)]
+	pub organizer_query: String,
+	/// Validation error on the change-organizer field.
+	#[serde(default)]
+	pub organizer_problem: Option<String>,
 	new: bool,
 	saved_guests: Vec<Guest>,
 	saved_permissions: Permissions,
@@ -318,6 +342,14 @@ impl Default for Form {
 			reply_to_series: false,
 			can_manage: true,
 			can_invite: true,
+			organizer: String::new(),
+			organizer_email: String::new(),
+			can_change_organizer: false,
+			new_organizer: None,
+			new_organizer_name: String::new(),
+			changing_organizer: false,
+			organizer_query: String::new(),
+			organizer_problem: None,
 			new: true,
 			saved_guests: Vec::new(),
 			saved_permissions: Permissions::default(),
@@ -345,6 +377,19 @@ pub enum Action {
 	SeeGuests(bool),
 	Notify(bool),
 	ReplyToSeries(bool),
+	/// Open or close the change-organizer picker.
+	OrganizerToggle,
+	/// The search/email input in the change-organizer picker changed.
+	OrganizerQuery(String),
+	/// Choose a person from contacts/directory as the new organizer.
+	OrganizerSelect {
+		email: String,
+		name: String,
+	},
+	/// Submit whatever email address was typed as the new organizer.
+	OrganizerSubmitTyped,
+	/// Revert a staged organizer change back to the original organizer.
+	OrganizerReset,
 }
 
 /// What a save has to do on top of writing the event's fields.
@@ -369,12 +414,37 @@ impl Form {
 			conference,
 			can_manage: attendance.can_manage(),
 			can_invite: attendance.can_invite(),
+			organizer: details.organizer.clone(),
+			organizer_email: details.organizer_email.clone(),
+			can_change_organizer: attendance.organizer,
 			new: false,
 			saved_guests: attendance.guests.clone(),
 			saved_permissions: attendance.permissions,
 			saved_conference: conference,
 			..Self::default()
 		}
+	}
+
+	/// The organizer name (or email) currently shown in the form.
+	pub fn displayed_organizer(&self) -> String {
+		if let Some(email) = &self.new_organizer {
+			if self.new_organizer_name.is_empty() {
+				email.clone()
+			} else {
+				format!("{} ({email})", self.new_organizer_name)
+			}
+		} else if !self.organizer.is_empty() {
+			self.organizer.clone()
+		} else {
+			self.organizer_email.clone()
+		}
+	}
+
+	/// The email of whoever is currently selected as organizer.
+	pub fn effective_organizer_email(&self) -> &str {
+		self.new_organizer
+			.as_deref()
+			.unwrap_or(&self.organizer_email)
 	}
 
 	pub fn update(&mut self, action: Action) {
@@ -418,8 +488,49 @@ impl Form {
 			}
 			Action::Notify(value) => self.notify = value,
 			Action::ReplyToSeries(value) => self.reply_to_series = value,
+			Action::OrganizerToggle if self.can_change_organizer => {
+				self.changing_organizer = !self.changing_organizer;
+				self.organizer_query.clear();
+				self.organizer_problem = None;
+			}
+			Action::OrganizerQuery(query) if self.can_change_organizer => {
+				self.organizer_query = query;
+				self.organizer_problem = None;
+			}
+			Action::OrganizerSelect { email, name } if self.can_change_organizer => {
+				self.set_new_organizer(&email, name);
+			}
+			Action::OrganizerSubmitTyped if self.can_change_organizer => {
+				let email = self.organizer_query.trim().to_owned();
+				if is_email(&email) {
+					self.set_new_organizer(&email, String::new());
+				} else if !email.is_empty() {
+					self.organizer_problem =
+						Some("Enter an email address, or pick a person".to_owned());
+				}
+			}
+			Action::OrganizerReset if self.can_change_organizer => {
+				self.new_organizer = None;
+				self.new_organizer_name.clear();
+				self.changing_organizer = false;
+				self.organizer_query.clear();
+				self.organizer_problem = None;
+			}
 			_ => {}
 		}
+	}
+
+	fn set_new_organizer(&mut self, email: &str, name: String) {
+		if !self.organizer_email.is_empty() && self.organizer_email.eq_ignore_ascii_case(email) {
+			self.new_organizer = None;
+			self.new_organizer_name.clear();
+		} else {
+			self.new_organizer = Some(email.to_owned());
+			self.new_organizer_name = name;
+		}
+		self.changing_organizer = false;
+		self.organizer_query.clear();
+		self.organizer_problem = None;
 	}
 
 	fn add(&mut self, email: &str, name: String) {
@@ -445,6 +556,12 @@ impl Form {
 		if is_email(&email) {
 			self.add(&email, String::new());
 		}
+		if self.changing_organizer && self.can_change_organizer {
+			let org_email = self.organizer_query.trim().to_owned();
+			if is_email(&org_email) {
+				self.set_new_organizer(&org_email, String::new());
+			}
+		}
 	}
 
 	/// Whether saving should send the user to the browser to add Zoom.
@@ -461,8 +578,8 @@ impl Form {
 	}
 
 	/// What was just written is now the starting point for the next save.
-	/// Whether guests, their permissions or the call differ from what was
-	/// last saved, so saving has something to write.
+	/// Whether guests, their permissions, the call or the organizer differ
+	/// from what was last saved, so saving has something to write.
 	pub fn edited(&self) -> bool {
 		let flags = |guests: &[Guest]| -> Vec<(String, bool)> {
 			let mut flags: Vec<_> = guests
@@ -475,12 +592,25 @@ impl Form {
 		flags(&self.guests) != flags(&self.saved_guests)
 			|| self.permissions != self.saved_permissions
 			|| self.conference != self.saved_conference
+			|| self.new_organizer.is_some()
 	}
 
 	pub fn mark_saved(&mut self) {
 		self.saved_guests = self.guests.clone();
 		self.saved_permissions = self.permissions;
 		self.saved_conference = self.conference;
+		if let Some(email) = self.new_organizer.take() {
+			self.organizer = if self.new_organizer_name.is_empty() {
+				email.clone()
+			} else {
+				std::mem::take(&mut self.new_organizer_name)
+			};
+			self.organizer_email = email;
+			self.can_change_organizer = false;
+			self.changing_organizer = false;
+			self.organizer_query.clear();
+			self.organizer_problem = None;
+		}
 		self.new = false;
 	}
 
@@ -930,6 +1060,46 @@ mod tests {
 		form.update(Action::AddTyped);
 		assert_eq!(form.guests.len(), 1);
 		assert!(form.query.is_empty() && form.problem.is_none());
+	}
+
+	#[test]
+	fn organizer_can_be_changed_and_reset_when_allowed() {
+		let mut details = organized(Vec::new(), "");
+		details.organizer = "Alice".into();
+		details.organizer_email = "alice@example.com".into();
+		let mut form = Form::from_event(&details);
+		assert!(form.can_change_organizer);
+		assert_eq!(form.displayed_organizer(), "Alice");
+		assert!(!form.edited());
+
+		form.update(Action::OrganizerToggle);
+		assert!(form.changing_organizer);
+		form.update(Action::OrganizerQuery("not-an-email".into()));
+		form.update(Action::OrganizerSubmitTyped);
+		assert!(form.organizer_problem.is_some());
+		assert!(form.new_organizer.is_none());
+
+		form.update(Action::OrganizerSelect {
+			email: "bob@example.com".into(),
+			name: "Bob".into(),
+		});
+		assert_eq!(form.new_organizer.as_deref(), Some("bob@example.com"));
+		assert_eq!(form.displayed_organizer(), "Bob (bob@example.com)");
+		assert!(form.edited());
+
+		form.update(Action::OrganizerReset);
+		assert!(form.new_organizer.is_none());
+		assert!(!form.edited());
+
+		// Non-organizers cannot change the organizer.
+		details.attendance.organizer = false;
+		let mut readonly = Form::from_event(&details);
+		assert!(!readonly.can_change_organizer);
+		readonly.update(Action::OrganizerSelect {
+			email: "bob@example.com".into(),
+			name: "Bob".into(),
+		});
+		assert!(readonly.new_organizer.is_none());
 	}
 
 	#[test]

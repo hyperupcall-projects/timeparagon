@@ -85,10 +85,11 @@ pub enum MonthPicker {
 	Overview,
 }
 
-/// The multi-line text fields of the event and habit forms.
+/// The multi-line text fields of the event, task and habit forms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FormField {
 	EventEdit,
+	TaskDescription,
 	HabitNotes,
 }
 
@@ -96,6 +97,7 @@ pub enum FormField {
 /// redraws, while the form's draft holds the saved copy of the text.
 pub struct FormEditors {
 	pub event_edit: text_editor::Content,
+	pub task_edit: text_editor::Content,
 	pub habit_notes: text_editor::Content,
 }
 
@@ -103,6 +105,7 @@ impl FormEditors {
 	fn new() -> Self {
 		Self {
 			event_edit: text_editor::Content::new(),
+			task_edit: text_editor::Content::new(),
 			habit_notes: text_editor::Content::new(),
 		}
 	}
@@ -110,6 +113,7 @@ impl FormEditors {
 	fn get_mut(&mut self, field: FormField) -> &mut text_editor::Content {
 		match field {
 			FormField::EventEdit => &mut self.event_edit,
+			FormField::TaskDescription => &mut self.task_edit,
 			FormField::HabitNotes => &mut self.habit_notes,
 		}
 	}
@@ -831,8 +835,10 @@ pub enum EventMessage {
 		Result<(calendar::Event, calendar::EditDraft), String>,
 	),
 	EventEndDateChanged(String),
+	EventLabelPickerToggled,
 	EventLabelDraft(String),
 	EventLabelAdd,
+	EventLabelPicked(String),
 	EventLabelRemove(String),
 	FormEdited(FormField, text_editor::Action),
 	EventOpened(String),
@@ -1541,11 +1547,13 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
 	let routine = crate::routines::pump(state);
 	crate::routines::sync_editors(state);
 	let edit = state.calendar.edit_draft.as_ref();
+	let task_desc = state.task_editor.description.as_str();
 	for (editor, value) in [
 		(
 			&mut state.form_editors.event_edit,
 			edit.map(|d| d.description.as_str()),
 		),
+		(&mut state.form_editors.task_edit, Some(task_desc)),
 		(
 			&mut state.form_editors.habit_notes,
 			state.habits.form.as_ref().map(|form| form.notes.as_str()),

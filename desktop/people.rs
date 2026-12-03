@@ -18,8 +18,8 @@ use crate::config::CalendarSettings;
 use crate::integrations::accounts::{self, Login};
 
 pub use timeparagon_core::people::{
-	Book, Contact, Edit, Entry, Field, Group, List, MIN_SEARCH, PAGE, Problem, SEARCH_DELAY, api,
-	cache, parse_all,
+	Book, Contact, Edit, Entry, Field, Group, Invitee, List, MIN_SEARCH, PAGE, Problem,
+	SEARCH_DELAY, api, cache, parse_all, search_invitees,
 };
 
 impl From<WorkerFailed> for Problem {
@@ -186,13 +186,6 @@ impl Store {
 /// How many people the guest picker suggests at a time.
 const GUEST_SUGGESTIONS: usize = 8;
 
-/// Someone who can be invited to an event.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Invitee {
-	pub name: String,
-	pub email: String,
-}
-
 impl Store {
 	/// Everyone matching `query` from every account's contacts and directory,
 	/// once per address, leaving out `taken`. Contacts come first.
@@ -200,44 +193,62 @@ impl Store {
 		if query.trim().chars().count() < MIN_SEARCH {
 			return Vec::new();
 		}
-		let saved = self.books.iter().flat_map(|book| &book.contacts);
-		let directory = self.books.iter().flat_map(|book| &book.directory_seen);
-		let mut found: Vec<Invitee> = Vec::new();
-		for contact in saved.chain(directory).filter(|c| c.matches(query)) {
-			for email in &contact.emails {
-				let known = |other: &str| other.eq_ignore_ascii_case(email);
-				if !taken.iter().any(|t| known(t)) && !found.iter().any(|f| known(&f.email)) {
-					found.push(Invitee {
-						name: contact.name.clone(),
-						email: email.clone(),
-					});
-				}
-			}
-		}
+		let mut found = search_invitees(&self.books, std::iter::empty(), query, taken);
 		found.truncate(GUEST_SUGGESTIONS);
 		found
 	}
+
+	/// Everyone matching `query` across all connected accounts' contacts,
+	/// Workspace directories, and people seen on loaded calendar events,
+	/// once per address and leaving out `taken`.
+	pub fn search_people(
+		&self,
+		events: &[crate::calendar::Event],
+		query: &str,
+		taken: &[String],
+	) -> Vec<Invitee> {
+		search_invitees(
+			&self.books,
+			crate::calendar::event_people(events),
+			query,
+			taken,
+		)
+	}
 }
 
-/// What the guest picker's search needs from Google: contacts that may never
-/// have been loaded, as the People screen is what normally asks for them, and
-/// the directory, which is only ever searched.
+/// Ensures contacts from all connected accounts have been refreshed at least
+/// once this session (e.g. when opening the organizer picker).
+pub fn ensure_contacts_loaded(state: &mut State) -> Task<Message> {
+	let people = &mut state.people;
+	if !people.live || people.guests_refreshed || people.listing {
+		return Task::none();
+	}
+	people.guests_refreshed = true;
+	refresh(state)
+}
+
+/// What the guest/organizer picker's search needs from Google: contacts that
+/// may never have been loaded, as the People screen is what normally asks for
+/// them, and the directory, which is only ever searched.
 pub fn search_guests(state: &mut State, query: &str) -> Task<Message> {
 	let people = &mut state.people;
 	people.guest_generation += 1;
-	if !people.live || query.trim().chars().count() < MIN_SEARCH {
+	if !people.live {
 		return Task::none();
 	}
-	let generation = people.guest_generation;
-	let query = query.trim().to_owned();
-	let refresh = if people.guests_refreshed || people.listing {
+	let refresh_task = if people.guests_refreshed || people.listing {
 		Task::none()
 	} else {
 		people.guests_refreshed = true;
 		refresh(state)
 	};
+	if query.trim().chars().count() < MIN_SEARCH {
+		return refresh_task;
+	}
+	let generation = state.people.guest_generation;
+	let query = query.trim().to_owned();
 	Task::batch([
-		refresh,
+		refresh_task,
 		blocking::run(move || std::thread::sleep(SEARCH_DELAY))
 			.map(move |()| Message::People(Action::GuestSearchDue(generation, query.clone()))),
 	])

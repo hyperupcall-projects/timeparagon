@@ -821,12 +821,15 @@ fn a_task_details_card_has_no_google_tasks_link_or_status() {
 	task.details.status = "Needs action".into();
 	task.details.link = "https://tasks.google.com/task/abc".into();
 	task.details.description = "Bring the form".into();
-	state.calendar.open_event = Some("task:abc".into());
+	let _ = app::update(
+		&mut state,
+		Message::Event(EventMessage::EventOpened("task:abc".into())),
+	);
 
 	let mut ui = render(&state, Size::new(260.0, 600.0));
 
 	assert!(ui.find("Team offsite").is_ok());
-	assert!(ui.find("Bring the form").is_ok());
+	assert!(ui.find("Description").is_ok());
 	assert!(ui.find("Needs action").is_err());
 }
 
@@ -1537,7 +1540,7 @@ fn the_task_editor_sets_project_and_priority_and_offers_a_location() -> Result<(
 
 	// Projects are added through a picker with its own search box.
 	let mut ui = render(&state, size);
-	let _ = ui.click("+ Add project")?;
+	let _ = ui.click("Add project")?;
 	assert!(ui.into_messages().any(|message| matches!(message,
         Message::TaskEditor(timeparagon::task_editor::Action::ProjectPicker(id, true)) if id == "task:backlog")));
 	let _ = app::update(
@@ -1606,12 +1609,27 @@ fn the_task_editor_adds_custom_labels() -> Result<(), Error> {
 		&mut state,
 		Message::Event(EventMessage::EventOpened("task:backlog".into())),
 	);
+
+	// Open the label picker, type a custom label, and click "Create label".
+	let mut ui = render(&state, Size::new(560.0, 1400.0));
+	let _ = ui.click("Add label")?;
+	assert!(ui.into_messages().any(|message| matches!(
+		message,
+		Message::TaskEditor(timeparagon::task_editor::Action::LabelPicker(id, true))
+			if id == "task:backlog"
+	)));
+	let _ = app::update(
+		&mut state,
+		Message::TaskEditor(timeparagon::task_editor::Action::LabelPicker(
+			"task:backlog".into(),
+			true,
+		)),
+	);
 	state.task_editor_mut().label_draft = "deep work".into();
 
-	// Tall enough that the labels row is inside the editor's scroll viewport.
 	let mut ui = render(&state, Size::new(560.0, 1400.0));
-	assert!(ui.find("Add a label…").is_err()); // the typed text replaces the hint
-	let _ = ui.click("Add")?;
+	assert!(ui.find("Search labels…").is_err()); // the typed text replaces the hint
+	let _ = ui.click("Create label")?;
 	assert!(ui.into_messages().any(|message| matches!(message,
         Message::TaskEditor(timeparagon::task_editor::Action::AddLabel(id, label))
             if id == "task:backlog" && label == "deep work")));

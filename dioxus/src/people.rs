@@ -126,6 +126,8 @@ pub struct Store {
 	pub open: Option<Opened>,
 	generation: u64,
 	search_generation: u64,
+	guest_generation: u64,
+	guests_refreshed: bool,
 }
 
 impl Store {
@@ -557,6 +559,23 @@ impl Store {
 		true
 	}
 
+	/// Everyone matching `query` across all accounts' contacts, directories,
+	/// and people seen on loaded calendar events, excluding `taken`.
+	pub fn search_people(
+		&self,
+		events: &[timeparagon_core::calendar::Event],
+		query: &str,
+		taken: &[String],
+	) -> Vec<shared::Invitee> {
+		let all_books: Vec<Book> = self.books.iter().chain(&self.others).cloned().collect();
+		shared::search_invitees(
+			&all_books,
+			timeparagon_core::calendar::event_people(events),
+			query,
+			taken,
+		)
+	}
+
 	fn snapshot(&self) -> Option<(PathBuf, cache::Snapshot)> {
 		let path = self.cache_path.clone()?;
 		let books: Vec<Book> = self.books.iter().chain(&self.others).cloned().collect();
@@ -672,6 +691,77 @@ fn search_directories(mut store: Signal<Store>, settings: CalendarSettings, gene
 			}
 		});
 	}
+}
+
+/// Ensures cached contacts are loaded and starts one background refresh if needed.
+pub fn ensure_loaded(mut store: Signal<Store>, settings: CalendarSettings) {
+	store.write().start();
+	let needs_refresh = {
+		let mut s = store.write();
+		if s.live && !s.guests_refreshed && !s.listing {
+			s.guests_refreshed = true;
+			true
+		} else {
+			false
+		}
+	};
+	if needs_refresh {
+		refresh(store, settings);
+	}
+}
+
+/// Searches contacts and Workspace directories for the meeting guest/organizer pickers.
+pub fn search_guests(mut store: Signal<Store>, settings: CalendarSettings, query: String) {
+	ensure_loaded(store, settings.clone());
+	let generation = {
+		let mut s = store.write();
+		s.guest_generation += 1;
+		s.guest_generation
+	};
+	if !store.peek().live || !shared::searches_directory(&query) {
+		return;
+	}
+	let query = query.trim().to_owned();
+	spawn_forever(async move {
+		tokio::time::sleep(shared::SEARCH_DELAY).await;
+		if store.peek().guest_generation != generation {
+			return;
+		}
+		let logins: Vec<Login> = store
+			.peek()
+			.books
+			.iter()
+			.filter(|b| b.may_search())
+			.map(|b| b.login.clone())
+			.collect();
+		for login in logins {
+			let (settings, query) = (settings.clone(), query.clone());
+			spawn_forever(async move {
+				let result = worker(move || {
+					let token = token(&settings)?;
+					api::search_directory(&token, &query)
+				})
+				.await;
+				let mut persist_needed = false;
+				if let Some(book) = store.write().book_mut(&login.label) {
+					match result {
+						Ok(Directory::Found(people)) => {
+							book.remember(&shared::parse_all(people, &[]));
+							persist_needed = true;
+						}
+						Ok(Directory::None) => {
+							book.has_no_directory();
+							persist_needed = true;
+						}
+						Err(_) => {}
+					}
+				}
+				if persist_needed {
+					persist(store);
+				}
+			});
+		}
+	});
 }
 
 /// Takes in what was typed in the search box, and asks the directories once

@@ -199,7 +199,7 @@ pub(super) fn AuxiliarySheets() -> Element {
 	let selected_day = current_day();
 	let snapshot = snapshot_memo();
 	let begin_alarm = navigation::use_begin_alarm();
-	let people_store = use_signal(people::Store::live);
+	let people_store = use_context::<Signal<people::Store>>();
 	let notes_store = use_context::<notes::NotesStore>();
 	let scratch_sheet = show_scratch().map(|page| {
 		rsx! {

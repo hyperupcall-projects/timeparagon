@@ -58,6 +58,15 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			let value =
 				if let Some(draft) = state.calendar.edit_draft.as_ref().filter(|d| d.id == id) {
 					draft.description.clone()
+				} else if id == crate::inbox::DRAFT_ID {
+					state.task_description.text()
+				} else if state.calendar.open_event.as_deref() == Some(id.as_str())
+					&& state
+						.calendar
+						.event(&id)
+						.is_some_and(|e| e.task_ref().is_some())
+				{
+					state.task_editor.description.clone()
 				} else if let Some(event) = state.calendar.event(&id) {
 					event.details.description.clone()
 				} else {
@@ -86,7 +95,13 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 				// Save button is used. Saving a new habit here would close
 				// its pane as soon as the creation request finishes.
 				Task::none()
+			} else if id == crate::inbox::DRAFT_ID {
+				state.task_description = text_editor::Content::with_text(&value);
+				Task::none()
 			} else {
+				if state.calendar.open_event.as_deref() == Some(id.as_str()) {
+					state.task_editor.description = value.clone();
+				}
 				crate::timeblocking::update(
 					state,
 					crate::timeblocking::Action::SaveDescription(id, value),
@@ -148,6 +163,13 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			}
 			Task::none()
 		}
+		EventMessage::EventLabelPickerToggled => {
+			if let Some(draft) = &mut state.calendar.edit_draft {
+				draft.label_picker_open = !draft.label_picker_open;
+				draft.label_draft.clear();
+			}
+			Task::none()
+		}
 		EventMessage::EventLabelDraft(value) => {
 			if let Some(draft) = &mut state.calendar.edit_draft {
 				draft.label_draft = value;
@@ -157,7 +179,27 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 		EventMessage::EventLabelAdd => {
 			if let Some(draft) = &mut state.calendar.edit_draft {
 				let label = draft.label_draft.trim().trim_start_matches('#').to_owned();
-				if !label.is_empty() && !draft.labels.contains(&label) {
+				if !label.is_empty()
+					&& !draft
+						.labels
+						.iter()
+						.any(|existing| existing.eq_ignore_ascii_case(&label))
+				{
+					draft.labels.push(label);
+				}
+				draft.label_draft.clear();
+			}
+			Task::none()
+		}
+		EventMessage::EventLabelPicked(label) => {
+			if let Some(draft) = &mut state.calendar.edit_draft {
+				let label = label.trim().trim_start_matches('#').to_owned();
+				if !label.is_empty()
+					&& !draft
+						.labels
+						.iter()
+						.any(|existing| existing.eq_ignore_ascii_case(&label))
+				{
 					draft.labels.push(label);
 				}
 				draft.label_draft.clear();
@@ -179,6 +221,9 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 					if let Some(d) = &mut state.calendar.edit_draft {
 						d.description = value;
 					}
+				}
+				FormField::TaskDescription => {
+					state.task_editor.description = value;
 				}
 				FormField::HabitNotes => {
 					if let Some(form) = &mut state.habits.form {
@@ -250,6 +295,7 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 				if is_task {
 					let mut editor = crate::task_editor::Editor::new(&mut state.task_operations);
 					editor.title = event.title.clone();
+					editor.description = event.details.description.clone();
 					editor.seed_schedule(&event);
 					state.task_editor = editor;
 				}
@@ -307,6 +353,16 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			Task::batch(close_block.into_iter().chain(habit_load).chain(series_load))
 		}
 		EventMessage::EventClosed => {
+			let save_task_desc = state
+				.calendar
+				.open_event
+				.as_deref()
+				.and_then(|id| state.calendar.event(id))
+				.filter(|event| {
+					event.task_ref().is_some()
+						&& event.details.description != state.task_editor.description
+				})
+				.map(|event| (event.id.clone(), state.task_editor.description.clone()));
 			state.clock_open = None;
 			state.notes.attach_target = None;
 			state.calendar.open_event = None;
@@ -316,7 +372,14 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			}
 			state.calendar.detail_event = None;
 			state.inbox.picker = None;
-			Task::none()
+			if let Some((id, value)) = save_task_desc {
+				crate::timeblocking::update(
+					state,
+					crate::timeblocking::Action::SaveDescription(id, value),
+				)
+			} else {
+				Task::none()
+			}
 		}
 		EventMessage::EventTimeChanged { id, start, end } => {
 			if state.calendar.pending_move.is_some() {

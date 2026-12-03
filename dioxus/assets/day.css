@@ -2000,8 +2000,204 @@ textarea {
 }
 
 .editor-notes {
+    resize: none;
+    line-height: 1.4;
+    min-height: calc(2 * 1.4em + 16px);
+    max-height: calc(6 * 1.4em + 16px);
+}
+
+.editor-description-box {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-control);
+    overflow: hidden;
+    background: var(--card);
+}
+
+.editor-description-box .editor-notes {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}
+
+.editor-see-more {
+    appearance: none;
+    display: block;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-top: 1px solid var(--hairline);
+    background: var(--hover);
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    text-align: center;
+    cursor: pointer;
+}
+
+.editor-see-more:hover {
+    color: var(--text);
+}
+
+.editor-external-btn {
+    appearance: none;
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.editor-external-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+}
+
+.editor-external-btn svg,
+.editor-footer-icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+.editor-meeting-guests {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    align-items: start;
+}
+
+.editor-people-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 160px;
+    overflow-y: auto;
+}
+
+.editor-footer-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    width: 100%;
+}
+
+.editor-close-btn {
+    flex: 2;
+    min-width: 0;
+    min-height: 40px;
+}
+
+.editor-save-group {
+    flex: 3;
+    min-width: 0;
+    display: flex;
+    align-items: stretch;
+}
+
+.editor-trash-group {
+    flex: none;
+    display: flex;
+    align-items: stretch;
+}
+
+.editor-split {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-control);
+    overflow: hidden;
+    background: var(--card);
+    min-height: 40px;
+}
+
+.editor-split.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--on-accent, #fff);
+}
+
+.editor-split-main,
+.editor-split-arrow {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    min-height: 40px;
+}
+
+.editor-split-main {
+    flex: 1;
+    padding: 0 12px;
+}
+
+.editor-trash-group .editor-split-main {
+    flex: none;
+    width: 42px;
+    padding: 0;
+}
+
+.editor-split-arrow {
+    flex: none;
+    width: 34px;
+    padding: 0;
+    border-left: 1px solid var(--hairline);
+}
+
+.editor-split.primary .editor-split-arrow {
+    border-left-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+
+.editor-split-arrow svg {
+    width: 18px;
+    height: 18px;
+}
+
+.editor-split-main:hover,
+.editor-split-arrow:hover {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.editor-split-main:disabled,
+.editor-split-arrow:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.editor-scope-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    background: var(--card);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-floating);
+}
+
+.editor-description-modal {
+    max-width: 640px;
+    width: min(640px, calc(100% - 24px));
+}
+
+.editor-description-full {
+    min-height: 240px;
+    max-height: 55vh;
     resize: vertical;
-    min-height: 88px;
 }
 
 .editor-value {

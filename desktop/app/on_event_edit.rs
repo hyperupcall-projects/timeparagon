@@ -57,14 +57,29 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			else {
 				return Task::none();
 			};
+			enum SearchOp {
+				None,
+				EnsureContacts,
+				Query(String),
+			}
 			let search = match &action {
-				calendar::meeting::Action::Query(query) => Some(query.clone()),
-				_ => None,
+				calendar::meeting::Action::Query(query)
+				| calendar::meeting::Action::OrganizerQuery(query) => SearchOp::Query(query.clone()),
+				calendar::meeting::Action::OrganizerToggle => {
+					if !draft.meeting.changing_organizer {
+						SearchOp::EnsureContacts
+					} else {
+						SearchOp::None
+					}
+				}
+				_ => SearchOp::None,
 			};
 			draft.meeting.update(action);
-			search.map_or_else(Task::none, |query| {
-				crate::people::search_guests(state, &query)
-			})
+			match search {
+				SearchOp::Query(query) => crate::people::search_guests(state, &query),
+				SearchOp::EnsureContacts => crate::people::ensure_contacts_loaded(state),
+				SearchOp::None => Task::none(),
+			}
 		}
 		EventEditMessage::EventEditOptions(action) => {
 			if let Some(draft) = &mut state.calendar.edit_draft

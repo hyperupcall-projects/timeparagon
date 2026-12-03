@@ -1,5 +1,6 @@
-//! The Meeting section of the event form: the video call, the guests and what
-//! they may do, and the user's answer when they are one of those guests.
+//! The Meeting section of the event form: the organizer (with ownership
+//! transfer when allowed), the video call, the guests and their permissions in
+//! two columns, and the user's answer when they are one of those guests.
 
 use super::*;
 use crate::calendar::meeting::{Action, Conference, Form, Response};
@@ -17,10 +18,20 @@ pub(super) fn meeting_section<'a>(
 	let hint = |words: &'static str| text(words).size(size - 1.0).style(text::secondary);
 	let mut section = column![].spacing(metrics.spacing).width(Fill);
 
-	if let Some(event) = event.filter(|event| event.details.attendance.can_reply()) {
-		section = section.push(reply_row(form, event, metrics, message));
+	// 1. Organizer at the top, in the same regular label font size, with the
+	// ability to change organizer when allowed.
+	section = section.push(organizer_block(state, form, event, metrics, message));
+
+	if let Some(event) = event {
+		for link in super::super::meetings::links(event) {
+			section = section.push(super::super::meetings::join_button(link, metrics));
+		}
+		if event.details.attendance.can_reply() {
+			section = section.push(reply_row(form, event, metrics, message));
+		}
 	}
 
+	// 2. Video call underneath Organizer.
 	if form.can_manage {
 		let mut choices = vec![Conference::None, Conference::Meet, Conference::Zoom];
 		if form.conference == Conference::Other {
@@ -68,40 +79,20 @@ pub(super) fn meeting_section<'a>(
 		section = section.push(video);
 	}
 
-	section = section.push(guest_list(state, form, event, metrics, message));
-
+	// 3. Guests (left half) and Guest permissions (right half).
+	let guests = guest_list(state, form, event, metrics, message);
 	if form.can_manage {
-		let permission = |label: &'static str, value: bool, change: Option<fn(bool) -> Action>| {
-			crate::ui::controls::toggler(value)
-				.label(label)
-				.text_size(size)
-				.on_toggle_maybe(change.map(|change| move |v| message(change(v))))
-		};
-		// Whoever may modify the event can do the other two regardless.
-		let locked = form.permissions.modify;
+		let permissions = guest_permissions(form, metrics, message);
 		section = section.push(
-			column![
-				caption("Guest permissions"),
-				permission(
-					"Modify event",
-					form.permissions.modify,
-					Some(Action::Modify)
-				),
-				permission(
-					"Invite others",
-					form.permissions.invite_others,
-					(!locked).then_some(Action::InviteOthers as fn(bool) -> Action),
-				),
-				permission(
-					"See guest-list",
-					form.permissions.see_guests,
-					(!locked).then_some(Action::SeeGuests as fn(bool) -> Action),
-				),
+			row![
+				container(guests).width(Length::FillPortion(1)),
+				container(permissions).width(Length::FillPortion(1)),
 			]
-			.spacing(8)
+			.spacing(12)
+			.align_y(Alignment::Start)
 			.width(Fill),
 		);
-		if !form.guests.is_empty() {
+		if !form.guests.is_empty() || form.new_organizer.is_some() {
 			section = section.push(
 				crate::ui::controls::checkbox(form.notify)
 					.label("Email invitations and updates to guests")
@@ -109,8 +100,188 @@ pub(super) fn meeting_section<'a>(
 					.text_size(size),
 			);
 		}
+	} else {
+		section = section.push(guests);
 	}
+
 	section.into()
+}
+
+fn organizer_block<'a>(
+	state: &'a State,
+	form: &'a Form,
+	event: Option<&'a Event>,
+	metrics: &Metrics,
+	message: fn(Action) -> Message,
+) -> Element<'a, Message> {
+	let size = metrics.label();
+	let displayed = form.displayed_organizer();
+	let name = if !displayed.is_empty() {
+		displayed
+	} else if let Some(primary) = state
+		.calendar
+		.calendars
+		.iter()
+		.find(|c| c.primary && !c.is_task_list())
+		.filter(|_| event.is_none() || event.is_some_and(|e| e.details.attendance.organizer))
+	{
+		primary.id.clone()
+	} else {
+		"Unknown".to_owned()
+	};
+
+	let mut header_row = row![text(name).size(size).width(Fill),]
+		.spacing(6)
+		.align_y(Alignment::Center)
+		.width(Fill);
+
+	if form.can_change_organizer {
+		if form.new_organizer.is_some() {
+			header_row = header_row.push(
+				button(text("Reset").size(size - 1.0))
+					.on_press(message(Action::OrganizerReset))
+					.style(crate::ui::controls::ghost),
+			);
+		}
+		header_row = header_row.push(
+			button(
+				text(if form.changing_organizer {
+					"Cancel"
+				} else {
+					"Change"
+				})
+				.size(size - 1.0),
+			)
+			.on_press(message(Action::OrganizerToggle))
+			.style(crate::ui::controls::secondary),
+		);
+	}
+
+	let mut block = column![
+		crate::ui::controls::field_label("Organizer", size),
+		header_row,
+	]
+	.spacing(6)
+	.width(Fill);
+
+	if form.new_organizer.is_some() {
+		block = block.push(
+			text("Ownership transfers when you save.")
+				.size(size - 1.0)
+				.style(text::secondary),
+		);
+	}
+
+	if form.can_change_organizer && form.changing_organizer {
+		let mut taken = Vec::new();
+		if !form.organizer_email.is_empty() {
+			taken.push(form.organizer_email.clone());
+		}
+		let found =
+			state
+				.people
+				.search_people(&state.calendar.events, &form.organizer_query, &taken);
+		let typed = form.organizer_query.trim();
+		let submit = if calendar::meeting::is_email(typed) {
+			Action::OrganizerSubmitTyped
+		} else if let Some(first) = found.first() {
+			Action::OrganizerSelect {
+				email: first.email.clone(),
+				name: first.name.clone(),
+			}
+		} else {
+			Action::OrganizerSubmitTyped
+		};
+		block = block.push(
+			crate::ui::controls::text_input(
+				"Search contacts or enter email…",
+				&form.organizer_query,
+			)
+			.on_input(move |q| message(Action::OrganizerQuery(q)))
+			.on_submit(message(submit))
+			.size(size)
+			.width(Fill),
+		);
+		if let Some(problem) = &form.organizer_problem {
+			block = block.push(text(problem).size(size - 1.0).style(text::danger));
+		}
+		if calendar::meeting::is_email(typed)
+			&& !found.iter().any(|p| p.email.eq_ignore_ascii_case(typed))
+		{
+			block = block.push(
+				button(
+					text(format!("Set organizer: {typed}"))
+						.size(size)
+						.width(Fill),
+				)
+				.width(Fill)
+				.on_press(message(Action::OrganizerSubmitTyped))
+				.style(crate::ui::controls::secondary),
+			);
+		}
+		if !found.is_empty() {
+			let mut choices = column![].spacing(4);
+			for person in found {
+				let label = if person.name.is_empty() {
+					person.email.clone()
+				} else {
+					format!("{} · {}", person.name, person.email)
+				};
+				choices = choices.push(
+					button(text(label).size(size).width(Fill))
+						.width(Fill)
+						.on_press(message(Action::OrganizerSelect {
+							email: person.email,
+							name: person.name,
+						}))
+						.style(crate::ui::controls::ghost),
+				);
+			}
+			block = block.push(
+				container(crate::ui::controls::scrollable(choices).height(Length::Shrink))
+					.max_height(160),
+			);
+		}
+	}
+
+	block.into()
+}
+
+fn guest_permissions<'a>(
+	form: &'a Form,
+	metrics: &Metrics,
+	message: fn(Action) -> Message,
+) -> Element<'a, Message> {
+	let size = metrics.label();
+	let permission = |label: &'static str, value: bool, change: Option<fn(bool) -> Action>| {
+		crate::ui::controls::toggler(value)
+			.label(label)
+			.text_size(size)
+			.on_toggle_maybe(change.map(|change| move |v| message(change(v))))
+	};
+	// Whoever may modify the event can do the other two regardless.
+	let locked = form.permissions.modify;
+	column![
+		crate::ui::controls::field_label("Guest permissions", size),
+		permission(
+			"Modify event",
+			form.permissions.modify,
+			Some(Action::Modify)
+		),
+		permission(
+			"Invite others",
+			form.permissions.invite_others,
+			(!locked).then_some(Action::InviteOthers as fn(bool) -> Action),
+		),
+		permission(
+			"See guest-list",
+			form.permissions.see_guests,
+			(!locked).then_some(Action::SeeGuests as fn(bool) -> Action),
+		),
+	]
+	.spacing(8)
+	.width(Fill)
+	.into()
 }
 
 /// The line under a guest's name.
@@ -189,8 +360,15 @@ fn guest_list<'a>(
 	let mut list = column![crate::ui::controls::field_label("Guests", size)]
 		.spacing(6)
 		.width(Fill);
-	if form.guests.is_empty() && !form.can_invite {
-		list = list.push(text("No guests").size(size).style(text::secondary));
+	if form.guests.is_empty() {
+		if let Some(event) = event.filter(|e| !e.details.attendees.is_empty()) {
+			list = list.push(super::super::links::text(
+				event.details.attendees.join("\n"),
+				size,
+			));
+		} else if !form.can_invite {
+			list = list.push(text("No guests").size(size).style(text::secondary));
+		}
 	}
 	for guest in &form.guests {
 		let mine = own.is_some_and(|own| own.eq_ignore_ascii_case(&guest.email));
@@ -226,11 +404,22 @@ fn guest_list<'a>(
 	}
 
 	let taken: Vec<String> = form.guests.iter().map(|g| g.email.clone()).collect();
-	let found = state.people.invitees(&form.query, &taken);
-	let submit = found.first().map_or(Action::AddTyped, |first| Action::Add {
-		email: first.email.clone(),
-		name: first.name.clone(),
-	});
+	let typed = form.query.trim();
+	let found = if typed.is_empty() {
+		Vec::new()
+	} else {
+		state
+			.people
+			.search_people(&state.calendar.events, &form.query, &taken)
+	};
+	let submit = if calendar::meeting::is_email(typed) {
+		Action::AddTyped
+	} else {
+		found.first().map_or(Action::AddTyped, |first| Action::Add {
+			email: first.email.clone(),
+			name: first.name.clone(),
+		})
+	};
 	list = list.push(
 		crate::ui::controls::text_input("Add guests", &form.query)
 			.on_input(move |query| message(Action::Query(query)))
@@ -241,20 +430,38 @@ fn guest_list<'a>(
 	if let Some(problem) = &form.problem {
 		list = list.push(text(problem).size(size - 1.0).style(text::danger));
 	}
-	for person in found {
-		let label = if person.name.is_empty() {
-			person.email.clone()
-		} else {
-			format!("{} · {}", person.name, person.email)
-		};
+	if calendar::meeting::is_email(typed)
+		&& !found.iter().any(|p| p.email.eq_ignore_ascii_case(typed))
+		&& !taken.iter().any(|t| t.eq_ignore_ascii_case(typed))
+	{
 		list = list.push(
-			button(text(label).size(size).width(Fill))
+			button(text(format!("Add {typed}")).size(size).width(Fill))
 				.width(Fill)
-				.on_press(message(Action::Add {
-					email: person.email,
-					name: person.name,
-				}))
-				.style(crate::ui::controls::ghost),
+				.on_press(message(Action::AddTyped))
+				.style(crate::ui::controls::secondary),
+		);
+	}
+	if !found.is_empty() {
+		let mut choices = column![].spacing(4);
+		for person in found {
+			let label = if person.name.is_empty() {
+				person.email.clone()
+			} else {
+				format!("{} · {}", person.name, person.email)
+			};
+			choices = choices.push(
+				button(text(label).size(size).width(Fill))
+					.width(Fill)
+					.on_press(message(Action::Add {
+						email: person.email,
+						name: person.name,
+					}))
+					.style(crate::ui::controls::ghost),
+			);
+		}
+		list = list.push(
+			container(crate::ui::controls::scrollable(choices).height(Length::Shrink))
+				.max_height(160),
 		);
 	}
 	list.into()

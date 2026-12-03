@@ -252,37 +252,35 @@ fn event_footer_and_delete_menu_keep_their_layout() {
 			metrics.size,
 			details_pane(&state, &metrics),
 		);
-		let description = ui.find("View / edit description").unwrap().bounds();
+		let description = ui.find("Description").unwrap().bounds();
 		let zoom = ui.find("Open in Zoom").unwrap().bounds();
 		let projects = ui.find("Projects").unwrap().bounds();
 		assert!(description.y < projects.y && projects.y < zoom.y);
-		let sections: Vec<_> = [
-			"Occurrence",
-			"Information",
-			"Organization",
-			"Meeting",
-			"Other",
-		]
-		.into_iter()
-		.map(|label| ui.find(label).unwrap().bounds())
-		.collect();
-		assert!(sections.windows(2).all(|pair| pair[0].y < pair[1].y));
-		let labels = [
-			"Save current event",
-			"Delete",
-			"Open in Google Calendar",
-			"Close",
-		];
-		let bounds: Vec<_> = labels
-			.iter()
-			.map(|label| ui.find(*label).unwrap().bounds())
+		let sections: Vec<_> = ["Occurrence", "Details", "Organization", "Meeting", "Other"]
+			.into_iter()
+			.map(|label| ui.find(label).unwrap().bounds())
 			.collect();
-		assert!(
-			bounds
-				.windows(2)
-				.all(|pair| pair[0].y + pair[0].height <= pair[1].y)
-		);
-		assert!(bounds.last().unwrap().y + bounds.last().unwrap().height <= metrics.size.height);
+		assert!(sections.windows(2).all(|pair| pair[0].y < pair[1].y));
+		// Open in Google Calendar moved to the top heading left of the colored chip.
+		assert!(ui.find("Open in Google Calendar").is_err());
+		let open_icon = ui
+			.find(iced::widget::Id::new("open-in-google-calendar"))
+			.unwrap()
+			.bounds();
+		assert!(open_icon.y < sections[0].y);
+		// Bottom footer row: Trash (left), Close (middle), Save (right).
+		let trash_bounds = ui
+			.find(iced::widget::Id::new("event-delete"))
+			.unwrap()
+			.bounds();
+		let close_bounds = ui.find("Close").unwrap().bounds();
+		let save_bounds = ui
+			.find(iced::widget::Id::new("event-save"))
+			.unwrap()
+			.bounds();
+		assert!(trash_bounds.x < close_bounds.x && close_bounds.x < save_bounds.x);
+		assert!((trash_bounds.y - save_bounds.y).abs() < 2.0);
+		assert!(save_bounds.y + save_bounds.height <= metrics.size.height);
 		assert!(ui.find("Delete all events").is_err());
 		drop(ui);
 		let _ = crate::app::update(
@@ -294,9 +292,22 @@ fn event_footer_and_delete_menu_keep_their_layout() {
 			metrics.size,
 			details_pane(&state, &metrics),
 		);
-		for (label, expected) in labels.iter().zip(&bounds) {
-			assert_eq!(ui.find(*label).unwrap().bounds(), *expected);
-		}
+		assert_eq!(
+			ui.find(iced::widget::Id::new("event-delete"))
+				.unwrap()
+				.bounds(),
+			trash_bounds
+		);
+		assert_eq!(ui.find("Close").unwrap().bounds(), close_bounds);
+		assert_eq!(
+			ui.find(iced::widget::Id::new("event-save"))
+				.unwrap()
+				.bounds(),
+			save_bounds
+		);
+		// Delete menu opens ABOVE the trash button.
+		let delete_all = ui.find("Delete all events").unwrap().bounds();
+		assert!(delete_all.y + delete_all.height <= trash_bounds.y);
 		ui.click("Delete all events").unwrap();
 		let message = ui.into_messages().next().unwrap();
 		assert!(matches!(
@@ -470,14 +481,14 @@ fn a_single_time_block_with_planned_tasks_offers_deleting_them_too() {
 		&mut state,
 		Message::EventEdit(EventEditMessage::EventEditDeleteMenuToggled),
 	);
-	// With nothing planned in it, Delete stays a plain button.
+	// With nothing planned in it, Delete stays a plain trash icon button.
 	let mut ui = iced_test::Simulator::with_size(
 		Default::default(),
 		metrics.size,
 		details_pane(&state, &metrics),
 	);
-	assert!(ui.find("Delete").is_ok());
-	assert!(ui.find("▾").is_err());
+	assert!(ui.find(iced::widget::Id::new("event-delete")).is_ok());
+	assert!(ui.find(iced::widget::Id::new("event-delete-menu")).is_err());
 	assert!(ui.find(label).is_err());
 	drop(ui);
 	state.calendar.add_event(task);
@@ -488,7 +499,14 @@ fn a_single_time_block_with_planned_tasks_offers_deleting_them_too() {
 		details_pane(&state, &metrics),
 	);
 	assert!(ui.find("Delete all events").is_err());
-	assert!(ui.find(label).unwrap().bounds().y > ui.find("Delete").unwrap().bounds().y);
+	// The upward delete menu appears above the trash button.
+	assert!(
+		ui.find(label).unwrap().bounds().y
+			< ui.find(iced::widget::Id::new("event-delete"))
+				.unwrap()
+				.bounds()
+				.y
+	);
 	ui.click(label).unwrap();
 	let message = ui.into_messages().next().unwrap();
 	assert!(matches!(
@@ -566,8 +584,8 @@ fn save_split_button_keeps_the_arrow_target_separate_and_opens_scoped_actions() 
 		state.calendar.edit_draft = Some(calendar::EditDraft::from_event(&event));
 		for width in [200.0, 300.0] {
 			let metrics = Metrics::of(Size::new(width, 160.0));
-			// Check both edges and the middle of the 48px arrow target.
-			for x in [width - 46.0, width - 24.0, width - 2.0] {
+			// Check both edges and the middle of the 36px upward arrow target.
+			for x in [width - 34.0, width - 18.0, width - 2.0] {
 				let mut ui = iced_test::Simulator::with_size(
 					Default::default(),
 					metrics.size,
@@ -588,7 +606,7 @@ fn save_split_button_keeps_the_arrow_target_separate_and_opens_scoped_actions() 
 				metrics.size,
 				event_save_control(&state, &event, &metrics),
 			);
-			ui.click("Save current event").unwrap();
+			ui.click("Save").unwrap();
 			assert!(ui.into_messages().any(|message| matches!(
 				message,
 				Message::EventEdit(EventEditMessage::EventEditSaveRequested)
@@ -630,8 +648,8 @@ fn habit_creation_has_one_save_button_and_existing_habits_disable_scopes_while_b
 		metrics.size,
 		event_save_control(&state, &event, &metrics),
 	);
-	assert!(ui.find("▾").is_err());
-	ui.click("Save changes").unwrap();
+	assert!(ui.find(iced::widget::Id::new("event-save-menu")).is_err());
+	ui.click("Save").unwrap();
 	assert!(matches!(
 		ui.into_messages().next(),
 		Some(Message::EventEdit(EventEditMessage::EventEditSaveRequested))
@@ -648,13 +666,8 @@ fn habit_creation_has_one_save_button_and_existing_habits_disable_scopes_while_b
 			metrics.size,
 			event_save_control(&state, &event, &metrics),
 		);
-		ui.click(if loading {
-			"Save current event"
-		} else {
-			"Saving…"
-		})
-		.unwrap();
-		ui.click("▾").unwrap();
+		ui.click(if loading { "Save" } else { "Saving…" }).unwrap();
+		ui.click(iced::widget::Id::new("event-save-menu")).unwrap();
 		assert!(ui.into_messages().next().is_none());
 	}
 }
@@ -669,6 +682,7 @@ fn save_menu_overlays_the_scroll_pane_without_changing_layout() {
 	let metrics = Metrics::of(Size::new(400.0, 400.0));
 	fn form<'a>(state: &'a State, event: &'a Event, metrics: &Metrics) -> Element<'a, Message> {
 		iced::widget::column![
+			Space::new().height(200.0),
 			row![
 				scrollable(iced::widget::column![
 					Space::new().height(90.0),
@@ -689,7 +703,7 @@ fn save_menu_overlays_the_scroll_pane_without_changing_layout() {
 	);
 	let below = closed.find("Below the pane").unwrap().bounds();
 	let beside = closed.find("Beside the pane").unwrap().bounds();
-	let save = closed.find("Save current event").unwrap().bounds();
+	let save = closed.find("Save").unwrap().bounds();
 	let snapshots =
 		std::env::temp_dir().join(format!("timeparagon-save-overlay-{}", std::process::id()));
 	std::fs::create_dir_all(&snapshots).unwrap();
@@ -699,7 +713,9 @@ fn save_menu_overlays_the_scroll_pane_without_changing_layout() {
 		.unwrap()
 		.matches_image(&closed_image)
 		.unwrap();
-	closed.click("▾").unwrap();
+	closed
+		.click(iced::widget::Id::new("event-save-menu"))
+		.unwrap();
 	let toggle = closed
 		.into_messages()
 		.find(|message| {
@@ -717,7 +733,7 @@ fn save_menu_overlays_the_scroll_pane_without_changing_layout() {
 	);
 	assert_eq!(open.find("Below the pane").unwrap().bounds(), below);
 	assert_eq!(open.find("Beside the pane").unwrap().bounds(), beside);
-	assert_eq!(open.find("Save current event").unwrap().bounds(), save);
+	assert_eq!(open.find("Save").unwrap().bounds(), save);
 	assert!(
 		!open
 			.snapshot(&Theme::Light)
@@ -727,8 +743,8 @@ fn save_menu_overlays_the_scroll_pane_without_changing_layout() {
 		"The open menu must actually paint over the unchanged pane"
 	);
 	std::fs::remove_dir_all(snapshots).unwrap();
-	// The menu extends below the scroll pane's 140px clip, yet stays interactive.
-	assert!(open.find("Save all events").unwrap().bounds().y > 140.0);
+	// The upward menu opens ABOVE the Save button and stays interactive.
+	assert!(open.find("Save all events").unwrap().bounds().y < save.y);
 	open.click("Save all events").unwrap();
 	let messages: Vec<_> = open.into_messages().collect();
 	assert_eq!(messages.len(), 1);
@@ -899,12 +915,81 @@ fn an_open_event_is_edited_in_the_pane_without_an_edit_popup() {
 	);
 	// A one-off event has nothing to scope a save or delete to.
 	assert!(ui.find("Save").is_ok());
-	assert!(ui.find("Delete").is_ok());
-	assert!(ui.find("Save current event").is_err());
-	assert!(ui.find("▾").is_err());
+	assert!(ui.find(iced::widget::Id::new("event-delete")).is_ok());
+	assert!(ui.find(iced::widget::Id::new("event-save-menu")).is_err());
+	assert!(ui.find(iced::widget::Id::new("event-delete-menu")).is_err());
 	assert!(ui.find("Labels").is_ok());
-	assert!(ui.find("View / edit description").is_ok() || ui.find("Add description").is_ok());
+	assert!(ui.find("Description").is_ok());
+	assert!(ui.find("Details").is_ok());
 	assert!(ui.find("Edit").is_err());
+}
+
+#[test]
+fn details_organization_meeting_and_labels_follow_reorganized_layout() {
+	let mut state = State::blank();
+	let mut snapshot = calendar::sample_snapshot();
+	snapshot.calendars.push(calendar::Calendar {
+		id: "secondary@example.com".into(),
+		name: "Secondary".into(),
+		color: Color::from_rgb8(0x33, 0x88, 0x44),
+		primary: false,
+		selected_by_google: true,
+	});
+	let standup = snapshot
+		.events
+		.iter_mut()
+		.find(|e| e.id == "standup")
+		.unwrap();
+	standup.details.organizer = "Alice".into();
+	standup.details.organizer_email = "alice@example.com".into();
+	standup.details.attendance.organizer = true;
+	standup.details.link = "https://calendar.google.com/event?eid=123".into();
+	state.calendar = calendar::Store::with_snapshot(snapshot);
+	let _ = crate::app::update(
+		&mut state,
+		Message::Event(EventMessage::EventOpened("standup".into())),
+	);
+	let metrics = Metrics::of(Size::new(420.0, 1400.0));
+	let mut ui = iced_test::Simulator::with_size(
+		Default::default(),
+		metrics.size,
+		details_pane(&state, &metrics),
+	);
+	// Details contains Calendar, Description, Location in that order.
+	let cal = ui.find("Calendar").unwrap().bounds();
+	let desc = ui.find("Description").unwrap().bounds();
+	let loc = ui.find("Location").unwrap().bounds();
+	assert!(cal.y < desc.y && desc.y < loc.y);
+	// Organization has "Add project" (without '+'), "Add label", and Notes below.
+	assert!(ui.find("+ Add project").is_err());
+	let add_proj = ui.find("Add project").unwrap().bounds();
+	let add_label = ui.find("Add label").unwrap().bounds();
+	assert!(loc.y < add_proj.y && add_proj.y < add_label.y);
+	// Meeting has Organizer at top, Video call below, then Guests & Guest permissions in 2 columns.
+	let org = ui.find("Organizer").unwrap().bounds();
+	let video = ui.find("Video call").unwrap().bounds();
+	let guests = ui.find("Guests").unwrap().bounds();
+	let perms = ui.find("Guest permissions").unwrap().bounds();
+	assert!(org.y < video.y && video.y < guests.y);
+	assert_eq!(guests.y, perms.y);
+	assert!(guests.x + guests.width <= perms.x);
+	// Clicking "Add label" opens search + "Create label".
+	ui.click("Add label").unwrap();
+	let toggle = ui.into_messages().next().unwrap();
+	let _ = crate::app::update(&mut state, toggle);
+	let mut ui = iced_test::Simulator::with_size(
+		Default::default(),
+		metrics.size,
+		details_pane(&state, &metrics),
+	);
+	assert!(ui.find("Create label").is_ok());
+	// Clicking Open in Google Calendar icon opens the event's link.
+	ui.click(iced::widget::Id::new("open-in-google-calendar"))
+		.unwrap();
+	assert!(ui.into_messages().any(|m| matches!(
+		m,
+		Message::OpenEventLink(url) if url == "https://calendar.google.com/event?eid=123"
+	)));
 }
 
 #[test]

@@ -436,35 +436,53 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 	} else {
 		editable_title(state, task, metrics)
 	};
-	let description: Element<'a, Message> = if let Some(draft) = draft {
-		let mut input = crate::ui::controls::text_editor(&state.task_description)
-			.placeholder("Add description…")
-			.size(metrics.label())
-			.height(140);
-		if !draft.saving {
-			input = input.on_action(|a| Message::Inbox(crate::inbox::Action::Description(a)));
-		}
-		let mut description = column![field_label("Description", metrics), input].spacing(6);
-		if let Some(links) =
-			super::links::for_editor(&state.task_description.text(), metrics.label())
-		{
-			description = description.push(links);
-		}
-		description.into()
-	} else {
-		super::description::preview(&task.id, &task.details.description.clone(), metrics)
-	};
-	let mut information = column![description].spacing(metrics.spacing);
-	if task.is_habit() {
-		information = information.push(habit_link(state, task, metrics));
-	}
-	if task.id != crate::inbox::DRAFT_ID
-		&& let Some(target) = crate::notes::target_of(state, task)
-	{
-		information = information.push(super::notes::section(state, target, metrics));
-	}
 	let busy =
 		state.task_operations.busy.contains_task(&task.id) || draft.is_some_and(|d| d.saving);
+	let description: Element<'a, Message> = if let Some(draft) = draft {
+		let value = state.task_description.text();
+		super::description::inline_editor(
+			&task.id,
+			&state.task_description,
+			&value,
+			draft.saving,
+			metrics,
+			|a| Message::Inbox(crate::inbox::Action::Description(a)),
+		)
+	} else {
+		let value = &state.task_editor().description;
+		let dirty = value != &task.details.description;
+		let editor = super::description::inline_editor(
+			&task.id,
+			&state.form_editors.task_edit,
+			value,
+			busy,
+			metrics,
+			|a| {
+				Message::Event(EventMessage::FormEdited(
+					crate::app::FormField::TaskDescription,
+					a,
+				))
+			},
+		);
+		if dirty {
+			let mut save_btn = button(text("Save description").size(metrics.label() - 1.0))
+				.style(super::controls::secondary);
+			if !busy {
+				save_btn = save_btn.on_press(msg(crate::task_editor::Action::SaveDescription(
+					task.id.clone(),
+					value.clone(),
+				)));
+			}
+			column![editor, save_btn].spacing(6).width(Fill).into()
+		} else {
+			editor
+		}
+	};
+	let mut details =
+		column![description, location_field(state, task, metrics)].spacing(metrics.spacing);
+	if task.is_habit() {
+		details = details.push(habit_link(state, task, metrics));
+	}
 	let color_input = state
 		.task_editor()
 		.color_input
@@ -510,7 +528,7 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 			),
 			metrics
 		),
-		super::calendar::item_section(Section::Information, information, metrics),
+		super::calendar::item_section(Section::Details, details, metrics),
 		super::calendar::item_section(
 			Section::Organization,
 			organization_fields(state, task, metrics),
@@ -618,15 +636,19 @@ fn organization_fields<'a>(
 			task.id.clone(),
 		)));
 	}
-	column![
+	let mut content = column![
 		project_field(state, task, metrics),
 		labels_field(state, task, metrics),
-		location_field(state, task, metrics),
 		column![field_label("Estimate", metrics), estimate].spacing(6),
 		priority_field(state, task, metrics),
 	]
-	.spacing(12)
-	.into()
+	.spacing(12);
+	if task.id != crate::inbox::DRAFT_ID
+		&& let Some(target) = crate::notes::target_of(state, task)
+	{
+		content = content.push(super::notes::section(state, target, metrics));
+	}
+	content.into()
 }
 
 /// When the task is due, in the same fields an event's times use. Times only
@@ -808,7 +830,7 @@ fn project_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Eleme
 
 	let open = state.task_editor().project_picker.as_deref() == Some(task.id.as_str());
 	let mut toggle = button(
-		text(if open { "Done" } else { "+ Add project" })
+		text(if open { "Done" } else { "Add project" })
 			.size(metrics.label())
 			.center()
 			.width(Fill),
@@ -882,18 +904,15 @@ fn project_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Eleme
 	content.into()
 }
 
-/// Free-form labels for the task: the ones it has, a field to add another, and
-/// matching labels already used elsewhere as suggestions.
+/// Labels for the task: searchable picker matching Projects, with a button to
+/// always create a new label if it doesn't already exist.
 fn labels_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Element<'a, Message> {
 	let labels = tb::metadata(task).labels;
 	let busy = state.task_operations.busy.contains_task(&task.id)
 		|| (task.id == crate::inbox::DRAFT_ID
 			&& state.inbox.draft.as_ref().is_some_and(|d| d.saving));
 
-	let mut content = column![field_label("Labels", metrics)]
-		.spacing(4)
-		.width(Fill);
-
+	let mut selected = column![].spacing(4).width(Fill);
 	for label in &labels {
 		let mut remove = button(text("×").size(metrics.label()))
 			.padding([0, 4])
@@ -904,7 +923,7 @@ fn labels_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Elemen
 				label.clone(),
 			)));
 		}
-		content = content.push(
+		selected = selected.push(
 			row![
 				text(label.clone()).size(metrics.label()).width(Fill),
 				remove,
@@ -913,62 +932,96 @@ fn labels_field<'a>(state: &'a State, task: &Event, metrics: &Metrics) -> Elemen
 			.align_y(iced::Center),
 		);
 	}
+	if labels.is_empty() {
+		selected = selected.push(
+			text("No labels")
+				.size(metrics.label() - 1.0)
+				.style(text::secondary),
+		);
+	}
 
-	let mut input =
-		crate::ui::controls::text_input("Add a label…", &state.task_editor().label_draft)
+	let open = state.task_editor().label_picker.as_deref() == Some(task.id.as_str());
+	let mut toggle = button(
+		text(if open { "Done" } else { "Add label" })
 			.size(metrics.label())
-			.width(Fill);
-	let mut add = button(text("Add").size(metrics.label())).style(crate::ui::controls::primary);
+			.center()
+			.width(Fill),
+	)
+	.width(Fill)
+	.style(crate::ui::controls::secondary);
 	if !busy {
+		toggle = toggle.on_press(msg(crate::task_editor::Action::LabelPicker(
+			task.id.clone(),
+			!open,
+		)));
+	}
+
+	let mut content = column![field_label("Labels", metrics), selected, toggle]
+		.spacing(6)
+		.width(Fill);
+
+	if open {
 		let typed = state.task_editor().label_draft.clone();
-		input = input
-			.on_input(|value| msg(crate::task_editor::Action::LabelDraft(value)))
-			.on_submit(msg(crate::task_editor::Action::AddLabel(
+		let mut input =
+			crate::ui::controls::text_input("Search labels…", &state.task_editor().label_draft)
+				.size(metrics.label())
+				.width(Fill);
+		let mut create = button(
+			text("Create label")
+				.size(metrics.label())
+				.center()
+				.width(Fill),
+		)
+		.width(Fill)
+		.style(crate::ui::controls::secondary);
+		if !busy {
+			input = input
+				.on_input(|value| msg(crate::task_editor::Action::LabelDraft(value)))
+				.on_submit(msg(crate::task_editor::Action::AddLabel(
+					task.id.clone(),
+					typed.clone(),
+				)));
+			create = create.on_press(msg(crate::task_editor::Action::AddLabel(
 				task.id.clone(),
 				typed.clone(),
 			)));
-		add = add.on_press(msg(crate::task_editor::Action::AddLabel(
-			task.id.clone(),
-			typed,
-		)));
-	}
-	content = content.push(row![input, add].spacing(6).align_y(iced::Center));
-
-	if let Some(error) = &state.task_editor().label_error {
-		content = content.push(text(error).size(metrics.label()).style(text::danger));
-	}
-
-	// Labels already used on other tasks make spelling them again unnecessary.
-	let query = state.task_editor().label_draft.trim().to_lowercase();
-	if !query.is_empty() {
-		let mut seen: Vec<String> = Vec::new();
-		for other in state.calendar.events.iter().filter(|event| event.is_task()) {
-			for label in tb::metadata(other).labels {
-				if labels
-					.iter()
-					.any(|existing| existing.eq_ignore_ascii_case(&label))
-					|| !label.to_lowercase().contains(&query)
-					|| seen
-						.iter()
-						.any(|existing: &String| existing.eq_ignore_ascii_case(&label))
-				{
-					continue;
-				}
-				seen.push(label);
-			}
 		}
-		seen.truncate(5);
-		for label in seen {
+		content = content.push(input);
+		if let Some(error) = &state.task_editor().label_error {
+			content = content.push(text(error).size(metrics.label()).style(text::danger));
+		}
+
+		let available = crate::calendar::available_labels(&state.calendar.events, &labels, &typed);
+		if available.is_empty() {
 			content = content.push(
-				button(text(format!("+ {label}")).size(metrics.label() - 1.0))
+				text(if typed.trim().is_empty() {
+					"No other labels yet"
+				} else {
+					"No matching labels"
+				})
+				.size(metrics.label() - 1.0)
+				.style(text::secondary),
+			);
+		} else {
+			let mut choices = column![].spacing(4);
+			for label in available {
+				let mut pick = button(text(label.clone()).size(metrics.label()).width(Fill))
 					.width(Fill)
-					.style(crate::ui::controls::ghost)
-					.on_press(msg(crate::task_editor::Action::AddLabel(
+					.style(crate::ui::controls::ghost);
+				if !busy {
+					pick = pick.on_press(msg(crate::task_editor::Action::AddLabel(
 						task.id.clone(),
 						label,
-					))),
+					)));
+				}
+				choices = choices.push(pick);
+			}
+			content = content.push(
+				container(crate::ui::controls::scrollable(choices).height(Length::Shrink))
+					.max_height(160),
 			);
 		}
+		content = content.push(create);
 	}
 
 	content.into()

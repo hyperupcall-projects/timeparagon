@@ -519,6 +519,8 @@ pub struct EditDraft {
 	pub editing_title: bool,
 	pub labels: Vec<String>,
 	pub label_draft: String,
+	#[serde(default)]
+	pub label_picker_open: bool,
 	pub end_date_text: String,
 	pub projects: projects::Selection,
 	pub all_day: bool,
@@ -663,6 +665,7 @@ impl EditDraft {
 			editing_title: false,
 			labels: event.details.labels.clone(),
 			label_draft: String::new(),
+			label_picker_open: false,
 			end_date_text: last_day(event.start, event.end, event.all_day).to_string(),
 			projects: projects::Selection {
 				ids: event.details.projects.clone(),
@@ -1053,6 +1056,8 @@ pub struct Details {
 	pub link: String,
 	pub meeting: String,
 	pub organizer: String,
+	#[serde(default, skip_serializing_if = "String::is_empty")]
+	pub organizer_email: String,
 	pub attendees: Vec<String>,
 	/// The guests as data: their replies, permissions and the user's part.
 	pub attendance: meeting::Attendance,
@@ -1226,6 +1231,58 @@ pub fn default_calendar_id(sources: &[Calendar], settings: &CalendarSettings) ->
 		.or_else(|| calendars.iter().find(|calendar| calendar.primary))
 		.or_else(|| calendars.first())
 		.map(|calendar| calendar.id.clone())
+}
+
+/// Every distinct label already used on any loaded event or task, excluding
+/// `current` and filtered by `query`, sorted alphabetically.
+pub fn available_labels(events: &[Event], current: &[String], query: &str) -> Vec<String> {
+	let needle = query.trim().trim_start_matches('#').to_lowercase();
+	let mut seen: Vec<String> = Vec::new();
+	let mut consider = |label: &str| {
+		let label = label.trim();
+		if label.is_empty() {
+			return;
+		}
+		let known = |existing: &String| existing.eq_ignore_ascii_case(label);
+		if !current.iter().any(known)
+			&& !seen.iter().any(known)
+			&& (needle.is_empty() || label.to_lowercase().contains(&needle))
+		{
+			seen.push(label.to_owned());
+		}
+	};
+	for event in events {
+		if event.is_task() {
+			for label in crate::timeblocking::metadata(event).labels {
+				consider(&label);
+			}
+		} else {
+			for label in &event.details.labels {
+				consider(label);
+			}
+		}
+	}
+	seen.sort_by_key(|label| label.to_lowercase());
+	seen
+}
+
+/// Known people (name, email) seen as guests or organizers across `events`.
+pub fn event_people(events: &[Event]) -> Vec<(&str, &str)> {
+	let mut people = Vec::new();
+	for event in events {
+		if !event.details.organizer_email.is_empty() {
+			people.push((
+				event.details.organizer.as_str(),
+				event.details.organizer_email.as_str(),
+			));
+		}
+		for guest in &event.details.attendance.guests {
+			if !guest.email.is_empty() {
+				people.push((guest.name.as_str(), guest.email.as_str()));
+			}
+		}
+	}
+	people
 }
 
 /// Everything the calendar view and its settings pane need.

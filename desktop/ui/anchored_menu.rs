@@ -15,6 +15,29 @@ pub(super) fn anchored_menu<'a>(
 		dismiss,
 		width: None,
 		left: false,
+		prefer_above: false,
+	})
+}
+
+/// A menu that opens above its button, `width` wide (or matching the button
+/// when `width` is `None`). `left` aligns its left edge to the button's left;
+/// otherwise its right edge aligns to the button's right.
+pub(super) fn anchored_menu_above<'a>(
+	content: impl Into<Element<'a, Message>>,
+	menu: impl Into<Element<'a, Message>>,
+	open: bool,
+	dismiss: Message,
+	width: Option<f32>,
+	left: bool,
+) -> Element<'a, Message> {
+	Element::new(AnchoredMenu {
+		content: content.into(),
+		menu: menu.into(),
+		open,
+		dismiss,
+		width,
+		left,
+		prefer_above: true,
 	})
 }
 
@@ -34,6 +57,7 @@ pub(super) fn anchored_dropdown<'a>(
 		dismiss,
 		width: Some(width),
 		left: false,
+		prefer_above: false,
 	})
 }
 
@@ -53,6 +77,7 @@ pub(super) fn anchored_popover<'a>(
 		dismiss,
 		width: Some(width),
 		left: true,
+		prefer_above: false,
 	})
 }
 
@@ -65,6 +90,8 @@ struct AnchoredMenu<'a> {
 	width: Option<f32>,
 	/// Line up the menu's left edge with the button's, not its right.
 	left: bool,
+	/// Open above the anchor when there is room, rather than below.
+	prefer_above: bool,
 }
 
 impl iced::advanced::widget::Widget<Message, Theme, Renderer> for AnchoredMenu<'_> {
@@ -188,6 +215,7 @@ impl iced::advanced::widget::Widget<Message, Theme, Renderer> for AnchoredMenu<'
 					dismiss: self.dismiss.clone(),
 					width: self.width,
 					left: self.left,
+					prefer_above: self.prefer_above,
 				},
 			)))
 		} else {
@@ -209,6 +237,7 @@ struct MenuOverlay<'a, 'b> {
 	dismiss: Message,
 	width: Option<f32>,
 	left: bool,
+	prefer_above: bool,
 }
 
 impl iced::advanced::Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_> {
@@ -224,13 +253,20 @@ impl iced::advanced::Overlay<Message, Theme, Renderer> for MenuOverlay<'_, '_> {
 			.layout(self.tree, renderer, &limits);
 		let size = node.size();
 		let below = self.anchor.y + self.anchor.height + 4.0;
-		let y = if below + size.height <= bounds.height {
+		let above = self.anchor.y - size.height - 4.0;
+		let y = if self.prefer_above {
+			if above >= 0.0 {
+				above
+			} else {
+				below.min((bounds.height - size.height).max(0.0))
+			}
+		} else if below + size.height <= bounds.height {
 			below
 		} else {
-			(self.anchor.y - size.height - 4.0).max(0.0)
+			above.max(0.0)
 		};
 		// A popover stays clear of the pane's scrollbar, with a little room.
-		let right_margin = if self.left {
+		let right_margin = if self.left && !self.prefer_above {
 			crate::ui::controls::SCROLLBAR_GUTTER + 6.0
 		} else {
 			0.0

@@ -38,22 +38,22 @@ pub fn details_pane<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Mess
 
 	// The action buttons sit outside the scrollable, so they stay reachable
 	// however long the description above them runs.
-	let mut buttons: Vec<Element<'a, Message>> = Vec::new();
+	let mut footer_items: Vec<Element<'a, Message>> = Vec::new();
 
 	// A Google Task gets a way to tick it off; events never do.
 	if is_task(event) {
-		buttons.push(super::super::timeblocking::task_actions(
+		footer_items.push(super::super::timeblocking::task_actions(
 			state, event, metrics,
 		));
 	}
 
 	if is_task(event) {
 		for meeting in super::super::meetings::links(event) {
-			buttons.push(super::super::meetings::join_button(meeting, metrics));
+			footer_items.push(super::super::meetings::join_button(meeting, metrics));
 		}
 	}
 	if let Some(source) = crate::integrations::source_in(&details.description) {
-		buttons.push(
+		footer_items.push(
 			button(
 				text(format!("Open in {}", source.kind.name()))
 					.size(metrics.label())
@@ -67,62 +67,40 @@ pub fn details_pane<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Mess
 		);
 	}
 	if event.task_ref().is_none() {
-		buttons.push(event_save_control(state, event, metrics));
-		if !unsaved {
-			buttons.push(event_scope_control(state, event, metrics, true));
-		}
-	}
-	// Tasks are managed here now; only events get a link back to Google.
-	if event.task_ref().is_none() && !details.link.is_empty() {
-		let link = details.link.clone();
-		buttons.push(
-			button(
-				text("Open in Google Calendar")
-					.size(metrics.label())
-					.center()
-					.width(Fill),
-			)
+		let close = button(text("Close").size(metrics.label()).center().width(Fill))
 			.width(Fill)
-			.on_press(Message::OpenEventLink(link))
-			.style(crate::ui::controls::secondary)
-			.into(),
+			.height(40.0)
+			.on_press(Message::Event(EventMessage::EventClosed))
+			.style(crate::ui::controls::secondary);
+		let save = event_save_control(state, event, metrics);
+		let mut action_row = row![].spacing(8).align_y(Alignment::Center).width(Fill);
+		if !unsaved {
+			action_row = action_row.push(event_scope_control(state, event, metrics, true));
+		}
+		action_row = action_row
+			.push(container(close).width(Length::FillPortion(2)))
+			.push(container(save).width(Length::FillPortion(3)));
+		footer_items.push(action_row.into());
+	} else {
+		footer_items.push(
+			button(text("Close").size(metrics.label()).center().width(Fill))
+				.width(Fill)
+				.on_press(Message::Event(EventMessage::EventClosed))
+				.style(crate::ui::controls::secondary)
+				.into(),
 		);
 	}
-	buttons.push(
-		button(text("Close").size(metrics.label()).center().width(Fill))
-			.width(Fill)
-			.on_press(Message::Event(EventMessage::EventClosed))
-			.style(crate::ui::controls::secondary)
-			.into(),
-	);
 
-	// The actions are a fixed footer. The scroll is capped so the footer keeps
-	// the room it needs, however long the description above it runs; the
-	// buttons come first in the budget, so they can never be squeezed out.
-	let button_height = metrics.button.max(40.0);
-	let button_count = buttons.len()
-		+ if event.is_task() && !(event.is_calendar_task() && event.is_habit()) {
-			3
-		} else {
-			0
-		};
-	let reserved = button_height * button_count as f32
-		+ metrics.spacing * button_count.saturating_sub(1) as f32;
-	let scroll_max =
-		(metrics.size.height - metrics.padding * 2.0 - metrics.spacing - reserved).max(0.0);
-
-	let scrolling = container(
-		crate::ui::controls::scrollable(body)
-			.width(Fill)
-			.height(Length::Shrink),
-	)
-	.max_height(scroll_max)
-	.width(Fill);
+	// The footer sizes to its own contents; the scrollable takes whatever
+	// vertical room remains.
+	let scrolling = crate::ui::controls::scrollable(body)
+		.width(Fill)
+		.height(Fill);
 
 	let pane = container(
 		column![
 			scrolling,
-			column(buttons).spacing(metrics.spacing).width(Fill),
+			column(footer_items).spacing(metrics.spacing).width(Fill),
 		]
 		.spacing(metrics.spacing)
 		.width(Fill)

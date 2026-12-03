@@ -467,6 +467,70 @@ impl Book {
 	}
 }
 
+/// Someone who can be invited to an event or made its organizer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invitee {
+	pub name: String,
+	pub email: String,
+}
+
+/// Everyone matching `query` across all connected accounts' contacts and
+/// directories, plus `extras` (such as people seen on calendar events), once
+/// per address and leaving out `taken`. Contacts come first.
+pub fn search_invitees<'a>(
+	books: &[Book],
+	extras: impl IntoIterator<Item = (&'a str, &'a str)>,
+	query: &str,
+	taken: &[String],
+) -> Vec<Invitee> {
+	let trimmed = query.trim();
+	let words: Vec<String> = trimmed
+		.to_lowercase()
+		.split_whitespace()
+		.map(str::to_owned)
+		.collect();
+	let saved = books.iter().flat_map(|book| &book.contacts);
+	let directory = books
+		.iter()
+		.flat_map(|book| book.directory.iter().chain(&book.directory_seen));
+	let mut found: Vec<Invitee> = Vec::new();
+	let mut push = |name: &str, email: &str| {
+		let email = email.trim();
+		if email.is_empty() {
+			return;
+		}
+		let known = |other: &str| other.eq_ignore_ascii_case(email);
+		if !taken.iter().any(|t| known(t)) && !found.iter().any(|f| known(&f.email)) {
+			found.push(Invitee {
+				name: name.to_owned(),
+				email: email.to_owned(),
+			});
+		}
+	};
+	for contact in saved
+		.chain(directory)
+		.filter(|c| words.is_empty() || c.matches(trimmed))
+	{
+		for email in &contact.emails {
+			push(&contact.name, email);
+		}
+	}
+	for (name, email) in extras {
+		let email_trimmed = email.trim();
+		if email_trimmed.is_empty() {
+			continue;
+		}
+		if !words.is_empty() {
+			let haystack = format!("{} {}", name.to_lowercase(), email_trimmed.to_lowercase());
+			if !words.iter().all(|word| haystack.contains(word.as_str())) {
+				continue;
+			}
+		}
+		push(name, email_trimmed);
+	}
+	found
+}
+
 /// One line of a multi-valued field in the editor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -854,4 +918,33 @@ impl Edit {
 
 fn membership(group: &str) -> Value {
 	json!({ "contactGroupMembership": { "contactGroupResourceName": group } })
+}
+
+#[cfg(test)]
+mod search_tests {
+	use super::*;
+
+	#[test]
+	fn search_invitees_searches_books_and_extras_from_one_character() {
+		let mut book = Book::idle(Login::primary("me@example.com"));
+		book.contacts.push(
+			Contact::parse(
+				json!({
+					"resourceName": "people/1",
+					"names": [{"displayName": "Ada Lovelace"}],
+					"emailAddresses": [{"value": "ada@example.com"}],
+				}),
+				&[],
+			)
+			.unwrap(),
+		);
+		let extras = vec![("Grace Hopper", "grace@navy.mil")];
+		let found = search_invitees(&[book.clone()], extras.iter().copied(), "a", &[]);
+		assert_eq!(found.len(), 2);
+		assert_eq!(found[0].email, "ada@example.com");
+		assert_eq!(found[1].email, "grace@navy.mil");
+		let filtered = search_invitees(&[book], extras, "grace", &["ada@example.com".to_owned()]);
+		assert_eq!(filtered.len(), 1);
+		assert_eq!(filtered[0].email, "grace@navy.mil");
+	}
 }

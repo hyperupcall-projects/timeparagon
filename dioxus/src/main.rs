@@ -1772,7 +1772,7 @@ mod sheet_tests {
 				"Time of day",
 				"Any time",
 				"Projects",
-				"+ Add project",
+				"Add project",
 				"Labels",
 				"Event filters",
 				"Show events that are",
@@ -1820,7 +1820,7 @@ mod sheet_tests {
 			&html,
 			&[
 				"No projects",
-				"+ Add project",
+				"Add project",
 				"Labels",
 				"No labels on the events loaded so far",
 				"Location",

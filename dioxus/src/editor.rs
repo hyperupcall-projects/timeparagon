@@ -44,17 +44,16 @@ fn FormSection(title: &'static str, children: Element) -> Element {
 }
 
 /// The line icon beside a section's title, drawn in the title's color:
-/// a calendar page, an "i" in a circle, a folder, or two people.
+/// a calendar page, a details sheet, a folder, or two people.
 fn section_icon(title: &str) -> Option<Element> {
 	let shape = match title {
 		"Occurrence" => rsx! {
 			rect { x: "3", y: "4", width: "18", height: "17", rx: "2.5" }
 			path { d: "M8 2v4M16 2v4M3 10h18" }
 		},
-		"Information" => rsx! {
-			circle { cx: "12", cy: "12", r: "9.5" }
-			path { d: "M12 11v5.5" }
-			circle { cx: "12", cy: "7.6", r: "1.3", fill: "currentColor", stroke: "none" }
+		"Details" => rsx! {
+			rect { x: "4", y: "3", width: "16", height: "18", rx: "2.5" }
+			path { d: "M8 8.5h8M8 12.5h8M8 16.5h5" }
 		},
 		"Organization" => rsx! {
 			path { d: "M4.5 4H8.6L10.6 6.5H19.5Q21.5 6.5 21.5 8.5V18Q21.5 20 19.5 20H4.5Q2.5 20 2.5 18V6Q2.5 4 4.5 4Z" }
@@ -76,6 +75,49 @@ fn section_icon(title: &str) -> Option<Element> {
 			{shape}
 		}
 	})
+}
+
+fn trash_icon() -> Element {
+	rsx! {
+		svg {
+			class: "editor-footer-icon",
+			view_box: "0 0 24 24",
+			fill: "none", stroke: "currentColor", stroke_width: "2",
+			stroke_linecap: "round", stroke_linejoin: "round",
+			"aria-hidden": "true", "focusable": "false",
+			path { d: "M4 6.5h16" }
+			path { d: "M9 6.5V4.5Q9 3.5 10 3.5h4Q15 3.5 15 4.5V6.5" }
+			path { d: "M6 6.5L7 19Q7.2 20.5 8.7 20.5h6.6Q16.8 20.5 17 19L18 6.5" }
+			path { d: "M10 10.5v6M14 10.5v6" }
+		}
+	}
+}
+
+fn chevron_up_icon() -> Element {
+	rsx! {
+		svg {
+			class: "editor-footer-icon",
+			view_box: "0 0 24 24",
+			fill: "none", stroke: "currentColor", stroke_width: "2.5",
+			stroke_linecap: "round", stroke_linejoin: "round",
+			"aria-hidden": "true", "focusable": "false",
+			path { d: "M4.5 15.5L12 8l7.5 7.5" }
+		}
+	}
+}
+
+fn open_external_icon() -> Element {
+	rsx! {
+		svg {
+			view_box: "0 0 24 24",
+			fill: "none", stroke: "currentColor", stroke_width: "2",
+			stroke_linecap: "round", stroke_linejoin: "round",
+			"aria-hidden": "true", "focusable": "false",
+			path { d: "M18 13v5a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V7.5A1.5 1.5 0 0 1 6 6h5" }
+			path { d: "M14.5 4.5h5v5" }
+			path { d: "M10.5 13.5l9-9" }
+		}
+	}
 }
 
 /// Runs a blocking write off the UI thread.
@@ -128,6 +170,7 @@ fn Sheet(
 	source: day::Source,
 	on_close: EventHandler<()>,
 	title_control: Option<Element>,
+	#[props(default)] external_link: Option<String>,
 	color_chip: Option<Element>,
 	footer: Option<Element>,
 	children: Element,
@@ -143,6 +186,21 @@ fn Sheet(
 									{control}
 								} else {
 									"{title}"
+								}
+							}
+							if let Some(url) = external_link {
+								button {
+									class: "editor-external-btn",
+									r#type: "button",
+									title: "Open in Google Calendar",
+									aria_label: "Open in Google Calendar",
+									onclick: move |_| {
+										let url = url.clone();
+										spawn(async move {
+											let _ = worker(move || calendar::oauth::open_in_browser(&url)).await;
+										});
+									},
+									{open_external_icon()}
 								}
 							}
 							if let Some(chip) = color_chip {
@@ -759,28 +817,30 @@ fn TaskEditor(
 					}
 				}
 			}
-			FormSection { title: "Information",
-				Field { label: "Description",
-					textarea {
-						class: "client-input editor-notes",
-						rows: "4",
-						placeholder: "Add description…",
-						disabled: is_busy,
-						value: "{values.description}",
-						oninput: move |event| fields.write().description = event.value(),
-						onchange: move |_| {
-							let value = fields.peek().description.clone();
-							if value != TaskFields::new(&task.peek()).description {
-								apply.call(Change::Description(value));
-							}
-						},
-					}
+			FormSection { title: "Details",
+				DescriptionField {
+					value: values.description.clone(),
+					busy: is_busy,
+					on_input: move |value: String| fields.write().description = value,
+					on_commit: move |value: String| {
+						fields.write().description = value.clone();
+						if value != TaskFields::new(&task.peek()).description {
+							apply.call(Change::Description(value));
+						}
+					},
 				}
-				if let Some(target) = crate::notes::target_with(&event, &context.settings, habits) {
-					crate::notes::LinkedNotes {
-						target,
-						former: crate::notes::former_target_of(&event, &context.settings),
-					}
+				LocationField {
+					current: place,
+					text: String::new(),
+					places: context.places.clone(),
+					busy: is_busy,
+					on_error: move |message| error.set(Some(message)),
+					on_pick: move |place: Option<Place>| {
+						if let Some(config) = place.as_ref().map(|_| day::load_config()) {
+							on_config.call(config);
+						}
+						apply.call(Change::Location(place.map(|place| place.id)));
+					},
 				}
 			}
 			FormSection { title: "Organization",
@@ -815,19 +875,6 @@ fn TaskEditor(
 						let mut labels = remove_labels.clone();
 						labels.retain(|existing| !existing.eq_ignore_ascii_case(&label));
 						apply.call(Change::Labels(labels));
-					},
-				}
-				LocationField {
-					current: place,
-					text: String::new(),
-					places: context.places.clone(),
-					busy: is_busy,
-					on_error: move |message| error.set(Some(message)),
-					on_pick: move |place: Option<Place>| {
-						if let Some(config) = place.as_ref().map(|_| day::load_config()) {
-							on_config.call(config);
-						}
-						apply.call(Change::Location(place.map(|place| place.id)));
 					},
 				}
 				Field { label: "Estimate (minutes)",
@@ -874,6 +921,12 @@ fn TaskEditor(
 									}
 								})
 						}
+					}
+				}
+				if let Some(target) = crate::notes::target_with(&event, &context.settings, habits) {
+					crate::notes::LinkedNotes {
+						target,
+						former: crate::notes::former_target_of(&event, &context.settings),
 					}
 				}
 			}
@@ -1046,13 +1099,13 @@ fn EventEditor(
 		}
 	});
 
-	let close = move |_: ()| {
+	let close = use_callback(move |()| {
 		if busy() || completing() {
 			closing.set(true);
 		} else {
 			on_close.call(());
 		}
-	};
+	});
 
 	let save_context = context.clone();
 	let notes_store = try_use_context::<crate::notes::NotesStore>();
@@ -1064,6 +1117,7 @@ fn EventEditor(
 		save_menu.set(false);
 		delete_menu.set(false);
 		let mut current = draft();
+		current.meeting.add_typed_address();
 		let mut source = original();
 		crate::habits::name_events(std::slice::from_mut(&mut source));
 		if source.linked_habit_id().is_some() {
@@ -1218,9 +1272,15 @@ fn EventEditor(
 	let series = source_event.is_recurring();
 	// A time block can take the tasks and habits planned in it along.
 	let block = tb::is_block(&source_event, &context.settings);
+	let block_has_tasks = block
+		&& !series
+		&& !tb::membership::tasks_in(
+			&source_event,
+			&context.events,
+			context.settings.day_start_hour(),
+		)
+		.is_empty();
 	let anchor = values.start.date_naive();
-	let organizer = source_event.details.organizer.clone();
-	let attendees = source_event.details.attendees.clone();
 	let location_text = match &values.place {
 		Some(pick) => pick.location.clone(),
 		None => source_event.details.location.clone(),
@@ -1229,6 +1289,29 @@ fn EventEditor(
 	// A habit event that is not on Google yet has nothing to delete, complete
 	// or locate until it is created.
 	let new = source_event.id == crate::habits::NEW_HABIT_ID;
+	let move_targets: Vec<calendar::Calendar> = if source_event.is_task()
+		|| source_event.details.habit
+		|| source_event.details.sleep.is_some()
+		|| block
+		|| source_event.is_calendar_task()
+	{
+		Vec::new()
+	} else {
+		let targets: Vec<_> = context
+			.calendars
+			.iter()
+			.filter(|c| !c.is_task_list() && !c.is_app_calendar(&context.settings))
+			.cloned()
+			.collect();
+		if targets.len() >= 2 && targets.iter().any(|c| c.id == source_event.calendar_id) {
+			targets
+		} else {
+			Vec::new()
+		}
+	};
+	let external_link =
+		(!new && source_event.task_ref().is_none() && !source_event.details.link.is_empty())
+			.then(|| source_event.details.link.clone());
 
 	let footer = rsx! {
 		if pending_time_scope() {
@@ -1283,51 +1366,14 @@ fn EventEditor(
 				}
 			}
 		} else {
-			div { class: "editor-row",
-				button {
-					class: "btn primary editor-grow",
-					disabled: is_busy,
-					onclick: move |_| {
-						let current = draft();
-						let source = original();
-						if !new && source.is_recurring() && (current.start != source.start || current.end != source.end || current.all_day != source.all_day) {
-							pending_time_scope.set(true);
-						} else {
-							save.call(SaveScope::Current);
-						}
-					},
-					if busy() { "Saving…" } else if new { "Create" } else if series { "Save current event" } else { "Save" }
-				}
-				if series {
-					button {
-						class: "btn primary editor-more",
-						aria_label: "More ways to save",
-						aria_expanded: save_menu().to_string(),
-						disabled: is_busy,
-						onclick: move |_| {
-							save_menu.toggle();
-							delete_menu.set(false);
-						},
-						"▾"
-					}
-				}
-				button {
-					class: "btn editor-grow",
-					hidden: new,
-					disabled: is_busy,
-					onclick: move |_| {
-						if series {
-							delete_menu.toggle();
-							save_menu.set(false);
-						} else {
-							pending_delete.set(Some((SaveScope::Current, false)));
-						}
-					},
-					"Delete"
-				}
-			}
 			if save_menu() {
-				div { class: "editor-choices",
+				div { class: "editor-scope-menu",
+					button {
+						class: "btn editor-wide",
+						disabled: is_busy,
+						onclick: move |_| save.call(SaveScope::Current),
+						"Save current event"
+					}
 					button {
 						class: "btn editor-wide",
 						disabled: is_busy,
@@ -1343,26 +1389,121 @@ fn EventEditor(
 				}
 			}
 			if delete_menu() {
-				div { class: "editor-choices",
-					for (label, scope, with_tasks) in [
-						("Delete current event", SaveScope::Current, false),
-						("Delete current and future events", SaveScope::CurrentAndFuture, false),
-						("Delete current and future events including planned tasks", SaveScope::CurrentAndFuture, true),
-						("Delete all events", SaveScope::All, false),
-						("Delete all events including planned tasks", SaveScope::All, true),
-					]
-					.into_iter()
-					.filter(|(_, _, with_tasks)| !with_tasks || block)
-					{
+				div { class: "editor-scope-menu",
+					if block_has_tasks {
 						button {
-							key: "{label}",
 							class: "btn editor-wide",
 							disabled: is_busy,
 							onclick: move |_| {
 								delete_menu.set(false);
-								pending_delete.set(Some((scope, with_tasks)));
+								pending_delete.set(Some((SaveScope::Current, false)));
 							},
-							"{label}"
+							"Delete current event"
+						}
+						button {
+							class: "btn editor-wide",
+							disabled: is_busy,
+							onclick: move |_| {
+								delete_menu.set(false);
+								pending_delete.set(Some((SaveScope::Current, true)));
+							},
+							"Delete including planned tasks"
+						}
+					} else {
+						for (label, scope, with_tasks) in [
+							("Delete current event", SaveScope::Current, false),
+							("Delete current and future events", SaveScope::CurrentAndFuture, false),
+							("Delete current and future events including planned tasks", SaveScope::CurrentAndFuture, true),
+							("Delete all events", SaveScope::All, false),
+							("Delete all events including planned tasks", SaveScope::All, true),
+						]
+						.into_iter()
+						.filter(|(_, _, with_tasks)| !with_tasks || block)
+						{
+							button {
+								key: "{label}",
+								class: "btn editor-wide",
+								disabled: is_busy,
+								onclick: move |_| {
+									delete_menu.set(false);
+									pending_delete.set(Some((scope, with_tasks)));
+								},
+								"{label}"
+							}
+						}
+					}
+				}
+			}
+			div { class: "editor-footer-row",
+				if !new {
+					div { class: "editor-trash-group",
+						div { class: "editor-split",
+							button {
+								class: "editor-split-main",
+								r#type: "button",
+								title: "Delete",
+								aria_label: "Delete",
+								disabled: is_busy,
+								onclick: move |_| {
+									save_menu.set(false);
+									delete_menu.set(false);
+									pending_delete.set(Some((SaveScope::Current, false)));
+								},
+								{trash_icon()}
+							}
+							if series || block_has_tasks {
+								button {
+									class: "editor-split-arrow",
+									r#type: "button",
+									aria_label: "More ways to delete",
+									aria_expanded: delete_menu().to_string(),
+									disabled: is_busy,
+									onclick: move |_| {
+										delete_menu.toggle();
+										save_menu.set(false);
+									},
+									{chevron_up_icon()}
+								}
+							}
+						}
+					}
+				}
+				button {
+					class: "btn editor-close-btn",
+					r#type: "button",
+					onclick: move |_| close(()),
+					"Close"
+				}
+				div { class: "editor-save-group",
+					div { class: "editor-split primary editor-wide",
+						button {
+							class: "editor-split-main",
+							r#type: "button",
+							disabled: is_busy,
+							onclick: move |_| {
+								let current = draft();
+								let source = original();
+								if !new && source.is_recurring() && (current.start != source.start || current.end != source.end || current.all_day != source.all_day) {
+									pending_time_scope.set(true);
+								} else {
+									save.call(SaveScope::Current);
+								}
+							},
+							if busy() { "Saving…" } else if new { "Create" } else { "Save" }
+						}
+						if series {
+							button {
+								class: "editor-split-arrow",
+								r#type: "button",
+								aria_label: "More ways to save",
+								aria_expanded: save_menu().to_string(),
+								disabled: is_busy,
+								onclick: move |_| {
+									save_menu.toggle();
+									delete_menu.set(false);
+								},
+								{chevron_up_icon()}
+							}
 						}
 					}
 				}
@@ -1382,6 +1523,7 @@ fn EventEditor(
 					on_input: move |value| draft.write().title = value,
 				}
 			},
+			external_link,
 			color_chip: rsx! {
 				ColorChip { source, value: values.color_input.clone(), busy: is_busy,
 					on_input: move |v| draft.write().color_input = v,
@@ -1482,24 +1624,39 @@ fn EventEditor(
 					},
 				}
 			}
-			FormSection { title: "Information",
-				Field { label: "Description",
-					textarea {
-						class: "client-input editor-notes",
-						rows: "4",
-						placeholder: "Add description…",
-						disabled: is_busy,
-						value: "{values.description}",
-						oninput: move |event| draft.write().description = event.value(),
+			FormSection { title: "Details",
+				if !move_targets.is_empty() {
+					Field { label: "Calendar",
+						select {
+							class: "client-input",
+							aria_label: "Calendar",
+							disabled: is_busy,
+							onchange: move |event| draft.write().calendar_id = event.value(),
+							for cal in move_targets {
+								option {
+									key: "{cal.id}",
+									value: "{cal.id}",
+									selected: cal.id == values.calendar_id,
+									"{cal.name}"
+								}
+							}
+						}
 					}
 				}
-				if let Some(target) = crate::notes::target_with(&source_event, &context.settings, habits) {
-					crate::notes::LinkedNotes {
-						target,
-						former: crate::notes::former_target_of(&source_event, &context.settings),
-						on_created: move |id: String| draft.write().stage_note(&id, true),
-						staged_notes: values.notes.clone(),
-						on_attach: move |id: String| draft.write().stage_note(&id, true),
+				DescriptionField {
+					value: values.description.clone(),
+					busy: is_busy,
+					on_input: move |value: String| draft.write().description = value,
+					on_commit: move |value: String| draft.write().description = value,
+				}
+				if !new {
+					LocationField {
+						current: place,
+						text: location_text,
+						places: context.places.clone(),
+						busy: is_busy,
+						on_error: move |message| error.set(Some(message)),
+						on_pick: move |place| set_place.call(place),
 					}
 				}
 				if habit && !new {
@@ -1535,42 +1692,40 @@ fn EventEditor(
 						on_add: move |label: String| {
 							let label = label.trim().trim_start_matches('#').to_owned();
 							let mut draft = draft.write();
-							if !label.is_empty() && !draft.labels.contains(&label) {
+							if !label.is_empty()
+								&& !draft
+									.labels
+									.iter()
+									.any(|existing| existing.eq_ignore_ascii_case(&label))
+							{
 								draft.labels.push(label);
 							}
 						},
 						on_remove: move |label: String| draft.write().labels.retain(|existing| existing != &label),
 					}
 				}
-				if !new {
-					LocationField {
-						current: place,
-						text: location_text,
-						places: context.places.clone(),
-						busy: is_busy,
-						on_error: move |message| error.set(Some(message)),
-						on_pick: move |place| set_place.call(place),
+				if let Some(target) = crate::notes::target_with(&source_event, &context.settings, habits) {
+					crate::notes::LinkedNotes {
+						target,
+						former: crate::notes::former_target_of(&source_event, &context.settings),
+						on_created: move |id: String| draft.write().stage_note(&id, true),
+						staged_notes: values.notes.clone(),
+						on_attach: move |id: String| draft.write().stage_note(&id, true),
 					}
 				}
 			}
 			if !habit && !source_event.is_task() {
 				FormSection { title: "Meeting",
-					if !new {
-						MeetingActions {
-							event: source_event.clone(),
-							settings: context.settings.clone(),
-							on_saved,
-						}
-					}
-					if !organizer.is_empty() {
-						Field { label: "Organizer", p { class: "editor-value", "{organizer}" } }
-					}
-					if !attendees.is_empty() {
-						Field { label: "Guests",
-							for guest in attendees {
-								p { key: "{guest}", class: "editor-value", "{guest}" }
-							}
-						}
+					MeetingEditor {
+						form: values.meeting.clone(),
+						event: (!new).then_some(source_event.clone()),
+						block,
+						context: context.clone(),
+						busy: is_busy,
+						on_saved,
+						on_action: move |action: meeting::Action| {
+							draft.write().meeting.update(action);
+						},
 					}
 				}
 			}
@@ -1597,6 +1752,470 @@ fn EventEditor(
 					}
 				}
 			}
+		}
+	}
+}
+
+/// Full Meeting section for the mobile editor: Organizer (with ownership transfer),
+/// join/reply actions, Video call, and two-column Guests + Guest permissions.
+#[component]
+fn MeetingEditor(
+	form: meeting::Form,
+	event: Option<Event>,
+	block: bool,
+	context: EditContext,
+	busy: bool,
+	on_saved: EventHandler<()>,
+	on_action: EventHandler<meeting::Action>,
+) -> Element {
+	let people_store = try_use_context::<Signal<crate::people::Store>>();
+	let displayed = form.displayed_organizer();
+	let organizer_name = if !displayed.is_empty() {
+		displayed
+	} else if let Some(primary) = context
+		.calendars
+		.iter()
+		.find(|c| c.primary && !c.is_task_list())
+		.filter(|_| {
+			event.is_none()
+				|| event
+					.as_ref()
+					.is_some_and(|e| e.details.attendance.organizer)
+		}) {
+		primary.id.clone()
+	} else {
+		"Unknown".to_owned()
+	};
+
+	let search_contacts =
+		|query: &str, taken: &[String]| -> Vec<timeparagon_core::people::Invitee> {
+			if let Some(store) = people_store {
+				store.read().search_people(&context.events, query, taken)
+			} else {
+				timeparagon_core::people::search_invitees(
+					&[],
+					calendar::event_people(&context.events),
+					query,
+					taken,
+				)
+			}
+		};
+
+	// Organizer suggestions when changing organizer.
+	let org_taken = if form.organizer_email.is_empty() {
+		Vec::new()
+	} else {
+		vec![form.organizer_email.clone()]
+	};
+	let org_found = if !block && form.can_change_organizer && form.changing_organizer {
+		search_contacts(&form.organizer_query, &org_taken)
+	} else {
+		Vec::new()
+	};
+	let org_typed = form.organizer_query.trim().to_owned();
+	let org_custom_email = meeting::is_email(&org_typed)
+		&& !org_found
+			.iter()
+			.any(|p| p.email.eq_ignore_ascii_case(&org_typed));
+
+	// Guest suggestions when searching for guests.
+	let guest_taken: Vec<String> = form.guests.iter().map(|g| g.email.clone()).collect();
+	let guest_typed = form.query.trim().to_owned();
+	let guest_found = if !block && form.can_invite && !guest_typed.is_empty() {
+		search_contacts(&form.query, &guest_taken)
+	} else {
+		Vec::new()
+	};
+	let guest_custom_email = meeting::is_email(&guest_typed)
+		&& !guest_found
+			.iter()
+			.any(|p| p.email.eq_ignore_ascii_case(&guest_typed))
+		&& !guest_taken
+			.iter()
+			.any(|t| t.eq_ignore_ascii_case(&guest_typed));
+	let own_email = event
+		.as_ref()
+		.and_then(|e| e.details.attendance.own_email.clone());
+	let fallback_attendees = event
+		.as_ref()
+		.map(|e| e.details.attendees.clone())
+		.unwrap_or_default();
+	let org_submit = if meeting::is_email(&org_typed) {
+		meeting::Action::OrganizerSubmitTyped
+	} else if let Some(first) = org_found.first() {
+		meeting::Action::OrganizerSelect {
+			email: first.email.clone(),
+			name: first.name.clone(),
+		}
+	} else {
+		meeting::Action::OrganizerSubmitTyped
+	};
+	let guest_submit = if meeting::is_email(&guest_typed) {
+		meeting::Action::AddTyped
+	} else if let Some(first) = guest_found.first() {
+		meeting::Action::Add {
+			email: first.email.clone(),
+			name: first.name.clone(),
+		}
+	} else {
+		meeting::Action::AddTyped
+	};
+	let guest_query_val = form.query.clone();
+	let org_query_val = form.organizer_query.clone();
+	let settings_for_org = context.settings.clone();
+	let settings_for_org_q = context.settings.clone();
+	let settings_for_guest_q = context.settings.clone();
+
+	let guests_view = rsx! {
+		Field { label: "Guests",
+			if form.guests.is_empty() {
+				if !fallback_attendees.is_empty() {
+					for guest in fallback_attendees {
+						p { key: "{guest}", class: "editor-value", "{guest}" }
+					}
+				} else if !form.can_invite {
+					p { class: "empty-note", "No guests" }
+				}
+			}
+			for guest in form.guests.iter().cloned() {
+				{
+					let mine = own_email
+						.as_deref()
+						.is_some_and(|own| own.eq_ignore_ascii_case(&guest.email));
+					let email_opt = guest.email.clone();
+					let email_rm = guest.email.clone();
+					let mut sub = Vec::new();
+					if !guest.name.is_empty() {
+						sub.push(guest.email.as_str());
+					}
+					if guest.optional {
+						sub.push("optional");
+					}
+					sub.push(guest.response.label());
+					let sub_text = sub.join(" · ");
+					let label = guest.label().to_owned();
+					rsx! {
+						div { key: "{guest.email}", class: "editor-item",
+							span { class: "editor-item-name",
+								"{label}"
+								span { class: "hint editor-item-sub", "{sub_text}" }
+							}
+							if form.can_manage && !mine {
+								label { class: "editor-check",
+									input {
+										r#type: "checkbox",
+										checked: guest.optional,
+										disabled: busy,
+										onchange: move |e: FormEvent| {
+											on_action.call(meeting::Action::Optional(email_opt.clone(), e.checked()));
+										},
+									}
+									span { "Optional" }
+								}
+								button {
+									class: "modal-close",
+									r#type: "button",
+									aria_label: "Remove {label}",
+									disabled: busy,
+									onclick: move |_| on_action.call(meeting::Action::Remove(email_rm.clone())),
+									"×"
+								}
+							}
+						}
+					}
+				}
+			}
+			if !block && form.can_invite {
+				form {
+					onsubmit: move |e| {
+						e.prevent_default();
+						on_action.call(guest_submit.clone());
+					},
+					input {
+						class: "client-input",
+						r#type: "text",
+						placeholder: "Add guests",
+						disabled: busy,
+						value: "{guest_query_val}",
+						oninput: move |e| {
+							let q = e.value();
+							if let Some(store) = people_store {
+								crate::people::search_guests(store, settings_for_guest_q.clone(), q.clone());
+							}
+							on_action.call(meeting::Action::Query(q));
+						},
+					}
+				}
+				if let Some(problem) = &form.problem {
+					p { class: "editor-error", "{problem}" }
+				}
+				if guest_custom_email {
+					button {
+						class: "btn editor-wide editor-choice",
+						r#type: "button",
+						disabled: busy,
+						onclick: move |_| on_action.call(meeting::Action::AddTyped),
+						"Add {guest_typed}"
+					}
+				}
+				if !guest_found.is_empty() {
+					div { class: "editor-people-list",
+						for person in guest_found {
+							{
+								let email = person.email.clone();
+								let name = person.name.clone();
+								let label = if name.is_empty() {
+									email.clone()
+								} else {
+									format!("{name} · {email}")
+								};
+								rsx! {
+									button {
+										key: "{email}",
+										class: "editor-item editor-pick",
+										r#type: "button",
+										disabled: busy,
+										onclick: move |_| {
+											on_action.call(meeting::Action::Add {
+												email: email.clone(),
+												name: name.clone(),
+											});
+										},
+										span { class: "editor-item-name", "{label}" }
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	};
+
+	let locked = form.permissions.modify;
+	let permissions_view = rsx! {
+		Field { label: "Guest permissions",
+			button {
+				class: "source-row",
+				r#type: "button",
+				role: "switch",
+				aria_checked: form.permissions.modify.to_string(),
+				disabled: busy,
+				onclick: move |_| on_action.call(meeting::Action::Modify(!form.permissions.modify)),
+				span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+				span { class: "source-name", "Modify event" }
+			}
+			button {
+				class: "source-row",
+				r#type: "button",
+				role: "switch",
+				aria_checked: form.permissions.invite_others.to_string(),
+				disabled: busy || locked,
+				onclick: move |_| on_action.call(meeting::Action::InviteOthers(!form.permissions.invite_others)),
+				span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+				span { class: "source-name", "Invite others" }
+			}
+			button {
+				class: "source-row",
+				r#type: "button",
+				role: "switch",
+				aria_checked: form.permissions.see_guests.to_string(),
+				disabled: busy || locked,
+				onclick: move |_| on_action.call(meeting::Action::SeeGuests(!form.permissions.see_guests)),
+				span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
+				span { class: "source-name", "See guest-list" }
+			}
+		}
+	};
+
+	let mut video_choices = vec![
+		meeting::Conference::None,
+		meeting::Conference::Meet,
+		meeting::Conference::Zoom,
+	];
+	if form.conference == meeting::Conference::Other {
+		video_choices.push(meeting::Conference::Other);
+	}
+	let primary_email = context
+		.calendars
+		.iter()
+		.find(|c| c.primary && !c.is_task_list())
+		.map(|c| c.id.clone());
+	let zoom_url = event
+		.as_ref()
+		.filter(|e| form.zoom_unfinished(&e.details))
+		.and_then(|e| meeting::zoom_setup_url(&e.details.link, primary_email.as_deref()));
+
+	rsx! {
+		// 1. Organizer at top of Meeting section, regular label font size.
+		Field { label: "Organizer",
+			div { class: "editor-row",
+				p { class: "editor-value editor-grow", "{organizer_name}" }
+				if !block && form.can_change_organizer {
+					if form.new_organizer.is_some() {
+						button {
+							class: "btn small",
+							r#type: "button",
+							disabled: busy,
+							onclick: move |_| on_action.call(meeting::Action::OrganizerReset),
+							"Reset"
+						}
+					}
+					button {
+						class: "btn small",
+						r#type: "button",
+						disabled: busy,
+						onclick: move |_| {
+							if !form.changing_organizer
+								&& let Some(store) = people_store
+							{
+								crate::people::ensure_loaded(store, settings_for_org.clone());
+							}
+							on_action.call(meeting::Action::OrganizerToggle);
+						},
+						if form.changing_organizer { "Cancel" } else { "Change" }
+					}
+				}
+			}
+			if form.new_organizer.is_some() {
+				p { class: "hint", "Ownership transfers when you save." }
+			}
+			if !block && form.can_change_organizer && form.changing_organizer {
+				form {
+					onsubmit: move |e| {
+						e.prevent_default();
+						on_action.call(org_submit.clone());
+					},
+					input {
+						class: "client-input",
+						r#type: "text",
+						placeholder: "Search contacts or enter email…",
+						disabled: busy,
+						value: "{org_query_val}",
+						oninput: move |e| {
+							let q = e.value();
+							if let Some(store) = people_store {
+								crate::people::search_guests(store, settings_for_org_q.clone(), q.clone());
+							}
+							on_action.call(meeting::Action::OrganizerQuery(q));
+						},
+					}
+				}
+				if let Some(problem) = &form.organizer_problem {
+					p { class: "editor-error", "{problem}" }
+				}
+				if org_custom_email {
+					button {
+						class: "btn editor-wide editor-choice",
+						r#type: "button",
+						disabled: busy,
+						onclick: move |_| on_action.call(meeting::Action::OrganizerSubmitTyped),
+						"Set organizer: {org_typed}"
+					}
+				}
+				if !org_found.is_empty() {
+					div { class: "editor-people-list",
+						for person in org_found {
+							{
+								let email = person.email.clone();
+								let name = person.name.clone();
+								let label = if name.is_empty() {
+									email.clone()
+								} else {
+									format!("{name} · {email}")
+								};
+								rsx! {
+									button {
+										key: "{email}",
+										class: "editor-item editor-pick",
+										r#type: "button",
+										disabled: busy,
+										onclick: move |_| {
+											on_action.call(meeting::Action::OrganizerSelect {
+												email: email.clone(),
+												name: name.clone(),
+											});
+										},
+										span { class: "editor-item-name", "{label}" }
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		if let Some(ev) = event {
+			MeetingActions {
+				event: ev,
+				settings: context.settings.clone(),
+				on_saved,
+			}
+		}
+		// 2. Video call underneath Organizer.
+		if !block && form.can_manage {
+			Field { label: "Video call",
+				select {
+					class: "client-input",
+					aria_label: "Video call",
+					disabled: busy,
+					onchange: move |e| {
+						let choice = match e.value().as_str() {
+							"Google Meet" => meeting::Conference::Meet,
+							"Zoom" => meeting::Conference::Zoom,
+							"Other video call" => meeting::Conference::Other,
+							_ => meeting::Conference::None,
+						};
+						on_action.call(meeting::Action::Conference(choice));
+					},
+					for choice in video_choices {
+						option {
+							key: "{choice}",
+							value: "{choice}",
+							selected: form.conference == choice,
+							"{choice}"
+						}
+					}
+				}
+				if form.zoom_wanted() {
+					p { class: "hint",
+						"Saving opens this event on Google Calendar, to choose Add Zoom Meeting. Guests are emailed when you save it there."
+					}
+				}
+				if let Some(url) = zoom_url {
+					button {
+						class: "btn editor-wide",
+						r#type: "button",
+						onclick: move |_| {
+							let url = url.clone();
+							spawn(async move {
+								let _ = worker(move || calendar::oauth::open_in_browser(&url)).await;
+							});
+						},
+						"Add Zoom on Google Calendar"
+					}
+				}
+			}
+		}
+		// 3. Guests (left half) and Guest permissions (right half).
+		if !block && form.can_manage {
+			div { class: "editor-meeting-guests",
+				{guests_view}
+				{permissions_view}
+			}
+			if !form.guests.is_empty() || form.new_organizer.is_some() {
+				label { class: "editor-check",
+					input {
+						r#type: "checkbox",
+						checked: form.notify,
+						disabled: busy,
+						onchange: move |e: FormEvent| on_action.call(meeting::Action::Notify(e.checked())),
+					}
+					span { "Email invitations and updates to guests" }
+				}
+			}
+		} else {
+			{guests_view}
 		}
 	}
 }
@@ -2454,7 +3073,7 @@ pub(crate) fn ProjectsField(
 					open.toggle();
 					query.set(String::new());
 				},
-				if open() { "Done" } else { "+ Add project" }
+				if open() { "Done" } else { "Add project" }
 			}
 			if open() {
 				input {
@@ -2485,7 +3104,130 @@ pub(crate) fn ProjectsField(
 	}
 }
 
-/// Free-form labels, a field to add another, and ones already used elsewhere.
+/// Estimates how many visual lines `value` occupies in the compact mobile textarea.
+fn description_visual_lines(value: &str) -> usize {
+	let mut total = 0usize;
+	for line in value.split('\n') {
+		let chars = line.chars().count();
+		if chars == 0 {
+			total += 1;
+		} else {
+			total += chars.div_ceil(36).max(1);
+		}
+	}
+	total.max(1)
+}
+
+/// Auto-expanding description field: 2 to 6 lines high, with an attached
+/// "See more" button directly below the textarea when text exceeds 6 lines.
+#[component]
+fn DescriptionField(
+	value: String,
+	busy: bool,
+	on_input: EventHandler<String>,
+	on_commit: EventHandler<String>,
+) -> Element {
+	let mut popup_open = use_signal(|| false);
+	let mut popup_draft = use_signal(String::new);
+	let lines = description_visual_lines(&value);
+	let rows = lines.clamp(2, 6);
+	let overflows = lines > 6;
+	let value_for_open = value.clone();
+	let value_for_blur = value.clone();
+
+	rsx! {
+		Field { label: "Description",
+			if overflows {
+				div { class: "editor-description-box",
+					textarea {
+						class: "client-input editor-notes",
+						rows: "{rows}",
+						placeholder: "Add description",
+						disabled: busy,
+						value: "{value}",
+						oninput: move |event| on_input.call(event.value()),
+						onchange: move |_| on_commit.call(value_for_blur.clone()),
+					}
+					button {
+						class: "editor-see-more",
+						r#type: "button",
+						onclick: move |_| {
+							popup_draft.set(value_for_open.clone());
+							popup_open.set(true);
+						},
+						"See more"
+					}
+				}
+			} else {
+				textarea {
+					class: "client-input editor-notes",
+					rows: "{rows}",
+					placeholder: "Add description",
+					disabled: busy,
+					value: "{value}",
+					oninput: move |event| on_input.call(event.value()),
+					onchange: move |_| on_commit.call(value_for_blur.clone()),
+				}
+			}
+		}
+		if popup_open() {
+			div {
+				class: "modal-backdrop editor-backdrop",
+				onclick: move |_| popup_open.set(false),
+				div {
+					class: "modal editor-description-modal",
+					role: "dialog",
+					aria_label: "Description",
+					onclick: move |e| e.stop_propagation(),
+					div { class: "modal-head",
+						h2 { class: "modal-title", "Description" }
+						button {
+							class: "modal-close",
+							r#type: "button",
+							title: "Close",
+							onclick: move |_| popup_open.set(false),
+							"×"
+						}
+					}
+					div { class: "modal-body",
+						textarea {
+							class: "client-input editor-description-full",
+							placeholder: "Add description",
+							disabled: busy,
+							value: "{popup_draft}",
+							oninput: move |event| popup_draft.set(event.value()),
+						}
+					}
+					div { class: "editor-footer",
+						div { class: "editor-row",
+							button {
+								class: "btn editor-grow",
+								r#type: "button",
+								onclick: move |_| popup_open.set(false),
+								"Cancel"
+							}
+							button {
+								class: "btn primary editor-grow",
+								r#type: "button",
+								disabled: busy,
+								onclick: move |_| {
+									let saved = popup_draft();
+									popup_open.set(false);
+									on_input.call(saved.clone());
+									on_commit.call(saved);
+								},
+								"Save description"
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+/// Labels with the same add/search/remove flow as Projects, plus a
+/// "Create label" button so new labels can always be created.
 #[component]
 fn LabelsField(
 	labels: Vec<String>,
@@ -2494,11 +3236,15 @@ fn LabelsField(
 	on_add: EventHandler<String>,
 	on_remove: EventHandler<String>,
 ) -> Element {
-	let mut typed = use_signal(String::new);
-	let suggestions = day::label_suggestions(&events, &labels, &typed());
+	let mut open = use_signal(|| false);
+	let mut query = use_signal(String::new);
+	let available = calendar::available_labels(&events, &labels, &query());
 
 	rsx! {
 		Field { label: "Labels",
+			if labels.is_empty() {
+				p { class: "empty-note", "No labels" }
+			}
 			for label in labels {
 				{
 					let removed = label.clone();
@@ -2507,6 +3253,7 @@ fn LabelsField(
 							span { class: "editor-item-name", "{label}" }
 							button {
 								class: "modal-close",
+								r#type: "button",
 								aria_label: "Remove {label}",
 								disabled: busy,
 								onclick: move |_| on_remove.call(removed.clone()),
@@ -2516,39 +3263,71 @@ fn LabelsField(
 					}
 				}
 			}
-			form {
-				class: "editor-row",
-				onsubmit: move |event| {
-					event.prevent_default();
-					let label = typed();
-					typed.set(String::new());
-					on_add.call(label);
+			button {
+				class: "btn editor-wide",
+				r#type: "button",
+				aria_expanded: open().to_string(),
+				disabled: busy,
+				onclick: move |_| {
+					open.toggle();
+					query.set(String::new());
 				},
-				input {
-					class: "client-input",
-					r#type: "text",
-					placeholder: "Add a label…",
-					disabled: busy,
-					value: "{typed}",
-					oninput: move |event| typed.set(event.value()),
-				}
-				button { class: "btn primary", r#type: "submit", disabled: busy, "Add" }
+				if open() { "Done" } else { "Add label" }
 			}
-			for label in suggestions {
-				{
-					let chosen = label.clone();
-					rsx! {
-						button {
-							key: "{label}",
-							class: "btn editor-wide editor-choice",
-							disabled: busy,
-							onclick: move |_| {
-								typed.set(String::new());
-								on_add.call(chosen.clone());
-							},
-							"+ {label}"
+			if open() {
+				form {
+					onsubmit: move |event| {
+						event.prevent_default();
+						let label = query();
+						query.set(String::new());
+						on_add.call(label);
+					},
+					input {
+						class: "client-input",
+						r#type: "search",
+						placeholder: "Search labels…",
+						disabled: busy,
+						value: "{query}",
+						oninput: move |event| query.set(event.value()),
+					}
+				}
+				if available.is_empty() {
+					p { class: "empty-note",
+						if query().trim().is_empty() {
+							"No other labels yet"
+						} else {
+							"No matching labels"
 						}
 					}
+				}
+				for label in available {
+					{
+						let chosen = label.clone();
+						rsx! {
+							button {
+								key: "{label}",
+								class: "editor-item editor-pick",
+								r#type: "button",
+								disabled: busy,
+								onclick: move |_| {
+									query.set(String::new());
+									on_add.call(chosen.clone());
+								},
+								span { class: "editor-item-name", "{label}" }
+							}
+						}
+					}
+				}
+				button {
+					class: "btn editor-wide",
+					r#type: "button",
+					disabled: busy,
+					onclick: move |_| {
+						let label = query();
+						query.set(String::new());
+						on_add.call(label);
+					},
+					"Create label"
 				}
 			}
 		}
@@ -3226,16 +4005,10 @@ mod tests {
 		// Picking a day or time opens Android's own picker.
 		assert_eq!(occurrence.matches("type=\"date\"").count(), 2);
 		assert_eq!(occurrence.matches("type=\"time\"").count(), 2);
-		let sections: Vec<_> = [
-			"Occurrence",
-			"Information",
-			"Organization",
-			"Meeting",
-			"Other",
-		]
-		.into_iter()
-		.map(|title| html.find(&format!("aria-label=\"{title}\"")).unwrap())
-		.collect();
+		let sections: Vec<_> = ["Occurrence", "Details", "Organization", "Meeting", "Other"]
+			.into_iter()
+			.map(|title| html.find(&format!("aria-label=\"{title}\"")).unwrap())
+			.collect();
 		assert!(sections.windows(2).all(|pair| pair[0] < pair[1]));
 		let other = &html[*sections.last().unwrap()..];
 		let fields: Vec<_> = [
@@ -3429,8 +4202,74 @@ mod tests {
 		let html = render(occurrence);
 		assert_offers(
 			&html,
-			&["Save current event", "Loading the repeat schedule"],
+			&[
+				">Save<",
+				"More ways to save",
+				"More ways to delete",
+				"Loading the repeat schedule",
+			],
 		);
+	}
+
+	#[test]
+	fn details_organization_meeting_header_and_footer_follow_new_layout() {
+		let _clock = same_year();
+		let mut meeting = event("m1", "work", "Planning");
+		meeting.details.link = "https://calendar.google.com/event?eid=abc".into();
+		meeting.details.description = "1\n2\n3\n4\n5\n6\n7".into();
+		meeting.details.organizer = "Alice".into();
+		meeting.details.organizer_email = "alice@example.com".into();
+		meeting.details.attendance.organizer = true;
+		let html = render(meeting);
+		// Open in Google Calendar icon sits before the colored chip in the header.
+		let open_pos = html.find("Open in Google Calendar").unwrap();
+		let chip_pos = html.find("editor-color-control").unwrap();
+		assert!(open_pos < chip_pos);
+		// Details section has Description (with attached See more for >6 lines) and Location.
+		let details_section = html
+			.split("aria-label=\"Details\"")
+			.nth(1)
+			.unwrap()
+			.split("</section>")
+			.next()
+			.unwrap();
+		assert_offers(details_section, &["Description", "See more", "Location"]);
+		// Organization section has Add project (no +) and Add label.
+		let org_section = html
+			.split("aria-label=\"Organization\"")
+			.nth(1)
+			.unwrap()
+			.split("</section>")
+			.next()
+			.unwrap();
+		assert_offers(org_section, &[">Add project<", ">Add label<"]);
+		assert!(!org_section.contains("+ Add project"));
+		// Meeting section has Organizer (with Change), Video call, and two-column Guests + Guest permissions.
+		let meeting_section = html
+			.split("aria-label=\"Meeting\"")
+			.nth(1)
+			.unwrap()
+			.split("</section>")
+			.next()
+			.unwrap();
+		let org_idx = meeting_section.find("Organizer").unwrap();
+		let video_idx = meeting_section.find("Video call").unwrap();
+		let two_col_idx = meeting_section.find("editor-meeting-guests").unwrap();
+		let guests_idx = meeting_section.find("Guests").unwrap();
+		let perms_idx = meeting_section.find("Guest permissions").unwrap();
+		assert!(
+			org_idx < video_idx
+				&& video_idx < two_col_idx
+				&& two_col_idx < guests_idx
+				&& guests_idx < perms_idx
+		);
+		assert!(meeting_section.contains(">Change<"));
+		// Footer has trash, Close, Save in order.
+		let footer = html.split("class=\"editor-footer\"").nth(1).unwrap();
+		let trash_idx = footer.find("aria-label=\"Delete\"").unwrap();
+		let close_idx = footer.find(">Close<").unwrap();
+		let save_idx = footer.find(">Save<").unwrap();
+		assert!(trash_idx < close_idx && close_idx < save_idx);
 	}
 
 	#[test]
