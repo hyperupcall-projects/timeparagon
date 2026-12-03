@@ -71,19 +71,17 @@ pub(crate) fn weekday_choices(
 
 /// The full repeat editor: the switch, how often it repeats and when the
 /// series finishes, with a Preview of the days it falls on from `anchor`,
-/// its first day. `always_repeat` keeps repeating turned on and visually
-/// disables the switch so it cannot be turned off.
+/// its first day.
 #[component]
 pub fn RepeatEditor(
 	rule: Rule,
 	anchor: NaiveDate,
 	first_day: FirstDayOfWeek,
 	busy: bool,
-	#[props(default)] always_repeat: bool,
 	on_action: EventHandler<Action>,
 ) -> Element {
 	let mut preview = use_signal(|| None::<NaiveDate>);
-	let repeating = always_repeat || rule.repeat != RepeatMode::Never;
+	let repeating = rule.repeat != RepeatMode::Never;
 	let custom = rule.repeat == RepeatMode::Custom;
 
 	rsx! {
@@ -93,11 +91,9 @@ pub fn RepeatEditor(
 					class: "source-row repeat-switch",
 					role: "switch",
 					aria_checked: repeating.to_string(),
-					disabled: busy || always_repeat,
+					disabled: busy,
 					onclick: move |_| {
-						if !always_repeat {
-							on_action.call(Action::Repeat(if repeating { RepeatMode::Never } else { RepeatMode::Weekly }))
-						}
+						on_action.call(Action::Repeat(if repeating { RepeatMode::Never } else { RepeatMode::Weekly }))
 					},
 					RepeatIcon {}
 					span { class: "editor-label", "Repeat" }
@@ -157,9 +153,10 @@ fn RepeatLines(
 		rule.interval.clone()
 	};
 	let plural = interval.trim().parse::<u32>().is_ok_and(|every| every > 1);
-	let current = match rule.repeat {
-		RepeatMode::Weekdays | RepeatMode::Never => RepeatMode::Weekly,
-		mode => mode,
+	let current = if weekdays {
+		RepeatMode::Weekly
+	} else {
+		rule.repeat
 	};
 	let picked_day = rule.monthly != MonthlyMode::NthWeekday;
 	let last_day = rule.monthly == MonthlyMode::LastDay;
@@ -561,8 +558,6 @@ mod tests {
 	#[derive(Props, Clone, PartialEq)]
 	struct HarnessProps {
 		rule: Rule,
-		#[props(default)]
-		always_repeat: bool,
 	}
 
 	#[allow(non_snake_case)]
@@ -573,7 +568,6 @@ mod tests {
 				anchor: day(10, 29),
 				first_day: FirstDayOfWeek::Sunday,
 				busy: false,
-				always_repeat: props.always_repeat,
 				on_action: |_| {},
 			}
 		}
@@ -584,17 +578,7 @@ mod tests {
 	}
 
 	fn render(rule: Rule) -> String {
-		render_with(rule, false)
-	}
-
-	fn render_with(rule: Rule, always_repeat: bool) -> String {
-		let mut dom = VirtualDom::new_with_props(
-			Harness,
-			HarnessProps {
-				rule,
-				always_repeat,
-			},
-		);
+		let mut dom = VirtualDom::new_with_props(Harness, HarnessProps { rule });
 		dom.rebuild_in_place();
 		dioxus_ssr::render(&dom)
 	}
@@ -677,28 +661,6 @@ mod tests {
 		let html = render(rule);
 		assert!(html.contains("Use a simple schedule"));
 		assert!(!html.contains("Preview") && !html.contains("Finishes"));
-	}
-
-	#[test]
-	fn always_repeat_keeps_the_switch_checked_and_disabled_while_schedule_stays_enabled() {
-		let html = render_with(Rule::weekly(day(10, 29)), true);
-		let switch = html
-			.split("repeat-switch")
-			.nth(1)
-			.unwrap()
-			.split("</button>")
-			.next()
-			.unwrap();
-		assert!(switch.contains("aria-checked=\"true\""), "{switch}");
-		assert!(switch.contains("disabled=true"), "{switch}");
-		assert!(html.contains("When"));
-		assert!(html.contains("Finishes"));
-		assert!(
-			html.contains(
-				"<select class=\"client-input repeat-select\" aria-label=\"Repeat unit\""
-			)
-		);
-		assert!(!html.contains("aria-label=\"Repeat unit\" disabled=true"));
 	}
 
 	#[derive(Props, Clone, PartialEq)]

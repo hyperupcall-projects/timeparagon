@@ -128,15 +128,13 @@ enum MonthlyPick {
 }
 
 /// The full repeat editor: the switch, how often it repeats and when the
-/// series finishes. `always_repeat` keeps repeating turned on and visually
-/// disables the switch so it cannot be turned off. `on_preview`, when given,
-/// is sent by the button that opens the calendar preview.
+/// series finishes. `on_preview`, when given, is sent by the button that
+/// opens the calendar preview.
 pub fn editor<'a, F>(
 	rule: &'a recurrence::Rule,
 	first_day: FirstDayOfWeek,
 	metrics: &Metrics,
 	busy: bool,
-	always_repeat: bool,
 	on_preview: Option<Message>,
 	map: F,
 ) -> Element<'a, Message>
@@ -146,34 +144,23 @@ where
 	let size = metrics.label();
 	let send = |action| map(action);
 	let enabled = !busy;
-	let repeating = always_repeat || rule.repeat != RepeatMode::Never;
+	let repeating = rule.repeat != RepeatMode::Never;
 	let custom = rule.repeat == RepeatMode::Custom;
-	let toggle_enabled = enabled && !always_repeat;
-	let switch_disabled = !toggle_enabled;
 
 	// The label is part of the switch, so the whole of it can be found and
 	// pressed by its name. The switch only shows the state.
-	let label = controls::field_label("Repeat", size).style(move |theme: &Theme| {
-		let color = theme
-			.extended_palette()
-			.secondary
-			.base
-			.color
-			.scale_alpha(if switch_disabled { 0.45 } else { 1.0 });
-		text::Style { color: Some(color) }
-	});
-	let mut switch = controls::toggler(repeating).size(size + 5.0);
-	if switch_disabled {
-		switch = switch.style(controls::disabled_toggler_style);
-	}
 	let toggle = button(
-		row![repeat_icon(size + 3.0, switch_disabled), label, switch]
-			.spacing(8)
-			.align_y(Alignment::Center),
+		row![
+			repeat_icon(size + 3.0),
+			controls::field_label("Repeat", size),
+			controls::toggler(repeating).size(size + 5.0),
+		]
+		.spacing(8)
+		.align_y(Alignment::Center),
 	)
 	.padding(0)
 	.style(bare)
-	.on_press_maybe(toggle_enabled.then(|| {
+	.on_press_maybe(enabled.then(|| {
 		send(recurrence::Action::Repeat(if repeating {
 			RepeatMode::Never
 		} else {
@@ -370,7 +357,7 @@ where
 	let plural = interval.trim().parse::<u32>().is_ok_and(|every| every > 1);
 	let current = Unit {
 		mode: match rule.repeat {
-			RepeatMode::Weekdays | RepeatMode::Never => RepeatMode::Weekly,
+			RepeatMode::Weekdays => RepeatMode::Weekly,
 			mode => mode,
 		},
 		plural,
@@ -820,17 +807,12 @@ fn month_card<'a>(
 }
 
 /// Two arrows chasing each other round, `size` square, in the secondary text
-/// color, dimmed when `disabled`.
-fn repeat_icon<'a>(size: f32, disabled: bool) -> Element<'a, Message> {
-	canvas(RepeatIcon { disabled })
-		.width(size)
-		.height(size)
-		.into()
+/// color.
+fn repeat_icon<'a>(size: f32) -> Element<'a, Message> {
+	canvas(RepeatIcon).width(size).height(size).into()
 }
 
-struct RepeatIcon {
-	disabled: bool,
-}
+struct RepeatIcon;
 
 impl canvas::Program<Message> for RepeatIcon {
 	type State = ();
@@ -848,14 +830,8 @@ impl canvas::Program<Message> for RepeatIcon {
 		// Drawn on a 24-unit grid.
 		let s = bounds.width.min(bounds.height) / 24.0;
 		let p = |x: f32, y: f32| Point::new(x * s, y * s);
-		let color = theme
-			.extended_palette()
-			.secondary
-			.base
-			.color
-			.scale_alpha(if self.disabled { 0.45 } else { 1.0 });
 		let stroke = Stroke::default()
-			.with_color(color)
+			.with_color(theme.extended_palette().secondary.base.color)
 			.with_width((2.0 * s).max(1.2))
 			.with_line_cap(LineCap::Round)
 			.with_line_join(LineJoin::Round);
@@ -912,15 +888,7 @@ mod tests {
 			let mut ui = Simulator::with_size(
 				Settings::default(),
 				size,
-				editor(
-					&rule,
-					first_day,
-					&Metrics::of(size),
-					false,
-					false,
-					None,
-					edit,
-				),
+				editor(&rule, first_day, &Metrics::of(size), false, None, edit),
 			);
 			ui.click("Sun").unwrap();
 			assert!(sent(
@@ -939,15 +907,7 @@ mod tests {
 		let mut ui = Simulator::with_size(
 			Settings::default(),
 			size,
-			editor(
-				&never,
-				FirstDayOfWeek::Sunday,
-				&metrics,
-				false,
-				false,
-				None,
-				edit,
-			),
+			editor(&never, FirstDayOfWeek::Sunday, &metrics, false, None, edit),
 		);
 		assert!(ui.find("When").is_err());
 		ui.click("Repeat").unwrap();
@@ -960,15 +920,7 @@ mod tests {
 		let mut ui = Simulator::with_size(
 			Settings::default(),
 			size,
-			editor(
-				&weekly,
-				FirstDayOfWeek::Sunday,
-				&metrics,
-				false,
-				false,
-				None,
-				edit,
-			),
+			editor(&weekly, FirstDayOfWeek::Sunday, &metrics, false, None, edit),
 		);
 		for label in ["When", "Every", "Finishes", "Forever", "Until", "After"] {
 			assert!(ui.find(label).is_ok(), "{label}");
@@ -977,49 +929,6 @@ mod tests {
 		assert!(sent(
 			ui.into_messages(),
 			recurrence::Action::Repeat(RepeatMode::Never)
-		));
-	}
-
-	#[test]
-	fn always_repeat_disables_the_switch_while_keeping_the_schedule_editable() {
-		let size = iced::Size::new(400.0, 600.0);
-		let day = NaiveDate::from_ymd_opt(2026, 10, 29).unwrap();
-		let metrics = Metrics::of(size);
-		let weekly = recurrence::Rule::weekly(day);
-		let mut ui = Simulator::with_size(
-			Settings::default(),
-			size,
-			editor(
-				&weekly,
-				FirstDayOfWeek::Sunday,
-				&metrics,
-				false,
-				true,
-				None,
-				edit,
-			),
-		);
-		assert!(ui.find("When").is_ok());
-		ui.click("Repeat").unwrap();
-		assert!(ui.into_messages().next().is_none());
-
-		let mut ui = Simulator::with_size(
-			Settings::default(),
-			size,
-			editor(
-				&weekly,
-				FirstDayOfWeek::Sunday,
-				&metrics,
-				false,
-				true,
-				None,
-				edit,
-			),
-		);
-		ui.click("Sun").unwrap();
-		assert!(sent(
-			ui.into_messages(),
-			recurrence::Action::ToggleWeekday(6)
 		));
 	}
 
@@ -1036,7 +945,6 @@ mod tests {
 				&rule,
 				FirstDayOfWeek::Sunday,
 				&Metrics::of(size),
-				false,
 				false,
 				None,
 				edit,
