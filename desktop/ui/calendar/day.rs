@@ -206,7 +206,7 @@ pub(super) fn day_canvas<'a>(
 	} else {
 		Vec::new()
 	};
-	join_corners(&spans, &mut blocks, &mut travel);
+	join_corners(&spans, &mut blocks, &mut travel, hour_height / 60.0);
 
 	let height = hour_height * 24.0;
 	let compact = metrics.breakpoint.is_compact();

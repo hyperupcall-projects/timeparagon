@@ -283,6 +283,24 @@ pub fn joined_corners(spans: &[Span], packed: &[Packed]) -> Vec<Joined> {
 		.collect()
 }
 
+/// How many minutes a trip's box covers on a grid where a minute is
+/// `minute_height` pixels tall. That is its time, unless the box is drawn
+/// taller than that so its corners show (or, with no time yet, so its words
+/// do). Joining by what is drawn means a short trip's box that runs over the
+/// event before it isn't squared against it, as the grid's gestures see it.
+pub fn drawn_trip_minutes(minutes: u32, minute_height: f32) -> u32 {
+	use crate::theme::{TRAVEL_LABEL_HEIGHT, TRAVEL_MIN_HEIGHT};
+	let shortest = if minutes == 0 {
+		TRAVEL_LABEL_HEIGHT
+	} else {
+		TRAVEL_MIN_HEIGHT
+	};
+	// Allow for rounding, so a box exactly a whole number of minutes tall
+	// isn't counted a minute longer.
+	let drawn = (shortest / minute_height.max(f32::EPSILON) - 1e-3).ceil();
+	minutes.max(drawn.max(0.0) as u32)
+}
+
 /// The minutes a trip's box covers: ending at its anchor, or starting there
 /// when it hangs below. A trip with no time yet is still drawn, so it counts
 /// as lasting a minute.
@@ -674,6 +692,34 @@ mod tests {
 		let joined = joined_corners(&spans, &[full; 2]);
 		assert!(both(&joined[0], false, true));
 		assert!(both(&joined[1], true, false));
+	}
+
+	#[test]
+	fn a_trip_covers_the_minutes_its_box_is_drawn_over() {
+		use crate::theme::{TRAVEL_LABEL_HEIGHT, TRAVEL_MIN_HEIGHT};
+		// A pixel a minute: a two minute walk is drawn as tall as the
+		// shortest box, and a long one as long as it takes.
+		assert_eq!(drawn_trip_minutes(2, 1.0), TRAVEL_MIN_HEIGHT as u32);
+		assert_eq!(drawn_trip_minutes(30, 1.0), 30);
+		assert_eq!(drawn_trip_minutes(0, 1.0), TRAVEL_LABEL_HEIGHT as u32);
+		// Zoomed in, the walk has room of its own.
+		assert_eq!(drawn_trip_minutes(2, 4.0), 2);
+
+		// So a two minute walk that runs over the end of the event before
+		// it isn't joined to it, though its time alone would just touch it.
+		let full = Packed {
+			column: 0,
+			columns: 1,
+			column_span: 1,
+		};
+		let spans = [
+			span(540, 598),
+			span(600, 660),
+			travel_span(600, drawn_trip_minutes(2, 1.0), false),
+		];
+		let joined = joined_corners(&spans, &[full; 3]);
+		assert!(!joined[0].bottom_left && !joined[2].top_left);
+		assert!(joined[1].top_left && joined[2].bottom_left);
 	}
 
 	#[test]

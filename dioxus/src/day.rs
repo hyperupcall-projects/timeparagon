@@ -1110,10 +1110,12 @@ pub fn travel_boxes(model: &DayModel, travel: &PlaceSettings) -> Vec<TravelBox> 
 /// The corners where the grid's events and trip boxes meet each other, which
 /// are drawn square so a run of back-to-back events, or an event, the walk to
 /// the next and the next, reads as one continuous strip. The first list is
-/// parallel to `timed`, the second to `travel`.
+/// parallel to `timed`, the second to `travel`. `minute_height` is how tall a
+/// minute is drawn, which sets how much of the grid a short trip's box covers.
 pub fn joined_corners(
 	timed: &[TimedEvent],
 	travel: &[TravelBox],
+	minute_height: f32,
 ) -> (Vec<layout::Joined>, Vec<layout::Joined>) {
 	let slot = |column, columns, column_span| layout::Packed {
 		column,
@@ -1130,7 +1132,8 @@ pub fn joined_corners(
 			(span, slot(timed.column, timed.columns, timed.column_span))
 		})
 		.chain(travel.iter().map(|trip| {
-			let span = layout::travel_span(trip.anchor_min, trip.minutes, false);
+			let minutes = layout::drawn_trip_minutes(trip.minutes, minute_height);
+			let span = layout::travel_span(trip.anchor_min, minutes, false);
 			(span, slot(trip.column, trip.columns, trip.column_span))
 		}))
 		.unzip();
@@ -2770,7 +2773,7 @@ mod tests {
 		]);
 		let model = build_model(&snapshot, &settings());
 		let trips = travel_boxes(&model, &travel_settings());
-		let (events, trip_joins) = joined_corners(&model.timed, &trips);
+		let (events, trip_joins) = joined_corners(&model.timed, &trips, 1.0);
 		let joined = |list: &[layout::Joined], index: usize| {
 			let joined = list[index];
 			(

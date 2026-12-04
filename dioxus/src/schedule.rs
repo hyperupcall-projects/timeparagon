@@ -320,7 +320,8 @@ fn schedule_grid(
 		.map(|model| {
 			let trips = travel_config
 				.map_or_else(Vec::new, |config| day::travel_boxes(model, &config.travel));
-			let (event_joins, trip_joins) = day::joined_corners(&model.timed, &trips);
+			let (event_joins, trip_joins) =
+				day::joined_corners(&model.timed, &trips, HOUR_HEIGHT * zoom / 60.0);
 			(
 				model,
 				event_joins,

@@ -828,7 +828,8 @@ fn timeline(
 			}
 		})
 		.collect();
-	let (event_joins, trip_joins) = day::joined_corners(&model.timed, travel);
+	let (event_joins, trip_joins) =
+		day::joined_corners(&model.timed, travel, HOUR_HEIGHT * zoom / 60.0);
 	let events: Vec<Element> = model
 		.timed
 		.iter()

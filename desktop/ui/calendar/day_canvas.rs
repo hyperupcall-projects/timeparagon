@@ -99,8 +99,15 @@ fn joined_radius(joined: layout::Joined) -> iced::border::Radius {
 /// Squares the corners where blocks and trip boxes meet each other, so a run
 /// of back-to-back events, or an event, the walk to the next and the next,
 /// reads as one continuous strip. `spans` are the blocks' packed minutes.
-pub(super) fn join_corners(spans: &[layout::Span], blocks: &mut [Block], travel: &mut [TravelBox]) {
-	let mut joined = corner_joins(spans, blocks, travel).into_iter();
+/// `minute_height` is how tall a minute is drawn, which sets how much of the
+/// grid a short trip's box covers.
+pub(super) fn join_corners(
+	spans: &[layout::Span],
+	blocks: &mut [Block],
+	travel: &mut [TravelBox],
+	minute_height: f32,
+) {
+	let mut joined = corner_joins(spans, blocks, travel, minute_height).into_iter();
 	for (block, joined) in blocks.iter_mut().zip(joined.by_ref()) {
 		block.joined = joined;
 	}
@@ -113,6 +120,7 @@ fn corner_joins(
 	spans: &[layout::Span],
 	blocks: &[Block],
 	travel: &[TravelBox],
+	minute_height: f32,
 ) -> Vec<layout::Joined> {
 	let slot = |column, columns, column_span| layout::Packed {
 		column,
@@ -127,7 +135,7 @@ fn corner_joins(
 	for trip in travel.iter() {
 		all_spans.push(layout::travel_span(
 			trip.anchor_min,
-			trip.minutes,
+			layout::drawn_trip_minutes(trip.minutes, minute_height),
 			trip.below,
 		));
 		slots.push(slot(trip.column, trip.columns, trip.column_span));
@@ -966,7 +974,7 @@ impl DayCanvas {
 				}
 			})
 			.collect();
-		corner_joins(&spans, &self.blocks, &self.travel)
+		corner_joins(&spans, &self.blocks, &self.travel, self.hour_height / 60.0)
 	}
 
 	fn draw_grid(
