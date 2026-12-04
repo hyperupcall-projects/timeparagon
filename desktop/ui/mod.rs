@@ -668,14 +668,17 @@ const TAB_TOP_MARGIN: f32 = 6.0;
 /// The gap between the top menu and the planning submenus.
 const TASKS_ROW_GAP: f32 = 2.0;
 
-/// The bar's left and right margins when it is short of room.
-const TAB_TIGHT_MARGIN: f32 = 2.0;
 /// The least space between the left and right groups of the bar.
 const TAB_GROUP_GAP: f32 = 8.0;
 
-/// How the navigation fits its width. Text keeps its size: the margins
-/// narrow first, then Do and Plan fold behind a calendar icon, and the
-/// planning submenus take more rows.
+/// The navigation keeps one size at every width, so folding Do and Plan is
+/// its only layout change. These match the Normal breakpoint's sizes.
+const NAV_LABEL: f32 = 13.0;
+const NAV_TAB_HEIGHT: f32 = 30.0;
+
+/// How the navigation fits its width. Text, tabs and margins keep their
+/// size; when Do and Plan do not fit they fold behind a calendar icon, and
+/// the planning submenus take more rows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct NavFit {
 	folded: bool,
@@ -688,55 +691,34 @@ fn nav_fit(state: &State, metrics: &Metrics) -> NavFit {
 	let side = tab_height(metrics);
 	// More, Life and Settings.
 	let right = 3.0 * side + 2.0 * tab_gap(metrics);
-	let bar_fits = |folded: bool, margin: f32| {
-		let left = if folded {
-			side
-		} else {
-			do_plan_width(state, metrics)
-		};
-		left + TAB_GROUP_GAP + right + 2.0 * margin <= metrics.size.width
-	};
-	let folded = !bar_fits(false, TAB_TIGHT_MARGIN);
-	let roomy = bar_fits(folded, metrics.padding)
-		&& subtab_rows(&subtab_labels(state), metrics, metrics.padding).len() <= 1;
+	let margin = metrics.padding;
+	let unfolded = do_plan_width(state, metrics) + TAB_GROUP_GAP + right + 2.0 * margin;
 	NavFit {
-		folded,
-		margin: if roomy {
-			metrics.padding
-		} else {
-			TAB_TIGHT_MARGIN
-		},
+		folded: unfolded > metrics.size.width,
+		margin,
 	}
 }
 
 /// Space to each side of a tab's label.
-fn tab_pad(metrics: &Metrics) -> f32 {
-	if metrics.breakpoint.is_compact() {
-		4.0
-	} else {
-		6.0
-	}
+fn tab_pad(_metrics: &Metrics) -> f32 {
+	6.0
 }
 
 /// Space between neighbouring tabs.
-fn tab_gap(metrics: &Metrics) -> f32 {
-	if metrics.breakpoint.is_compact() {
-		2.0
-	} else {
-		4.0
-	}
+fn tab_gap(_metrics: &Metrics) -> f32 {
+	4.0
 }
 
 /// The width a tab labelled `label` takes.
 fn tab_width(label: &str, metrics: &Metrics) -> f32 {
-	calendar::text_width_of(label, metrics.label()) + 2.0 * tab_pad(metrics)
+	calendar::text_width_of(label, NAV_LABEL) + 2.0 * tab_pad(metrics)
 }
 
 /// The width Do and Plan take side by side.
 fn do_plan_width(state: &State, metrics: &Metrics) -> f32 {
 	// The arrow may come from a fallback font, which the measurement does not
 	// look in, so it gets at least a generous glyph's width.
-	let size = metrics.label();
+	let size = NAV_LABEL;
 	let arrow = calendar::text_width_of("▾", size).max(size * 0.6) + 2.0 * (tab_pad(metrics) + 2.0);
 	tab_width(calendar_view_label(state), metrics)
 		+ tab_gap(metrics)
@@ -835,7 +817,7 @@ pub(crate) fn tabs<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 			metrics,
 		)
 	} else {
-		do_and_plan(state, metrics)
+		do_and_plan(state, metrics, false)
 	};
 	let more = icon_tab(
 		nav_icon::Icon::Masonry,
@@ -939,8 +921,9 @@ fn plan_active(state: &State) -> bool {
 		|| is_task_screen(state.screen)
 }
 
-/// Do, then Plan with the arrow that opens its menu.
-fn do_and_plan<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+/// Do, then Plan with the arrow that opens its menu. `stacked` puts Plan
+/// beneath Do, so the pair fits the calendar icon's popup in a narrow window.
+fn do_and_plan<'a>(state: &'a State, metrics: &Metrics, stacked: bool) -> Element<'a, Message> {
 	let do_tab = tab(
 		calendar_view_label(state),
 		!state.range_view_active() && state.screen == Screen::Calendar,
@@ -948,7 +931,7 @@ fn do_and_plan<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> 
 		metrics,
 	);
 	let active = plan_active(state);
-	let size = metrics.label();
+	let size = NAV_LABEL;
 	let pad = tab_pad(metrics);
 	let plan = container(
 		row![
@@ -977,10 +960,14 @@ fn do_and_plan<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> 
 	)
 	.id("plan-switch")
 	.style(view_button_style(active));
-	row![do_tab, plan]
-		.spacing(tab_gap(metrics))
-		.align_y(Center)
-		.into()
+	if stacked {
+		column![do_tab, plan].spacing(tab_gap(metrics)).into()
+	} else {
+		row![do_tab, plan]
+			.spacing(tab_gap(metrics))
+			.align_y(Center)
+			.into()
+	}
 }
 
 /// The height `tabs` takes, including planning submenus when shown.
@@ -993,12 +980,8 @@ fn tabs_height(state: &State, metrics: &Metrics) -> f32 {
 		+ TAB_TOP_MARGIN
 }
 
-fn tab_height(metrics: &Metrics) -> f32 {
-	if metrics.breakpoint.is_compact() {
-		16.0
-	} else {
-		metrics.icon_button()
-	}
+fn tab_height(_metrics: &Metrics) -> f32 {
+	NAV_TAB_HEIGHT
 }
 
 /// An icon destination with the same hit area and active style as the tabs.
@@ -1040,7 +1023,7 @@ fn tab<'a>(
 ) -> Element<'a, Message> {
 	button(
 		text(label)
-			.size(metrics.label())
+			.size(NAV_LABEL)
 			.wrapping(text::Wrapping::None)
 			.center(),
 	)
@@ -1156,7 +1139,7 @@ fn view_menu<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let top = tabs_height(state, metrics)
 		+ metrics.spacing
 		+ if folded {
-			tab_height(metrics) + 2.0 * POPUP_PAD + metrics.spacing
+			2.0 * tab_height(metrics) + tab_gap(metrics) + 2.0 * POPUP_PAD + metrics.spacing
 		} else {
 			0.0
 		};
@@ -1187,7 +1170,7 @@ fn plan_menu_width(metrics: &Metrics) -> f32 {
 fn do_plan_menu<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
 	let dismiss = mouse_area(container(Space::new()).width(Fill).height(Fill))
 		.on_press(Message::Navigation(NavigationMessage::DoPlanMenuToggled));
-	let card = container(do_and_plan(state, metrics))
+	let card = container(do_and_plan(state, metrics, true))
 		.id("do-plan-menu")
 		.padding(POPUP_PAD)
 		.style(crate::ui::controls::surface);
@@ -1205,15 +1188,14 @@ fn do_plan_menu<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message>
 /// Padding inside a navigation popup card.
 const POPUP_PAD: f32 = 6.0;
 
-/// The Plan button's left edge: after Schedule in the bar, or after Schedule
-/// inside the Do/Plan popup when the bar is folded.
+/// The Plan button's left edge: after Schedule in the bar, or beneath
+/// Schedule inside the Do/Plan popup when the bar is folded.
 fn plan_button_x(state: &State, metrics: &Metrics) -> f32 {
 	let fit = nav_fit(state, metrics);
-	let after_schedule = tab_width(calendar_view_label(state), metrics) + tab_gap(metrics);
 	if fit.folded {
-		fit.margin + POPUP_PAD + after_schedule
+		fit.margin + POPUP_PAD
 	} else {
-		fit.margin + after_schedule
+		fit.margin + tab_width(calendar_view_label(state), metrics) + tab_gap(metrics)
 	}
 }
 

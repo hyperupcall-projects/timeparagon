@@ -591,8 +591,13 @@ fn plan_menu_selects_overviews_from_every_screen() -> Result<(), Error> {
 				let mut ui = render_main(&state, size);
 				let do_tab = ui.find("Schedule")?.bounds();
 				let plan = ui.find("Day view")?.bounds();
-				assert!(do_tab.x + do_tab.width <= plan.x);
-				assert_eq!(do_tab.y, plan.y);
+				// Side by side in the bar; stacked in the calendar icon's popup.
+				if ui.find(iced::widget::Id::new("nav-do-plan")).is_ok() {
+					assert!(do_tab.y + do_tab.height <= plan.y);
+				} else {
+					assert!(do_tab.x + do_tab.width <= plan.x);
+					assert_eq!(do_tab.y, plan.y);
+				}
 				let menu_anchor = ui
 					.find(iced::widget::Id::new("nav-do-plan"))
 					.map(|icon| icon.bounds())

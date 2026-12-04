@@ -438,7 +438,7 @@ fn the_tabs_are_one_row_in_two_groups() {
 		CalendarView::Month,
 		CalendarView::Schedule,
 	] {
-		for width in [180.0, 200.0, 260.0, 420.0, 640.0, 900.0] {
+		for width in [180.0, 200.0, 260.0, 320.0, 420.0, 640.0, 900.0] {
 			let mut state = state();
 			state.plan_view = view;
 			let plan = timeparagon::ui::plan_view_label(&state);
@@ -489,7 +489,7 @@ fn the_tabs_are_one_row_in_two_groups() {
 				"{plan}: groups at {width}px"
 			);
 			// Wide windows always have room for Schedule and Plan.
-			assert!(left > 1 || width < 260.0, "{plan} folded at {width}px");
+			assert!(left > 1 || width < 320.0, "{plan} folded at {width}px");
 		}
 	}
 	// The narrowest window has no room for the longest Plan label.
@@ -498,27 +498,27 @@ fn the_tabs_are_one_row_in_two_groups() {
 	assert!(folded(&mut render(&state, Size::new(180.0, 500.0))));
 }
 
-/// Narrowing the window never shrinks the navigation's text.
+/// Narrowing the window never shrinks the navigation's text or icons.
 #[test]
 fn the_tab_text_keeps_its_size() {
 	let mut state = state();
 	state.screen = timeparagon::app::Screen::Inbox;
 	state.popup = Some(Popup::DoPlanMenu);
-	for widths in [[180.0, 220.0, 258.0], [300.0, 420.0, 900.0]] {
-		let sizes: Vec<(f32, f32)> = widths
-			.iter()
-			.map(|&width| {
-				let mut ui = render(&state, Size::new(width, 500.0));
-				let plan = ui.find("Day view").unwrap().bounds();
-				let inbox = ui.find("Unfinished").unwrap().bounds();
-				(plan.width, inbox.width)
-			})
-			.collect();
-		assert!(
-			sizes.windows(2).all(|pair| pair[0] == pair[1]),
-			"text size changes across {widths:?}: {sizes:?}"
-		);
-	}
+	let widths = [180.0, 220.0, 258.0, 300.0, 420.0, 900.0];
+	let sizes: Vec<(f32, f32, f32)> = widths
+		.iter()
+		.map(|&width| {
+			let mut ui = render(&state, Size::new(width, 500.0));
+			let plan = ui.find("Day view").unwrap().bounds();
+			let inbox = ui.find("Unfinished").unwrap().bounds();
+			let settings = nav(&mut ui, "nav-settings");
+			(plan.width, inbox.width, settings.height)
+		})
+		.collect();
+	assert!(
+		sizes.windows(2).all(|pair| pair[0] == pair[1]),
+		"navigation size changes across {widths:?}: {sizes:?}"
+	);
 }
 
 /// The calendar icon shows Schedule and Plan in a popup, and they work as they do
@@ -573,6 +573,17 @@ fn the_calendar_icon_shows_schedule_and_plan() -> Result<(), Error> {
 		let _ = app::update(&mut state, message);
 	}
 	assert_eq!(state.popup, Some(Popup::ViewMenu));
+
+	// The Plan menu hangs from the Plan button in the popup, inside the window.
+	let mut ui = render(&state, size);
+	let switch = nav(&mut ui, "plan-switch");
+	let menu = nav(&mut ui, "plan-menu");
+	assert!(menu.y >= switch.y + switch.height, "the menu covers Plan");
+	assert!(
+		(menu.x - switch.x).abs() < 1.0,
+		"the menu is not under Plan"
+	);
+	assert!(menu.x + menu.width <= size.width);
 	Ok(())
 }
 
@@ -2204,18 +2215,18 @@ fn overdue_tasks_can_be_hidden_without_hiding_backlog_or_events() {
 #[test]
 fn the_calendar_has_a_backlog_control_and_no_todos_menu() -> Result<(), Error> {
 	let mut state = state();
-	let mut ui = render(&state, Size::new(260.0, 600.0));
+	let mut ui = render(&state, Size::new(320.0, 600.0));
 	ui.click(iced::widget::Id::new("plan-menu-toggle"))?;
 	for message in ui.into_messages() {
 		let _ = app::update(&mut state, message);
 	}
-	let mut ui = render(&state, Size::new(260.0, 600.0));
+	let mut ui = render(&state, Size::new(320.0, 600.0));
 	let menu = ui.find(iced::widget::Id::new("plan-menu"))?.bounds();
 	ui.click(text_in("Day view", menu))?;
 	for message in ui.into_messages() {
 		let _ = app::update(&mut state, message);
 	}
-	let mut ui = render(&state, Size::new(260.0, 600.0));
+	let mut ui = render(&state, Size::new(320.0, 600.0));
 	ui.click("Backlog")?;
 	assert!(ui.into_messages().any(|m| matches!(
 		m,
