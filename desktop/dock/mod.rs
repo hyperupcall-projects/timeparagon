@@ -18,6 +18,15 @@
 //! The surface is wider than the strip, to leave room for that card. Only the
 //! strip accepts input; hover cards leave the rest of the surface click-through.
 //!
+//! Where events overlap, the strip shows all of them as diagonal stripes.
+//! Hovering there outlines the event on top and the overlap, and the card
+//! names every event in it; clicking pins the card, whose tabs (or, for many
+//! events, dropdown) then switch between them.
+//!
+//! The wheel scrolls the strip through the day, and with Ctrl held zooms it.
+//! A surface is only told about Ctrl while it has the keyboard, which the dock
+//! takes when it is clicked.
+//!
 //! Layer shell is supported by KDE Plasma, Sway, Hyprland, niri and COSMIC. It
 //! is not available on GNOME.
 
@@ -30,8 +39,8 @@ pub mod render;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// An open menu's rectangle, as the input region wants it.
-type MenuRect = (i32, i32, i32, i32);
+/// A rectangle of the input region, in whole logical pixels.
+type RegionRect = (i32, i32, i32, i32);
 
 use anyhow::{Context, Result, anyhow};
 use chrono::NaiveDate;
@@ -49,7 +58,9 @@ use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{
 	KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers,
 };
-use smithay_client_toolkit::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
+use smithay_client_toolkit::seat::pointer::{
+	AxisScroll, PointerEvent, PointerEventKind, PointerHandler,
+};
 use smithay_client_toolkit::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
@@ -65,20 +76,27 @@ use crate::config::{CalendarSettings, Config, DockSide};
 use crate::ipc;
 use crate::theme::Catalog;
 
-use render::{Layout, Menu, MenuItem, Palette, PixelRect, Renderer, Scene};
+use render::{Control, Layout, Palette, PixelRect, Renderer, Scene};
 use tiny_skia::Pixmap;
 
 /// Linux evdev code of the left mouse button, which is what Wayland reports.
 const BTN_LEFT: u32 = 0x110;
-
-/// Linux evdev code of the right mouse button, which opens the stack menu.
-const BTN_RIGHT: u32 = 0x111;
 
 /// How often the fade-in is redrawn, about 60 frames a second.
 const FADE_STEP: Duration = Duration::from_millis(16);
 
 /// How often the "now" line moves and the day rolls over.
 const TICK: Duration = Duration::from_secs(30);
+
+/// How much closer one notch of Ctrl+wheel zooms.
+const ZOOM_PER_NOTCH: f32 = 1.2;
+
+/// How much of the window one notch of the wheel scrolls by.
+const PAN_PER_NOTCH: f32 = 0.1;
+
+/// How far a touchpad travels for the equivalent of one notch, in logical
+/// pixels: what compositors report for a notch of a wheel.
+const PIXELS_PER_NOTCH: f32 = 15.0;
 
 /// Runs the dock until its surface is closed or it is told to hide.
 pub fn run() -> Result<()> {
@@ -113,7 +131,9 @@ pub fn run() -> Result<()> {
 		Some(dock_config.animation.namespace("timeparagon-dock")),
 		None,
 	);
-	layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+	// Clicking the dock gives it the keyboard, which is how it hears whether
+	// Ctrl is held for zooming with the wheel.
+	layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
 	configure_layer(&layer, &dock_config);
 
 	let theme = Catalog::load()
@@ -213,7 +233,7 @@ pub fn run() -> Result<()> {
 		pointer: None,
 		keyboard: None,
 		add_hovered: false,
-		join_hovered: false,
+		hovered_control: None,
 		task_editor: crate::panel::layer::spawn_task_popover(created_tx.clone())?,
 		window: day_window(&dock_config),
 		config: dock_config,
@@ -221,11 +241,13 @@ pub fn run() -> Result<()> {
 		palette: Palette::from_theme(&theme),
 		store,
 		segments: Vec::new(),
+		overlaps: Vec::new(),
 		day: today,
 		hovered: None,
+		hovered_overlap: None,
 		pinned: None,
-		promoted: None,
-		menu: None,
+		pinned_overlap: None,
+		list_open: false,
 		opening,
 		fading: false,
 		button_hovered: false,
@@ -236,6 +258,7 @@ pub fn run() -> Result<()> {
 		pixmap: None,
 		frames: Vec::new(),
 		regions_for: None,
+		ctrl: false,
 		wake,
 		exit: false,
 	};
@@ -440,6 +463,58 @@ struct Frame {
 /// How many pending patches a frame keeps before it just takes everything.
 const MAX_STALE_PATCHES: usize = 16;
 
+/// Wheel or touchpad movement over the strip, positive toward the end of the
+/// day.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Scroll {
+	/// Notches of a wheel.
+	notches: f32,
+	/// Travel of a touchpad, in logical pixels.
+	pixels: f32,
+	/// Where the pointer was, last.
+	position: (f64, f64),
+}
+
+impl Scroll {
+	/// The movement along whichever axis moved most.
+	fn new(horizontal: &AxisScroll, vertical: &AxisScroll, position: (f64, f64)) -> Option<Self> {
+		let axis = if horizontal.absolute.abs() > vertical.absolute.abs() {
+			horizontal
+		} else {
+			vertical
+		};
+		let (notches, pixels) = if axis.value120 != 0 {
+			(axis.value120 as f32 / 120.0, 0.0)
+		} else if axis.discrete != 0 {
+			(axis.discrete as f32, 0.0)
+		} else {
+			(0.0, axis.absolute as f32)
+		};
+		(notches != 0.0 || pixels != 0.0).then_some(Self {
+			notches,
+			pixels,
+			position,
+		})
+	}
+
+	/// How the strip's window changes: zoomed about the pointer with
+	/// `zoom`, scrolled otherwise.
+	fn applied_to(self, window: model::DayWindow, layout: &Layout, zoom: bool) -> model::DayWindow {
+		if zoom {
+			// Turning the wheel away zooms in, as in the side panel.
+			let notches = self.notches + self.pixels / PIXELS_PER_NOTCH;
+			let anchor = layout
+				.minute_at(self.position.0, self.position.1)
+				.unwrap_or((window.start_min + window.end_min) / 2.0);
+			window.zoomed(ZOOM_PER_NOTCH.powf(-notches), anchor)
+		} else {
+			let minutes = self.notches * PAN_PER_NOTCH * window.length()
+				+ self.pixels * layout.minutes_per_pixel();
+			window.panned(minutes)
+		}
+	}
+}
+
 struct Dock {
 	loop_handle: LoopHandle<'static, Dock>,
 	registry_state: RegistryState,
@@ -452,8 +527,8 @@ struct Dock {
 	pointer: Option<wl_pointer::WlPointer>,
 	keyboard: Option<wl_keyboard::WlKeyboard>,
 	add_hovered: bool,
-	/// Whether the pointer is on the pinned card's join button.
-	join_hovered: bool,
+	/// The pinned card's control under the pointer.
+	hovered_control: Option<Control>,
 	task_editor: crate::panel::layer::TaskPopover,
 
 	config: config::DockConfig,
@@ -461,17 +536,22 @@ struct Dock {
 	palette: Palette,
 	store: Store,
 	segments: Vec<model::Segment>,
+	/// Where the segments overlap.
+	overlaps: Vec<model::Overlap>,
 	day: NaiveDate,
 	/// The stretch of the day laid out along the strip.
 	window: model::DayWindow,
 
 	hovered: Option<usize>,
+	/// The overlap under the pointer, if it is over one.
+	hovered_overlap: Option<usize>,
 	/// The segment whose full card a click left open.
 	pinned: Option<usize>,
-	/// The event the user promoted to the top of the stack, if any.
-	promoted: Option<String>,
-	/// The right-click menu, open while it is showing.
-	menu: Option<Menu>,
+	/// The overlap that click landed in, whose events the card switches
+	/// between.
+	pinned_overlap: Option<usize>,
+	/// Whether the pinned card's list of overlapping events is open.
+	list_open: bool,
 	opening: animation::Opening,
 	/// Whether the fade-in is still running, so the loop keeps drawing.
 	fading: bool,
@@ -486,9 +566,10 @@ struct Dock {
 	/// Shared-memory buffers the pixmap is copied into. The compositor holds
 	/// one while the next is filled, so there are normally two.
 	frames: Vec<Frame>,
-	/// The layout, open-menu rectangle and join button the input region was
-	/// last set for.
-	regions_for: Option<(Layout, Option<MenuRect>, Option<MenuRect>)>,
+	/// The layout and card controls the input region was last set for.
+	regions_for: Option<(Layout, Vec<RegionRect>)>,
+	/// Whether Ctrl is held, as last told while the dock had the keyboard.
+	ctrl: bool,
 	wake: Option<mpsc::Sender<()>>,
 	exit: bool,
 }
@@ -500,26 +581,48 @@ impl Dock {
 	}
 
 	fn refresh_segments(&mut self) {
-		// A pinned card follows its segment, or goes if the segment is gone.
+		// A pinned card follows its segment, or goes if the segment is gone,
+		// and keeps its tabs while the overlap it came from is still there.
 		let pinned = self
 			.pinned
 			.and_then(|index| self.segments.get(index))
 			.map(|segment| segment.id.clone());
-		// A rebuilt stack invalidates the menu's row order.
-		self.menu = None;
+		let pinned_overlap = self
+			.pinned_overlap
+			.and_then(|index| self.overlaps.get(index))
+			.map(|overlap| (overlap.start_min, overlap.end_min));
 		self.segments = model::segments(
 			&self.store,
 			&self.app_config.calendar,
 			self.day,
 			self.app_config.appearance.time_format,
-			self.promoted.as_deref(),
 		);
+		self.overlaps = model::overlaps(&self.segments);
 		self.pinned =
 			pinned.and_then(|id| self.segments.iter().position(|segment| segment.id == id));
-		self.hovered = match (self.layout(), self.pointer_position) {
-			(Some(layout), Some((x, y))) => layout.hit(&self.segments, x, y),
+		self.pinned_overlap = match (self.pinned, pinned_overlap) {
+			(Some(pinned), Some((start, end))) => self.overlaps.iter().position(|overlap| {
+				(overlap.start_min, overlap.end_min) == (start, end)
+					&& overlap.members.contains(&pinned)
+			}),
 			_ => None,
 		};
+		self.list_open &= self.pinned_overlap.is_some();
+		(self.hovered, self.hovered_overlap) = match (self.layout(), self.pointer_position) {
+			(Some(layout), Some((x, y))) => self.hover_at(&layout, x, y),
+			_ => (None, None),
+		};
+	}
+
+	/// The segment and overlap under a pointer position. Over an overlap the
+	/// segment is the one on top there.
+	fn hover_at(&self, layout: &Layout, x: f64, y: f64) -> (Option<usize>, Option<usize>) {
+		let hovered = layout.hit(&self.segments, x, y);
+		let overlap = hovered.and_then(|_| layout.hit_overlap(&self.overlaps, x, y));
+		match overlap.and_then(|index| self.overlaps.get(index)?.members.first()) {
+			Some(&top) => (Some(top), overlap),
+			None => (hovered, None),
+		}
 	}
 
 	/// Quits, fading out first when the dock fades in.
@@ -548,7 +651,6 @@ impl Dock {
 		if today != self.day {
 			self.store.set_day(today, today);
 			self.day = today;
-			self.promoted = None;
 			if let Some(wake) = &self.wake {
 				let _ = wake.send(());
 			}
@@ -586,23 +688,20 @@ impl Dock {
 		};
 
 		let now = model::now_minute(crate::clock::now(), self.day, &self.app_config.calendar);
-		let promoted = self
-			.promoted
-			.as_deref()
-			.and_then(|id| self.segments.iter().position(|segment| segment.id == id));
-		let menu = self.menu.as_ref();
 		let scene = Scene {
 			segments: &self.segments,
+			overlaps: &self.overlaps,
 			now_minute: now,
 			hovered: self.hovered,
+			hovered_overlap: self.hovered_overlap,
 			pinned: self.pinned,
-			promoted,
-			menu,
+			pinned_overlap: self.pinned_overlap,
+			list_open: self.list_open,
 			day_offset_min: self.app_config.calendar.day_end_minutes(),
 			hour_lines: self.config.hour_lines,
 			button_hovered: self.button_hovered,
 			add_hovered: self.add_hovered,
-			join_hovered: self.join_hovered,
+			hovered_control: self.hovered_control,
 			back_label: "Open the side panel",
 			side: self.config.side,
 			palette: self.palette,
@@ -679,42 +778,30 @@ impl Dock {
 			}
 		}
 
-		let menu_key = self.menu.as_ref().map(|menu| {
-			let (mx, my, mw, mh) = layout.menu_rect(menu.anchor, menu.items.len());
-			(mx as i32, my as i32, mw as i32, mh as i32)
-		});
-		// A pinned card's join button takes clicks too. It is rounded outward
-		// so its edges are never click-through.
-		let join_key = self.renderer.join_rect().map(|(jx, jy, jw, jh)| {
-			let (left, top) = (jx.floor() as i32, jy.floor() as i32);
-			(
-				left,
-				top,
-				(jx + jw).ceil() as i32 - left,
-				(jy + jh).ceil() as i32 - top,
-			)
-		});
-		// The strip, the menu while it is open and the join button accept input.
-		if self.regions_for != Some((layout, menu_key, join_key)) {
+		// A pinned card's controls take clicks too. They are rounded outward
+		// so their edges are never click-through.
+		let control_keys: Vec<RegionRect> = self
+			.renderer
+			.controls()
+			.iter()
+			.map(|&(_, (cx, cy, cw, ch))| {
+				let (left, top) = (cx.floor() as i32, cy.floor() as i32);
+				(
+					left,
+					top,
+					(cx + cw).ceil() as i32 - left,
+					(cy + ch).ceil() as i32 - top,
+				)
+			})
+			.collect();
+		// The strip and the card's controls accept input.
+		let regions = (layout, control_keys);
+		if self.regions_for.as_ref() != Some(&regions) {
 			let (x, y, w, h) = layout.strip_rect();
 			if let Ok(region) = Region::new(&self.compositor) {
 				region.add(x as i32, y as i32, w as i32, h as i32);
-				if let Some((mx, my, mw, mh)) = menu_key {
-					// Bridge the gap so moving from the strip into the menu
-					// never leaves the surface.
-					let bridge = if layout.side.is_vertical() {
-						let left = (layout.strip_x as i32).min(mx);
-						let right = ((layout.strip_x + layout.strip_width) as i32).max(mx + mw);
-						(left, my, (right - left).max(0), mh)
-					} else {
-						let top = (layout.strip_y as i32).min(my);
-						let bottom = ((layout.strip_y + layout.strip_height) as i32).max(my + mh);
-						(mx, top, mw, (bottom - top).max(0))
-					};
-					region.add(bridge.0, bridge.1, bridge.2, bridge.3);
-				}
-				if let Some((jx, jy, jw, jh)) = join_key {
-					region.add(jx, jy, jw, jh);
+				for &(cx, cy, cw, ch) in &regions.1 {
+					region.add(cx, cy, cw, ch);
 				}
 				self.layer.set_input_region(Some(region.wl_region()));
 				if let Ok(opaque) = Region::new(&self.compositor) {
@@ -725,7 +812,7 @@ impl Dock {
 						Some(opaque.wl_region())
 					});
 				}
-				self.regions_for = Some((layout, menu_key, join_key));
+				self.regions_for = Some(regions);
 			}
 		}
 
@@ -752,96 +839,85 @@ impl Dock {
 		}
 	}
 
+	/// Clicks a control on the pinned card.
+	fn press(&mut self, control: Control) -> bool {
+		match control {
+			Control::Join => {
+				self.join();
+				false
+			}
+			Control::Dropdown => {
+				self.list_open = !self.list_open;
+				true
+			}
+			Control::Tab(place) | Control::Choice(place) => {
+				let chosen = self
+					.pinned_overlap
+					.and_then(|index| self.overlaps.get(index))
+					.and_then(|overlap| overlap.members.get(place));
+				if let Some(&chosen) = chosen {
+					self.pinned = Some(chosen);
+				}
+				self.list_open = false;
+				true
+			}
+		}
+	}
+
+	/// Pins the full card of the hovered segment, with tabs for everything
+	/// overlapping where it was clicked, or unpins it when it is already
+	/// what is pinned.
+	fn pin(&mut self, hovered: usize) {
+		let again = render::over_pinned(
+			(Some(hovered), self.hovered_overlap),
+			(self.pinned, self.pinned_overlap),
+		);
+		(self.pinned, self.pinned_overlap) = if again {
+			(None, None)
+		} else {
+			(Some(hovered), self.hovered_overlap)
+		};
+		self.list_open = false;
+	}
+
+	/// Zooms the strip with Ctrl held, scrolls it otherwise, and says whether
+	/// it moved.
+	fn scrolled(&mut self, scroll: Scroll) -> bool {
+		let Some(layout) = self.layout() else {
+			return false;
+		};
+		let window = scroll.applied_to(self.window, &layout, self.ctrl);
+		if window == self.window {
+			return false;
+		}
+		self.window = window;
+		// What is under the pointer has moved.
+		self.pointer_moved(self.pointer_position);
+		true
+	}
+
 	/// Follows the pointer, and says whether that changed what is drawn.
 	fn pointer_moved(&mut self, position: Option<(f64, f64)>) -> bool {
 		self.pointer_position = position;
 		let layout = self.layout();
-		let (hovered, button_hovered, add_hovered, join_hovered) = match (layout, position) {
+		let (hovered, button_hovered, add_hovered, hovered_control) = match (layout, position) {
 			(Some(layout), Some((x, y))) => (
-				layout.hit(&self.segments, x, y),
+				self.hover_at(&layout, x, y),
 				layout.hit_button(x, y),
 				layout.hit_add(x, y),
-				self.renderer.hit_join(x, y),
+				self.renderer.hit_control(x, y),
 			),
-			_ => (None, false, false, false),
+			_ => ((None, None), false, false, None),
 		};
-		let mut changed = hovered != self.hovered
+		let changed = hovered != (self.hovered, self.hovered_overlap)
 			|| button_hovered != self.button_hovered
 			|| add_hovered != self.add_hovered
-			|| join_hovered != self.join_hovered;
-		self.hovered = hovered;
+			|| hovered_control != self.hovered_control;
+		(self.hovered, self.hovered_overlap) = hovered;
 		self.button_hovered = button_hovered;
 		self.add_hovered = add_hovered;
-		self.join_hovered = join_hovered;
-
-		if let Some(menu) = self.menu.as_mut() {
-			let hovered_row = match (layout, position) {
-				(Some(layout), Some((x, y))) => {
-					layout.hit_menu(menu.anchor, menu.items.len(), x, y)
-				}
-				_ => None,
-			};
-			if hovered_row != menu.hovered {
-				menu.hovered = hovered_row;
-				changed = true;
-			}
-		}
+		self.hovered_control = hovered_control;
 		changed
-	}
-
-	/// Opens the right-click menu for every event that includes `position`.
-	fn open_menu(&mut self, position: (f64, f64)) -> bool {
-		let Some(layout) = self.layout() else {
-			self.menu = None;
-			return true;
-		};
-		let Some(minute) = layout.minute_at(position.0, position.1) else {
-			self.menu = None;
-			return true;
-		};
-
-		let mut items: Vec<MenuItem> = self
-			.segments
-			.iter()
-			.filter(|segment| segment.start_min as f32 <= minute && minute < segment.end_min as f32)
-			.map(|segment| MenuItem {
-				id: segment.id.clone(),
-				title: segment.card.title.clone(),
-				color: segment.color,
-				on_top: false,
-			})
-			.collect();
-		// Segments are painted back to front, so the topmost event is last.
-		items.reverse();
-		if let Some(top) = items.first_mut() {
-			top.on_top = true;
-		}
-
-		self.menu = if items.is_empty() {
-			None
-		} else {
-			Some(Menu {
-				anchor: layout.along_of(minute),
-				items,
-				hovered: None,
-			})
-		};
-		true
-	}
-
-	/// Chooses the menu row under `position`, promoting that event to the top.
-	fn choose_menu(&mut self, position: (f64, f64)) -> bool {
-		let chosen = self.menu.as_ref().and_then(|menu| {
-			let layout = self.layout()?;
-			let row = layout.hit_menu(menu.anchor, menu.items.len(), position.0, position.1)?;
-			menu.items.get(row).map(|item| item.id.clone())
-		});
-		if let Some(id) = chosen {
-			self.promoted = Some(id);
-		}
-		self.menu = None;
-		self.refresh_segments();
-		true
 	}
 }
 
@@ -1016,36 +1092,34 @@ impl PointerHandler for Dock {
 				}
 				PointerEventKind::Leave { .. } => {
 					changed |= self.pointer_moved(None);
-					if self.menu.take().is_some() {
-						self.regions_for = None;
-						changed = true;
+				}
+				PointerEventKind::Axis {
+					horizontal,
+					vertical,
+					..
+				} => {
+					let on_strip = self
+						.layout()
+						.is_some_and(|layout| layout.on_strip(event.position.0, event.position.1));
+					if on_strip
+						&& let Some(scroll) = Scroll::new(&horizontal, &vertical, event.position)
+					{
+						changed |= self.scrolled(scroll);
 					}
-				}
-				PointerEventKind::Press { button, .. } if button == BTN_RIGHT => {
-					self.open_menu(event.position);
-					changed = true;
-				}
-				PointerEventKind::Press { button, .. }
-					if button == BTN_LEFT && self.menu.is_some() =>
-				{
-					changed |= self.choose_menu(event.position);
 				}
 				PointerEventKind::Press { button, .. }
 					if button == BTN_LEFT && self.button_hovered =>
 				{
 					self.go_back();
 				}
-				PointerEventKind::Press { button, .. }
-					if button == BTN_LEFT && self.join_hovered =>
-				{
-					self.join();
-				}
 				PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
-					if self.add_hovered {
+					if let Some(control) = self.hovered_control {
+						changed |= self.press(control);
+					} else if self.add_hovered {
 						self.open_task_editor();
 						changed = true;
 					} else if let Some(hovered) = self.hovered {
-						self.pinned = (self.pinned != Some(hovered)).then_some(hovered);
+						self.pin(hovered);
 						changed = true;
 					}
 				}
@@ -1054,6 +1128,15 @@ impl PointerHandler for Dock {
 		}
 		if changed {
 			self.draw();
+		}
+		// The frame may have moved, opened or closed the card's controls under
+		// a pointer that stayed still.
+		if let Some((x, y)) = self.pointer_position {
+			let control = self.renderer.hit_control(x, y);
+			if control != self.hovered_control {
+				self.hovered_control = control;
+				self.draw();
+			}
 		}
 	}
 }
@@ -1074,6 +1157,8 @@ impl ProvidesRegistryState for Dock {
 	registry_handlers![OutputState, SeatState];
 }
 
+/// The dock has the keyboard once it is clicked, and listens only for
+/// whether Ctrl is held.
 impl KeyboardHandler for Dock {
 	fn enter(
 		&mut self,
@@ -1094,6 +1179,8 @@ impl KeyboardHandler for Dock {
 		_: &wl_surface::WlSurface,
 		_: u32,
 	) {
+		// Without the keyboard, the dock is no longer told about Ctrl.
+		self.ctrl = false;
 	}
 	fn press_key(
 		&mut self,
@@ -1134,6 +1221,82 @@ impl KeyboardHandler for Dock {
 		_: RawModifiers,
 		_: u32,
 	) {
-		let _ = modifiers;
+		self.ctrl = modifiers.ctrl;
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn axis(absolute: f64, value120: i32) -> AxisScroll {
+		AxisScroll {
+			absolute,
+			value120,
+			..AxisScroll::default()
+		}
+	}
+
+	#[test]
+	fn a_wheel_counts_notches_and_a_touchpad_counts_pixels() {
+		let still = AxisScroll::default();
+
+		let wheel = Scroll::new(&still, &axis(15.0, 120), (5.0, 300.0)).unwrap();
+		assert_eq!((wheel.notches, wheel.pixels), (1.0, 0.0));
+
+		// The axis that moved most wins.
+		let pad = Scroll::new(&axis(-7.5, 0), &axis(2.0, 0), (5.0, 300.0)).unwrap();
+		assert_eq!((pad.notches, pad.pixels), (0.0, -7.5));
+
+		assert_eq!(Scroll::new(&still, &still, (5.0, 300.0)), None);
+	}
+
+	#[test]
+	fn ctrl_and_the_wheel_zoom_about_the_pointer() {
+		let layout = Layout::new(&config::DockConfig::default(), 316, 1440, 1);
+		let at_ten = (5.0, layout.along_of(600.0) as f64);
+		let away = Scroll {
+			notches: -2.0,
+			pixels: 0.0,
+			position: at_ten,
+		};
+
+		let closer = away.applied_to(model::DayWindow::WHOLE_DAY, &layout, true);
+
+		assert!(closer.length() < model::DAY_MINUTES as f32);
+		// Ten o'clock stays under the pointer.
+		let zoomed = layout.with_window(closer);
+		assert!((zoomed.along_of(600.0) - layout.along_of(600.0)).abs() < 0.01);
+		// Turning it back zooms out again.
+		let back = Scroll {
+			notches: 2.0,
+			..away
+		};
+		let restored = back.applied_to(closer, &zoomed, true);
+		assert!((restored.length() - model::DAY_MINUTES as f32).abs() < 0.1);
+	}
+
+	#[test]
+	fn the_wheel_alone_scrolls_toward_the_end_of_the_day() {
+		let window = model::DayWindow::new(600.0, 720.0).unwrap();
+		let layout = Layout::new(&config::DockConfig::default(), 316, 1440, 1).with_window(window);
+		let down = Scroll {
+			notches: 1.0,
+			pixels: 0.0,
+			position: (5.0, 300.0),
+		};
+
+		let later = down.applied_to(window, &layout, false);
+		assert_eq!((later.start_min, later.end_min), (612.0, 732.0));
+
+		// A touchpad moves the day with the fingers.
+		let pad = Scroll {
+			notches: 0.0,
+			pixels: -10.0,
+			..down
+		};
+		let earlier = pad.applied_to(window, &layout, false);
+		let moved = 10.0 * layout.minutes_per_pixel();
+		assert!((earlier.start_min - (600.0 - moved)).abs() < 0.01);
 	}
 }

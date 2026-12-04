@@ -24,6 +24,13 @@ const DESCRIPTION_CHARS: usize = 360;
 /// is a grid that has not been laid out yet, not a view worth copying.
 const MIN_WINDOW_MINUTES: f32 = 15.0;
 
+/// The shortest stretch of the day Ctrl+wheel zooms the strip in to.
+pub const MIN_ZOOM_MINUTES: f32 = 60.0;
+
+/// What the short card's last line says, so a card that offers more than
+/// one event can say something else.
+pub const CLICK_HINT: &str = "Click for everything";
+
 /// The stretch of the day the strip lays out along its length, in minutes
 /// into the day. Normally the whole day; with "Match the side panel's hours"
 /// it is whatever the panel's grid was showing.
@@ -73,6 +80,39 @@ impl DayWindow {
 		start_min < self.end_min && end_min > self.start_min
 	}
 
+	/// The window `factor` times closer, keeping `anchor_min` where it is on
+	/// the strip. It never narrows past [`MIN_ZOOM_MINUTES`] or widens past
+	/// the whole day, and slides rather than shrinks to stay inside the day.
+	pub fn zoomed(self, factor: f32, anchor_min: f32) -> Self {
+		if !factor.is_finite() || factor <= 0.0 || !anchor_min.is_finite() {
+			return self;
+		}
+		let day = DAY_MINUTES as f32;
+		let length = (self.length() / factor).clamp(MIN_ZOOM_MINUTES.min(self.length()), day);
+		let anchor = anchor_min.clamp(self.start_min, self.end_min);
+		let into = (anchor - self.start_min) / self.length();
+		Self::slid_into_day(anchor - into * length, length)
+	}
+
+	/// The window moved `minutes` later in the day (earlier when negative),
+	/// stopping at either end of the day.
+	pub fn panned(self, minutes: f32) -> Self {
+		if !minutes.is_finite() {
+			return self;
+		}
+		Self::slid_into_day(self.start_min + minutes, self.length())
+	}
+
+	fn slid_into_day(start_min: f32, length: f32) -> Self {
+		let day = DAY_MINUTES as f32;
+		let length = length.min(day);
+		let start_min = start_min.clamp(0.0, day - length);
+		Self {
+			start_min,
+			end_min: start_min + length,
+		}
+	}
+
 	/// How the window travels over IPC: two numbers of minutes.
 	pub fn to_reply(self) -> String {
 		format!("{} {}", self.start_min, self.end_min)
@@ -94,7 +134,7 @@ impl DayWindow {
 /// One coloured stretch of the strip.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
-	/// The event this span belongs to, so a promotion survives a refresh.
+	/// The event this span belongs to, so a pinned card survives a refresh.
 	pub id: String,
 	pub start_min: i32,
 	pub end_min: i32,
@@ -127,16 +167,6 @@ pub struct Card {
 	pub lines: Vec<String>,
 }
 
-/// How far to the front a segment is painted. Larger is painted later, so it
-/// covers the ones behind it. A promoted event outranks every source.
-fn frontness(segment: &Segment, promoted: Option<&str>) -> i64 {
-	if promoted == Some(segment.id.as_str()) {
-		i64::MAX
-	} else {
-		-(segment.priority.min(1_000_000) as i64)
-	}
-}
-
 /// Every timed span of `day`, ordered back to front: the last element is the
 /// highest-priority source and is drawn on top of the rest.
 pub fn segments(
@@ -144,7 +174,6 @@ pub fn segments(
 	settings: &CalendarSettings,
 	day: NaiveDate,
 	time_format: TimeFormat,
-	promoted: Option<&str>,
 ) -> Vec<Segment> {
 	let offset = settings.day_end_minutes();
 	let timed = store.timed_events_on(day, settings);
@@ -193,12 +222,76 @@ pub fn segments(
 		})
 		.collect();
 
+	// The highest priority, rank 0, sorts last.
 	found.sort_by(|a, b| {
-		frontness(a, promoted)
-			.cmp(&frontness(b, promoted))
+		b.priority
+			.cmp(&a.priority)
 			.then(a.start_min.cmp(&b.start_min))
 			.then_with(|| a.id.cmp(&b.id))
 	});
+	found
+}
+
+/// A stretch of the day covered by the same two or more segments. The strip
+/// paints it in diagonal stripes of all their colours.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Overlap {
+	pub start_min: i32,
+	pub end_min: i32,
+	/// Indices of the segments covering it, front to back: the first is the
+	/// one painted on top, the one a hover picks.
+	pub members: Vec<usize>,
+	/// Whether the stripes lean the other way. Overlaps that touch alternate,
+	/// so the boundary between two different sets stays visible.
+	pub flipped: bool,
+}
+
+impl Overlap {
+	pub fn contains(&self, minute: f32) -> bool {
+		self.start_min as f32 <= minute && minute < self.end_min as f32
+	}
+}
+
+/// Every stretch of the day where segments overlap, in order. `segments` is
+/// ordered back to front, as [`segments`] returns it.
+pub fn overlaps(segments: &[Segment]) -> Vec<Overlap> {
+	let mut edges: Vec<i32> = segments
+		.iter()
+		.flat_map(|segment| [segment.start_min, segment.end_min])
+		.collect();
+	edges.sort_unstable();
+	edges.dedup();
+
+	let mut found: Vec<Overlap> = Vec::new();
+	for pair in edges.windows(2) {
+		let (start_min, end_min) = (pair[0], pair[1]);
+		let members: Vec<usize> = (0..segments.len())
+			.rev()
+			.filter(|&index| {
+				let segment = &segments[index];
+				segment.start_min <= start_min && end_min <= segment.end_min
+			})
+			.collect();
+		if members.len() < 2 {
+			continue;
+		}
+		match found.last_mut() {
+			// One segment's edge inside another's span splits the stretch
+			// without changing who covers it.
+			Some(last) if last.end_min == start_min && last.members == members => {
+				last.end_min = end_min;
+			}
+			last => {
+				let flipped = last.is_some_and(|last| last.end_min == start_min && !last.flipped);
+				found.push(Overlap {
+					start_min,
+					end_min,
+					members,
+					flipped,
+				});
+			}
+		}
+	}
 	found
 }
 
@@ -285,7 +378,7 @@ fn card(event: &Event, assigned: &[&Event], full: bool, time_format: TimeFormat)
 		lines.push(format!("{} assigned tasks", assigned.len()));
 	}
 	if !full {
-		lines.push("Click for everything".to_owned());
+		lines.push(CLICK_HINT.to_owned());
 	}
 
 	Card {
@@ -380,7 +473,7 @@ mod tests {
 			day,
 		);
 
-		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour, None);
+		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour);
 		let titles: Vec<_> = found
 			.iter()
 			.map(|segment| segment.card.title.as_str())
@@ -392,38 +485,12 @@ mod tests {
 	}
 
 	#[test]
-	fn a_promoted_segment_is_painted_last_whatever_its_source() {
-		let day = NaiveDate::from_ymd_opt(2026, 10, 27).unwrap();
-		let settings = CalendarSettings {
-			source_order: vec!["home".into(), "work".into()],
-			..CalendarSettings::default()
-		};
-		let store = store(
-			vec![
-				event("standup", "work", at(day, 9, 0), 60),
-				event("dentist", "home", at(day, 9, 30), 60),
-			],
-			day,
-		);
-
-		let found = segments(
-			&store,
-			&settings,
-			day,
-			TimeFormat::TwentyFourHour,
-			Some("standup"),
-		);
-
-		assert_eq!(found.last().map(|s| s.id.as_str()), Some("standup"));
-	}
-
-	#[test]
 	fn segments_carry_their_minutes_into_the_day() {
 		let day = NaiveDate::from_ymd_opt(2026, 10, 27).unwrap();
 		let settings = CalendarSettings::default();
 		let store = store(vec![event("standup", "work", at(day, 9, 15), 45)], day);
 
-		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour, None);
+		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour);
 
 		assert_eq!(found.len(), 1);
 		assert_eq!((found[0].start_min, found[0].end_min), (555, 600));
@@ -520,7 +587,7 @@ mod tests {
 			day,
 		);
 
-		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour, None);
+		let found = segments(&store, &settings, day, TimeFormat::TwentyFourHour);
 		let block = found.iter().find(|s| s.card.title == "b1").unwrap();
 
 		let tasks: Vec<_> = block
@@ -536,6 +603,112 @@ mod tests {
 		);
 		assert!(block.card.lines.contains(&"2 assigned tasks".to_owned()));
 		assert!(!block.card.lines.iter().any(|line| line.contains("first")));
+	}
+
+	fn span(id: &str, start_min: i32, end_min: i32) -> Segment {
+		let card = Card {
+			title: id.into(),
+			when: String::new(),
+			lines: Vec::new(),
+		};
+		Segment {
+			id: id.into(),
+			start_min,
+			end_min,
+			color: Color::WHITE,
+			completed: false,
+			priority: 0,
+			full: card.clone(),
+			card,
+			join: None,
+		}
+	}
+
+	#[test]
+	fn overlaps_list_who_covers_each_stretch_front_to_back() {
+		// Back to front: `c` is painted on top.
+		let segments = [span("a", 60, 180), span("b", 120, 240), span("c", 150, 200)];
+
+		let found = overlaps(&segments);
+		let stretches: Vec<_> = found
+			.iter()
+			.map(|o| (o.start_min, o.end_min, o.members.clone()))
+			.collect();
+
+		assert_eq!(
+			stretches,
+			[
+				(120, 150, vec![1, 0]),
+				(150, 180, vec![2, 1, 0]),
+				(180, 200, vec![2, 1]),
+			]
+		);
+		assert!(found[1].contains(150.0) && !found[1].contains(180.0));
+	}
+
+	#[test]
+	fn touching_overlaps_lean_opposite_ways_and_a_gap_resets_them() {
+		let segments = [
+			span("a", 60, 180),
+			span("b", 120, 240),
+			span("c", 150, 200),
+			// Apart from the rest.
+			span("d", 600, 660),
+			span("e", 630, 700),
+		];
+
+		let flips: Vec<_> = overlaps(&segments).iter().map(|o| o.flipped).collect();
+
+		assert_eq!(flips, [false, true, false, false]);
+	}
+
+	#[test]
+	fn an_edge_that_changes_nothing_does_not_split_an_overlap() {
+		// An empty span puts an edge inside the overlap without covering it.
+		let segments = [span("a", 0, 120), span("b", 0, 120), span("c", 60, 60)];
+
+		let found = overlaps(&segments);
+
+		assert_eq!(found.len(), 1);
+		assert_eq!((found[0].start_min, found[0].end_min), (0, 120));
+	}
+
+	#[test]
+	fn back_to_back_segments_do_not_overlap() {
+		assert!(overlaps(&[span("a", 0, 60), span("b", 60, 120)]).is_empty());
+	}
+
+	#[test]
+	fn zooming_keeps_the_anchor_still_and_stays_inside_the_day() {
+		let whole = DayWindow::WHOLE_DAY;
+
+		let closer = whole.zoomed(2.0, 360.0);
+		assert_eq!((closer.start_min, closer.end_min), (180.0, 900.0));
+
+		// Near the start of the day the window slides instead of shrinking.
+		let edge = whole.zoomed(2.0, 0.0);
+		assert_eq!((edge.start_min, edge.end_min), (0.0, 720.0));
+
+		// It stops at an hour, and never widens past the day.
+		assert_eq!(whole.zoomed(1000.0, 600.0).length(), MIN_ZOOM_MINUTES);
+		assert_eq!(closer.zoomed(0.01, 600.0), whole);
+		assert_eq!(whole.zoomed(f32::NAN, 600.0), whole);
+	}
+
+	#[test]
+	fn panning_moves_the_window_and_stops_at_the_ends_of_the_day() {
+		let window = DayWindow::new(600.0, 720.0).unwrap();
+
+		assert_eq!(window.panned(60.0), DayWindow::new(660.0, 780.0).unwrap());
+		assert_eq!(
+			window.panned(-10_000.0),
+			DayWindow::new(0.0, 120.0).unwrap()
+		);
+		assert_eq!(
+			window.panned(10_000.0),
+			DayWindow::new(1320.0, 1440.0).unwrap()
+		);
+		assert_eq!(DayWindow::WHOLE_DAY.panned(60.0), DayWindow::WHOLE_DAY);
 	}
 
 	#[test]
@@ -556,7 +729,6 @@ mod tests {
 			&CalendarSettings::default(),
 			day,
 			TimeFormat::TwentyFourHour,
-			None,
 		);
 		let join = |id: &str| {
 			found
