@@ -794,8 +794,12 @@ impl Dock {
 				)
 			})
 			.collect();
-		// The strip and the card's controls accept input.
-		let regions = (layout, control_keys);
+		// The strip and the card's controls accept input. Scrolling the day
+		// does not move them.
+		let regions = (
+			layout.with_window(model::DayWindow::WHOLE_DAY),
+			control_keys,
+		);
 		if self.regions_for.as_ref() != Some(&regions) {
 			let (x, y, w, h) = layout.strip_rect();
 			if let Ok(region) = Region::new(&self.compositor) {

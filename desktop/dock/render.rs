@@ -18,7 +18,7 @@ use cosmic_text::{
 };
 use iced::Color;
 use tiny_skia::{
-	FillRule, FilterQuality, Paint, PathBuilder, Pattern, Pixmap, Rect, SpreadMode, Stroke,
+	FillRule, FilterQuality, Mask, Paint, PathBuilder, Pattern, Pixmap, Rect, SpreadMode, Stroke,
 	Transform,
 };
 
@@ -190,6 +190,20 @@ impl Layout {
 	/// The same layout, showing only `window` of the day along the strip.
 	pub fn with_window(self, window: DayWindow) -> Self {
 		Self { window, ..self }
+	}
+
+	/// The strip on its own, with its top left corner at the origin: what is
+	/// drawn into the strip's layer.
+	fn strip_only(self) -> Self {
+		Self {
+			width: self.strip_width,
+			height: self.strip_height,
+			strip_x: 0.0,
+			strip_y: 0.0,
+			content_x: self.content_x - self.strip_x,
+			content_y: self.content_y - self.strip_y,
+			..self
+		}
 	}
 
 	/// Whether any of `segment` falls inside the window, and so is drawn.
@@ -398,6 +412,31 @@ impl Layout {
 		}
 	}
 
+	/// The part of the surface beside the strip, where cards go, in pixels.
+	fn beside_strip(&self) -> PixelRect {
+		let (width, height) = self.pixel_size();
+		let (width, height) = (width as i32, height as i32);
+		let strip = PixelRect::from_logical(self, self.strip_rect(), 0.0);
+		let (x, y, w, h) = match self.side {
+			DockSide::Left => {
+				let x = strip.x + strip.width;
+				(x, 0, width - x, height)
+			}
+			DockSide::Right => (0, 0, strip.x, height),
+			DockSide::Top => {
+				let y = strip.y + strip.height;
+				(0, y, width, height - y)
+			}
+			DockSide::Bottom => (0, 0, width, strip.y),
+		};
+		PixelRect {
+			x,
+			y,
+			width: w.max(0),
+			height: h.max(0),
+		}
+	}
+
 	/// How tall a hover card may be on this surface.
 	fn card_room(&self) -> f32 {
 		if self.vertical() {
@@ -586,6 +625,62 @@ impl PixelRect {
 	}
 }
 
+/// How many drawn cards are kept, each an image the size of the card.
+const CARD_IMAGES: usize = 8;
+
+/// Room left around a card's image for its border's outer edge.
+const CARD_MARGIN: f32 = 2.0;
+
+/// A card drawn into an image of its own.
+struct CardImage {
+	key: ImageKey,
+	image: Pixmap,
+	/// The card's height in logical pixels, without the margin.
+	height: f32,
+	/// Where its controls are in the image, in logical pixels.
+	controls: Vec<Placed>,
+}
+
+/// Everything a drawn card depends on.
+#[derive(PartialEq)]
+struct ImageKey {
+	card: Card,
+	tabs: Option<TabsKey>,
+	join: Option<(Join, bool)>,
+	width: f32,
+	/// How tall a card may be, which cuts a long one short.
+	room: f32,
+	scale: f32,
+	palette: Palette,
+}
+
+/// What a card's tabs show.
+#[derive(PartialEq)]
+struct TabsKey {
+	items: Vec<(Color, String)>,
+	selected: usize,
+	interactive: bool,
+	open: bool,
+	hovered: Option<Control>,
+}
+
+impl TabsKey {
+	fn new(tabs: &Tabs) -> Self {
+		Self {
+			items: tabs
+				.items
+				.iter()
+				.map(|&(color, title)| (color, title.to_owned()))
+				.collect(),
+			selected: tabs.selected,
+			interactive: tabs.interactive,
+			open: tabs.open,
+			// Only a card that takes clicks shows what is under the pointer.
+			hovered: tabs.hovered.filter(|_| tabs.interactive),
+		}
+	}
+}
+
 /// What a laid-out card depends on.
 #[derive(PartialEq)]
 struct CardKey {
@@ -635,6 +730,12 @@ pub struct Renderer {
 	last_card: Option<PixelRect>,
 	/// Where the last frame drew the pinned card's controls.
 	controls: Vec<Placed>,
+	/// Cards drawn lately, oldest first.
+	images: Vec<CardImage>,
+	/// The strip as last drawn, without hover borders, and what it showed.
+	strip: Option<(StripKey, Pixmap)>,
+	/// What the strip shows whatever the hour, and what it was drawn for.
+	frame: Option<(FrameKey, Pixmap)>,
 }
 
 impl Renderer {
@@ -677,8 +778,8 @@ impl Renderer {
 	pub fn paint(&mut self, layout: &Layout, scene: &Scene, pixmap: &mut Pixmap) -> Vec<PixelRect> {
 		let (surface_width, surface_height) = (pixmap.width(), pixmap.height());
 		let strip = PixelRect::from_logical(layout, layout.strip_rect(), 0.0);
+		// The strip is copied in whole, so it needs no clearing.
 		let mut damage = vec![strip];
-		clear_rect(pixmap, strip);
 
 		if let Some(old) = self.last_card.take() {
 			clear_rect(pixmap, old);
@@ -687,37 +788,6 @@ impl Renderer {
 		self.controls.clear();
 
 		let palette = &scene.palette;
-		// Fill the strip with the border colour, then inset the background.
-		let (x, y, w, h) = layout.strip_rect();
-		if layout.border_width > 0.0 {
-			fill_rounded(
-				pixmap,
-				layout,
-				(x, y, w, h),
-				layout.border_radius,
-				layout.border_color,
-				1.0,
-			);
-		}
-		fill_rounded(
-			pixmap,
-			layout,
-			(
-				layout.content_x,
-				layout.content_y,
-				layout.content_width,
-				layout.content_height,
-			),
-			(layout.border_radius - layout.border_width).max(0.0),
-			palette.background,
-			1.0,
-		);
-
-		// Keep controls on their own layer so their square bounds cannot cover
-		// the rounded border.
-		let target = pixmap;
-		let mut content = Pixmap::new(surface_width, surface_height).expect("dock content pixmap");
-		let pixmap = &mut content;
 		// Over what is pinned, the pinned event is the one being looked at,
 		// even when another is on top there.
 		let pinned_hovered = over_pinned(
@@ -729,74 +799,44 @@ impl Renderer {
 		} else {
 			scene.hovered
 		};
-		let alpha = |index: usize, segment: &Segment| {
-			let past = scene
-				.now_minute
-				.is_some_and(|now| (segment.end_min as f32) < now);
-			let mut alpha = if past && current != Some(index) {
-				PAST_ALPHA
-			} else {
-				1.0
-			};
-			if segment.completed {
-				alpha *= 0.5;
-			}
-			alpha
-		};
-		for (index, segment) in scene.segments.iter().enumerate() {
-			if layout.shows(segment) {
-				let rect = segment_fill_rect(layout, segment);
-				let color = segment.color;
-				fill_rounded(
-					pixmap,
-					layout,
-					rect,
-					SEGMENT_RADIUS,
-					color,
-					alpha(index, segment),
-				);
-			}
-		}
 
-		// Where events overlap, every one of them shows as a stripe.
-		for overlap in scene.overlaps {
-			let members: Vec<_> = overlap
-				.members
-				.iter()
-				.filter_map(|&index| Some((index, scene.segments.get(index)?)))
-				.collect();
-			let in_window = layout
-				.window
-				.overlaps(overlap.start_min as f32, overlap.end_min as f32);
-			if members.len() < 2 || !in_window {
-				continue;
+		// The strip only changes when the day, the view or the clock does, so
+		// it is drawn once and copied in. Hovering only adds borders on top.
+		let strip_layout = layout.strip_only();
+		let key = StripKey::new(strip_layout, scene);
+		if !matches!(&self.strip, Some((drawn, _)) if *drawn == key) {
+			// Scrolling and zooming move the day, not the frame around it.
+			let frame_key = FrameKey {
+				layout: strip_layout.with_window(DayWindow::WHOLE_DAY),
+				palette: scene.palette,
+				button_hovered: scene.button_hovered,
+				add_hovered: scene.add_hovered,
+			};
+			if !matches!(&self.frame, Some((drawn, _)) if *drawn == frame_key) {
+				self.frame = paint_frame(&strip_layout, scene).map(|image| (frame_key, image));
 			}
-			let colors: Vec<Color> = members
-				.iter()
-				.map(|&(index, segment)| {
-					over(palette.background, segment.color, alpha(index, segment))
-				})
-				.collect();
-			// An end where none of the events carry on is the start or end of
-			// them all, and looks like a segment's own end.
-			let opens = members
-				.iter()
-				.all(|(_, s)| s.start_min == overlap.start_min);
-			let closes = members.iter().all(|(_, s)| s.end_min == overlap.end_min);
-			let rect = layout.overlap_rect(overlap);
-			let long = rect.2.max(rect.3) > 4.0;
-			let hair = |edge: bool| if edge && long { SEGMENT_INSET } else { 0.0 };
-			let rect = layout.trimmed(rect, hair(opens), hair(closes));
-			let round = |edge: bool| if edge { SEGMENT_RADIUS } else { 0.0 };
-			let radii = layout.end_radii(round(opens), round(closes));
-			fill_stripes(
-				pixmap,
-				layout,
-				rect,
-				radii,
-				&distinct(&colors),
-				overlap.flipped,
+			self.strip = self
+				.frame
+				.as_ref()
+				.map(|(_, frame)| (key, paint_strip(&strip_layout, scene, frame)));
+		}
+		if let Some((_, image)) = &self.strip {
+			// The strip sits at whole pixels: the surface and strip sizes are.
+			let at = (
+				layout.physical(layout.strip_x).round() as i32,
+				layout.physical(layout.strip_y).round() as i32,
 			);
+			blit(pixmap, image, at, strip);
+		}
+		// A past event being looked at is not faded.
+		let lifted = current.filter(|&index| {
+			scene
+				.segments
+				.get(index)
+				.is_some_and(|segment| is_past(scene, segment))
+		});
+		if let Some(index) = lifted {
+			lift(pixmap, layout, scene, index);
 		}
 
 		// Borders go over the stripes. The hovered event's is drawn last, then
@@ -837,89 +877,6 @@ impl Renderer {
 				1.0,
 			);
 		}
-
-		if scene.hour_lines {
-			// The ends of the window are the strip's ends, which need no line.
-			let window = layout.window;
-			let inside = |m: &i32| window.start_min < *m as f32 && (*m as f32) < window.end_min;
-			for minute in (1..DAY_MINUTES)
-				.filter(|m| (scene.day_offset_min + m) % 60 == 0)
-				.filter(inside)
-			{
-				let along = layout.along_of(minute as f32) - HOUR_LINE_HEIGHT / 2.0;
-				let rect = if layout.side.is_vertical() {
-					(
-						layout.content_x,
-						along,
-						layout.content_width,
-						HOUR_LINE_HEIGHT,
-					)
-				} else {
-					(
-						along,
-						layout.content_y,
-						HOUR_LINE_HEIGHT,
-						layout.content_height,
-					)
-				};
-				fill_rect(pixmap, layout, rect, HOUR_GRAY, 1.0);
-			}
-		}
-
-		if let Some(minute) = scene
-			.now_minute
-			.filter(|&minute| layout.window.contains(minute))
-		{
-			let along = layout.along_of(minute) - NOW_HEIGHT / 2.0;
-			let rect = if layout.side.is_vertical() {
-				let along = along.clamp(
-					layout.content_y + layout.header(),
-					layout.content_y + layout.content_height - NOW_HEIGHT,
-				);
-				(layout.content_x, along, layout.content_width, NOW_HEIGHT)
-			} else {
-				let along = along.clamp(
-					layout.content_x + layout.header(),
-					layout.content_x + layout.content_width - NOW_HEIGHT,
-				);
-				(along, layout.content_y, NOW_HEIGHT, layout.content_height)
-			};
-			fill_rect(pixmap, layout, rect, palette.now, 1.0);
-		}
-
-		paint_button(pixmap, layout, scene);
-
-		paint_add(pixmap, layout, scene);
-		let content_radius = (layout.border_radius - layout.border_width).max(0.0);
-		if let Some(path) = rounded_path(
-			layout,
-			(
-				layout.content_x,
-				layout.content_y,
-				layout.content_width,
-				layout.content_height,
-			),
-			content_radius,
-		) && let Some(mut mask) = tiny_skia::Mask::new(pixmap.width(), pixmap.height())
-		{
-			mask.fill_path(
-				&path,
-				tiny_skia::FillRule::Winding,
-				true,
-				tiny_skia::Transform::identity(),
-			);
-			pixmap.apply_mask(&mask);
-		}
-
-		target.draw_pixmap(
-			0,
-			0,
-			content.as_ref(),
-			&tiny_skia::PixmapPaint::default(),
-			Transform::identity(),
-			None,
-		);
-		let pixmap = target;
 
 		let card = if scene.add_hovered {
 			let card = Card {
@@ -1019,6 +976,10 @@ impl Renderer {
 	/// and returns the patch it covers. `tabs` for the events overlapping
 	/// there go along its top. A `join` button, with whether it is hovered,
 	/// goes under the title and time, where it is never cut off.
+	///
+	/// A card is drawn once into an image of its own and copied in after
+	/// that, so moving between events does not shape and blend its text
+	/// again.
 	#[allow(clippy::too_many_arguments)]
 	fn paint_card(
 		&mut self,
@@ -1030,16 +991,79 @@ impl Renderer {
 		anchor: f32,
 		pixmap: &mut Pixmap,
 	) -> PixelRect {
+		let width = layout.card_size.min(layout.width).max(0.0);
+		let key = ImageKey {
+			card: card.clone(),
+			tabs: tabs.map(TabsKey::new),
+			join: join.map(|(join, hovered)| (join.clone(), hovered)),
+			width,
+			room: layout.card_room(),
+			scale: layout.scale,
+			palette: *palette,
+		};
+		let found = self.images.iter().position(|image| image.key == key);
+		let index = match found {
+			Some(index) => index,
+			None => {
+				let Some((image, height, controls)) =
+					self.render_card(layout, palette, card, tabs, join, width)
+				else {
+					return PixelRect::from_logical(layout, (0.0, 0.0, 0.0, 0.0), 0.0);
+				};
+				if self.images.len() >= CARD_IMAGES {
+					self.images.remove(0);
+				}
+				self.images.push(CardImage {
+					key,
+					image,
+					height,
+					controls,
+				});
+				self.images.len() - 1
+			}
+		};
+		let card = &self.images[index];
+
+		// At whole pixels, so the image is copied rather than resampled.
+		let (x, y, width, height) = layout.card_rect(anchor, card.height);
+		let snap = |value: f32| layout.physical(value).round() / layout.scale;
+		let (x, y) = (snap(x), snap(y));
+		let (left, top) = (x - CARD_MARGIN, y - CARD_MARGIN);
+		let at = (
+			layout.physical(left).round() as i32,
+			layout.physical(top).round() as i32,
+		);
+		blit(pixmap, &card.image, at, layout.beside_strip());
+		self.controls.extend(
+			card.controls
+				.iter()
+				.map(|&(control, (cx, cy, cw, ch))| (control, (cx + left, cy + top, cw, ch))),
+		);
+		PixelRect::from_logical(layout, (x, y, width, height), 2.0)
+	}
+
+	/// Draws a card `width` wide into an image of its own, a margin in from
+	/// its top left. Returns the image, the card's height, and where its
+	/// controls went in the image.
+	#[allow(clippy::type_complexity)]
+	fn render_card(
+		&mut self,
+		layout: &Layout,
+		palette: &Palette,
+		card: &Card,
+		tabs: Option<&Tabs>,
+		join: Option<(&Join, bool)>,
+		width: f32,
+	) -> Option<(Pixmap, f32, Vec<Placed>)> {
 		let Self {
 			text,
 			warmup,
 			cards,
-			controls,
 			..
 		} = self;
 		let (font_system, swash) = text_system(text, warmup);
 
-		let inner = (layout.card_size.min(layout.width) - 2.0 * CARD_PADDING).max(10.0);
+		let inner = (width - 2.0 * CARD_PADDING).max(10.0);
 		let key = CardKey {
 			card: card.clone(),
 			width: inner,
@@ -1079,8 +1103,17 @@ impl Renderer {
 			parts.iter().sum::<f32>() + BLOCK_GAP * parts.len().saturating_sub(1) as f32;
 		let height = content + 2.0 * CARD_PADDING;
 
-		let rect = layout.card_rect(anchor, height);
-		let (card_x, card_y, _card_width, height) = rect;
+		// The card is drawn at its own top left, a margin in for its border.
+		let height = height.min(layout.card_room()).max(0.0);
+		let rect = (CARD_MARGIN, CARD_MARGIN, width, height);
+		let (card_x, card_y, _, _) = rect;
+		let s = layout.scale;
+		let mut image = Pixmap::new(
+			((width + 2.0 * CARD_MARGIN) * s).ceil().max(1.0) as u32,
+			((height + 2.0 * CARD_MARGIN) * s).ceil().max(1.0) as u32,
+		)?;
+		let pixmap = &mut image;
+		let mut controls = Vec::new();
 
 		fill_rounded(pixmap, layout, rect, CARD_RADIUS, palette.card, 1.0);
 		stroke_rounded(pixmap, layout, rect, CARD_RADIUS, palette.border, 1.0);
@@ -1105,7 +1138,7 @@ impl Renderer {
 					tabs,
 					list,
 				));
-				return PixelRect::from_logical(layout, rect, 2.0);
+				return Some((image, height, controls));
 			}
 		}
 		// The title and the time come first, then the button, then the rest.
@@ -1156,7 +1189,7 @@ impl Renderer {
 			cursor += block.height + BLOCK_GAP;
 		}
 
-		PixelRect::from_logical(layout, rect, 2.0)
+		Some((image, height, controls))
 	}
 }
 
@@ -1377,6 +1410,306 @@ fn shaped_width(block: &Block, layout: &Layout) -> f32 {
 		/ layout.scale
 }
 
+/// Whether `segment` is over by the scene's "now".
+fn is_past(scene: &Scene, segment: &Segment) -> bool {
+	scene
+		.now_minute
+		.is_some_and(|now| (segment.end_min as f32) < now)
+}
+
+/// Everything the strip's frame depends on.
+#[derive(PartialEq)]
+struct FrameKey {
+	layout: Layout,
+	palette: Palette,
+	button_hovered: bool,
+	add_hovered: bool,
+}
+
+/// Everything the strip's image depends on, so it is only drawn again when
+/// one of them changes.
+#[derive(PartialEq)]
+struct StripKey {
+	layout: Layout,
+	segments: Vec<(i32, i32, Color, bool)>,
+	overlaps: Vec<Overlap>,
+	now_minute: Option<f32>,
+	day_offset_min: i32,
+	hour_lines: bool,
+	button_hovered: bool,
+	add_hovered: bool,
+	palette: Palette,
+}
+
+impl StripKey {
+	fn new(layout: Layout, scene: &Scene) -> Self {
+		Self {
+			layout,
+			segments: scene
+				.segments
+				.iter()
+				.map(|s| (s.start_min, s.end_min, s.color, s.completed))
+				.collect(),
+			overlaps: scene.overlaps.to_vec(),
+			now_minute: scene.now_minute,
+			day_offset_min: scene.day_offset_min,
+			hour_lines: scene.hour_lines,
+			button_hovered: scene.button_hovered,
+			add_hovered: scene.add_hovered,
+			palette: scene.palette,
+		}
+	}
+}
+
+/// Draws what the strip shows whatever the hour, laid out on its own by
+/// `layout`: its border, its background and its two buttons, which are kept
+/// inside its rounded outline.
+fn paint_frame(layout: &Layout, scene: &Scene) -> Option<Pixmap> {
+	let (width, height) = layout.pixel_size();
+	let mut image = Pixmap::new(width, height)?;
+	let pixmap = &mut image;
+	// Fill the strip with the border colour, then inset the background.
+	let (x, y, w, h) = layout.strip_rect();
+	if layout.border_width > 0.0 {
+		fill_rounded(
+			pixmap,
+			layout,
+			(x, y, w, h),
+			layout.border_radius,
+			layout.border_color,
+			1.0,
+		);
+	}
+	let content = (
+		layout.content_x,
+		layout.content_y,
+		layout.content_width,
+		layout.content_height,
+	);
+	let radius = (layout.border_radius - layout.border_width).max(0.0);
+	fill_rounded(
+		pixmap,
+		layout,
+		content,
+		radius,
+		scene.palette.background,
+		1.0,
+	);
+
+	// Controls are square, so they are kept inside the rounded outline.
+	let clip = strip_mask(layout);
+	paint_button(pixmap, layout, scene, clip.as_ref());
+	paint_add(pixmap, layout, scene, clip.as_ref());
+	Some(image)
+}
+
+/// Draws the day onto a copy of the strip's `frame`: its events and
+/// overlaps, the hour lines and "now". The day runs between the two
+/// buttons, so it never covers them.
+fn paint_strip(layout: &Layout, scene: &Scene, frame: &Pixmap) -> Pixmap {
+	let mut image = frame.clone();
+	let pixmap = &mut image;
+	for (index, segment) in scene.segments.iter().enumerate() {
+		if layout.shows(segment) {
+			let rect = segment_fill_rect(layout, segment);
+			let alpha = segment_alpha(scene, index, None);
+			fill_rounded(pixmap, layout, rect, SEGMENT_RADIUS, segment.color, alpha);
+		}
+	}
+	// Where events overlap, every one of them shows as a stripe.
+	for overlap in scene.overlaps {
+		paint_overlap(pixmap, layout, scene, overlap, None);
+	}
+	paint_lines(pixmap, layout, scene, (0.0, DAY_MINUTES as f32));
+	image
+}
+
+/// Draws the past event at `index` again, unfaded, over the strip's image
+/// as `layout` places it: the event, its overlaps, and the lines across it.
+fn lift(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, index: usize) {
+	let Some(segment) = scene.segments.get(index) else {
+		return;
+	};
+	if !layout.shows(segment) {
+		return;
+	}
+	// Painted opaque, as it would have been over the background.
+	let alpha = segment_alpha(scene, index, Some(index));
+	let color = over(scene.palette.background, segment.color, alpha);
+	let rect = segment_fill_rect(layout, segment);
+	fill_rounded(pixmap, layout, rect, SEGMENT_RADIUS, color, 1.0);
+	for overlap in scene.overlaps.iter().filter(|o| o.members.contains(&index)) {
+		paint_overlap(pixmap, layout, scene, overlap, Some(index));
+	}
+	let span = (segment.start_min as f32, segment.end_min as f32);
+	paint_lines(pixmap, layout, scene, span);
+}
+
+/// How opaque the event at `index` is drawn: faded once it is over, unless
+/// it is `lifted` because it is being looked at, and fainter once ticked off.
+fn segment_alpha(scene: &Scene, index: usize, lifted: Option<usize>) -> f32 {
+	let Some(segment) = scene.segments.get(index) else {
+		return 1.0;
+	};
+	let mut alpha = if is_past(scene, segment) && lifted != Some(index) {
+		PAST_ALPHA
+	} else {
+		1.0
+	};
+	if segment.completed {
+		alpha *= 0.5;
+	}
+	alpha
+}
+
+/// Fills an overlap with stripes of every event in it, with the event at
+/// `lifted` unfaded.
+fn paint_overlap(
+	pixmap: &mut Pixmap,
+	layout: &Layout,
+	scene: &Scene,
+	overlap: &Overlap,
+	lifted: Option<usize>,
+) {
+	let members: Vec<_> = overlap
+		.members
+		.iter()
+		.filter_map(|&index| Some((index, scene.segments.get(index)?)))
+		.collect();
+	let in_window = layout
+		.window
+		.overlaps(overlap.start_min as f32, overlap.end_min as f32);
+	if members.len() < 2 || !in_window {
+		return;
+	}
+	let background = scene.palette.background;
+	let colors: Vec<Color> = members
+		.iter()
+		.map(|&(index, segment)| {
+			over(
+				background,
+				segment.color,
+				segment_alpha(scene, index, lifted),
+			)
+		})
+		.collect();
+	// An end where none of the events carry on is the start or end of them
+	// all, and looks like a segment's own end.
+	let opens = members
+		.iter()
+		.all(|(_, s)| s.start_min == overlap.start_min);
+	let closes = members.iter().all(|(_, s)| s.end_min == overlap.end_min);
+	let rect = layout.overlap_rect(overlap);
+	let long = rect.2.max(rect.3) > 4.0;
+	let hair = |edge: bool| if edge && long { SEGMENT_INSET } else { 0.0 };
+	let rect = layout.trimmed(rect, hair(opens), hair(closes));
+	let round = |edge: bool| if edge { SEGMENT_RADIUS } else { 0.0 };
+	let radii = layout.end_radii(round(opens), round(closes));
+	fill_stripes(
+		pixmap,
+		layout,
+		rect,
+		radii,
+		&distinct(&colors),
+		overlap.flipped,
+	);
+}
+
+/// Draws the hour lines and the "now" line that fall within `span`, in
+/// minutes into the day.
+fn paint_lines(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, (from, to): (f32, f32)) {
+	let window = layout.window;
+	let across = |along: f32, thickness: f32| {
+		if layout.side.is_vertical() {
+			(layout.content_x, along, layout.content_width, thickness)
+		} else {
+			(along, layout.content_y, thickness, layout.content_height)
+		}
+	};
+	if scene.hour_lines {
+		// The ends of the window are the strip's ends, which need no line.
+		let inside = |m: &i32| {
+			let m = *m as f32;
+			window.start_min < m && m < window.end_min && from <= m && m <= to
+		};
+		for minute in (1..DAY_MINUTES)
+			.filter(|m| (scene.day_offset_min + m) % 60 == 0)
+			.filter(inside)
+		{
+			let along = layout.along_of(minute as f32) - HOUR_LINE_HEIGHT / 2.0;
+			fill_rect(
+				pixmap,
+				layout,
+				across(along, HOUR_LINE_HEIGHT),
+				HOUR_GRAY,
+				1.0,
+			);
+		}
+	}
+
+	if let Some(minute) = scene
+		.now_minute
+		.filter(|&minute| window.contains(minute) && from <= minute && minute <= to)
+	{
+		let start = layout.axis_start() + layout.header();
+		let end = layout.axis_start() + layout.day_length() - NOW_HEIGHT;
+		let along = (layout.along_of(minute) - NOW_HEIGHT / 2.0).clamp(start, end);
+		fill_rect(
+			pixmap,
+			layout,
+			across(along, NOW_HEIGHT),
+			scene.palette.now,
+			1.0,
+		);
+	}
+}
+
+/// Copies `image` into `pixmap` with its top left corner at `(x, y)`,
+/// replacing what was there, a row at a time. Only the part `within` is
+/// copied.
+fn blit(pixmap: &mut Pixmap, image: &Pixmap, (x, y): (i32, i32), within: PixelRect) {
+	let within = within.clamped(pixmap.width(), pixmap.height());
+	let (image_width, image_height) = (image.width() as i32, image.height() as i32);
+	let (left, right) = (
+		x.max(within.x),
+		(x + image_width).min(within.x + within.width),
+	);
+	let (top, bottom) = (
+		y.max(within.y),
+		(y + image_height).min(within.y + within.height),
+	);
+	if left >= right {
+		return;
+	}
+	let width = pixmap.width() as i32;
+	let (stride, image_stride) = (width as usize * 4, image_width as usize * 4);
+	let length = (right - left) as usize * 4;
+	let from = image.data();
+	let to = pixmap.data_mut();
+	for row in top..bottom {
+		let source = (row - y) as usize * image_stride + (left - x) as usize * 4;
+		let target = row as usize * stride + left as usize * 4;
+		to[target..target + length].copy_from_slice(&from[source..source + length]);
+	}
+}
+
+/// The strip's content area, rounded inside its border, as a mask for a
+/// layer laid out by `layout`.
+fn strip_mask(layout: &Layout) -> Option<Mask> {
+	let radius = (layout.border_radius - layout.border_width).max(0.0);
+	let content = (
+		layout.content_x,
+		layout.content_y,
+		layout.content_width,
+		layout.content_height,
+	);
+	let path = rounded_path(layout, content, radius)?;
+	let (width, height) = layout.pixel_size();
+	let mut mask = Mask::new(width, height)?;
+	mask.fill_path(&path, FillRule::Winding, true, Transform::identity());
+	Some(mask)
+}
+
 /// Where a segment is filled: its rectangle less a hair at each end, which
 /// keeps back-to-back events from fusing into one bar.
 fn segment_fill_rect(layout: &Layout, segment: &Segment) -> (f32, f32, f32, f32) {
@@ -1424,9 +1757,6 @@ fn fill_stripes(
 	colors: &[Color],
 	flipped: bool,
 ) {
-	let Some(path) = corner_path(layout, rect, radii) else {
-		return;
-	};
 	// One period of the stripes, a pixel tall: each colour in turn.
 	let band = layout.physical(layout.stripe()).round().max(1.0) as u32;
 	let Some(mut period) = Pixmap::new(band * colors.len().max(1) as u32, 1) else {
@@ -1454,13 +1784,7 @@ fn fill_stripes(
 		anti_alias: true,
 		..Paint::default()
 	};
-	pixmap.fill_path(
-		&path,
-		&paint,
-		FillRule::Winding,
-		Transform::identity(),
-		None,
-	);
+	fill_corners(pixmap, layout, rect, radii, &paint, None);
 }
 
 /// A one-pixel border just inside `rect`, `inset` further in from its edges,
@@ -1500,26 +1824,21 @@ pub fn copy_patch(pixmap: &Pixmap, canvas: &mut [u8], patch: PixelRect) {
 /// Wipes a patch of the pixmap back to transparent.
 fn clear_rect(pixmap: &mut Pixmap, patch: PixelRect) {
 	let patch = patch.clamped(pixmap.width(), pixmap.height());
-	if let Some(rect) = Rect::from_xywh(
-		patch.x as f32,
-		patch.y as f32,
-		patch.width as f32,
-		patch.height as f32,
-	) {
-		let paint = Paint {
-			blend_mode: tiny_skia::BlendMode::Clear,
-			anti_alias: false,
-			..Paint::default()
-		};
-		pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+	let stride = pixmap.width() as usize * 4;
+	let (start, length) = (patch.x as usize * 4, patch.width as usize * 4);
+	let data = pixmap.data_mut();
+	for row in patch.y as usize..(patch.y + patch.height) as usize {
+		let at = row * stride + start;
+		data[at..at + length].fill(0);
 	}
 }
 
-fn paint_add(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene) {
+/// The task button. `clip` keeps it inside the strip's rounded outline.
+fn paint_add(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, clip: Option<&Mask>) {
 	let rect = layout.add_rect();
 	let active = scene.add_hovered;
 	let palette = scene.palette;
-	fill_rounded(
+	fill_rounded_in(
 		pixmap,
 		layout,
 		rect,
@@ -1530,6 +1849,7 @@ fn paint_add(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene) {
 			palette.border
 		},
 		1.0,
+		clip,
 	);
 	let (x, y, w, h) = rect;
 	let ink = if active {
@@ -1538,24 +1858,27 @@ fn paint_add(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene) {
 		palette.text
 	};
 	let line = (w / 8.0).max(1.0);
-	fill_rect(
+	fill_rect_in(
 		pixmap,
 		layout,
 		(x + w * 0.25, y + h / 2.0 - line / 2.0, w * 0.5, line),
 		ink,
 		1.0,
+		clip,
 	);
-	fill_rect(
+	fill_rect_in(
 		pixmap,
 		layout,
 		(x + w / 2.0 - line / 2.0, y + h * 0.25, line, h * 0.5),
 		ink,
 		1.0,
+		clip,
 	);
 }
 
 /// The back button: a rounded square with a chevron pointing into the screen.
-fn paint_button(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene) {
+/// `clip` keeps it inside the strip's rounded outline.
+fn paint_button(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, clip: Option<&Mask>) {
 	let palette = &scene.palette;
 	let rect = layout.button_rect();
 	let (fill, ink) = if scene.button_hovered {
@@ -1563,7 +1886,7 @@ fn paint_button(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene) {
 	} else {
 		(palette.border, palette.text)
 	};
-	fill_rounded(pixmap, layout, rect, 2.0, fill, 1.0);
+	fill_rounded_in(pixmap, layout, rect, 2.0, fill, 1.0, clip);
 
 	let (x, y, w, h) = rect;
 	let reach = w.min(h) * 0.22;
@@ -1605,7 +1928,7 @@ fn paint_button(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene) {
 			&paint_for(ink, 1.0),
 			&stroke,
 			Transform::identity(),
-			None,
+			clip,
 		);
 	}
 }
@@ -1780,15 +2103,27 @@ fn paint_for(color: Color, alpha: f32) -> Paint<'static> {
 fn fill_rect(
 	pixmap: &mut Pixmap,
 	layout: &Layout,
+	rect: (f32, f32, f32, f32),
+	color: Color,
+	alpha: f32,
+) {
+	fill_rect_in(pixmap, layout, rect, color, alpha, None);
+}
+
+/// [`fill_rect`], kept inside `clip`.
+fn fill_rect_in(
+	pixmap: &mut Pixmap,
+	layout: &Layout,
 	(x, y, w, h): (f32, f32, f32, f32),
 	color: Color,
 	alpha: f32,
+	clip: Option<&Mask>,
 ) {
 	let s = layout.scale;
 	if let Some(rect) = Rect::from_xywh(x * s, y * s, w * s, h * s) {
 		let mut paint = paint_for(color, alpha);
 		paint.anti_alias = false;
-		pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+		pixmap.fill_rect(rect, &paint, Transform::identity(), clip);
 	}
 }
 
@@ -1809,7 +2144,17 @@ fn corner_path(
 ) -> Option<tiny_skia::Path> {
 	let s = layout.scale;
 	let (x, y, w, h) = (x * s, y * s, w * s, h * s);
-	let [tl, tr, br, bl] = radii.map(|r| (r * s).min(w / 2.0).min(h / 2.0).max(0.0));
+	let radii = radii.map(|r| (r * s).min(w / 2.0).min(h / 2.0).max(0.0));
+	pixel_corner_path((x, y, w, h), radii)
+}
+
+/// [`corner_path`] in surface pixels, with `radii` that already fit: a piece
+/// of a larger rectangle may be no taller than its corners.
+fn pixel_corner_path(
+	(x, y, w, h): (f32, f32, f32, f32),
+	radii: [f32; 4],
+) -> Option<tiny_skia::Path> {
+	let [tl, tr, br, bl] = radii.map(|r| r.max(0.0));
 
 	let mut path = PathBuilder::new();
 	path.move_to(x + tl, y);
@@ -1833,14 +2178,74 @@ fn fill_rounded(
 	color: Color,
 	alpha: f32,
 ) {
-	if let Some(path) = rounded_path(layout, rect, radius) {
-		pixmap.fill_path(
-			&path,
-			&paint_for(color, alpha),
-			FillRule::Winding,
-			Transform::identity(),
-			None,
-		);
+	fill_rounded_in(pixmap, layout, rect, radius, color, alpha, None);
+}
+
+/// [`fill_rounded`], kept inside `clip`.
+fn fill_rounded_in(
+	pixmap: &mut Pixmap,
+	layout: &Layout,
+	rect: (f32, f32, f32, f32),
+	radius: f32,
+	color: Color,
+	alpha: f32,
+	clip: Option<&Mask>,
+) {
+	fill_corners(
+		pixmap,
+		layout,
+		rect,
+		[radius; 4],
+		&paint_for(color, alpha),
+		clip,
+	);
+}
+
+/// Fills a rectangle whose corners, clockwise from the top left, are rounded
+/// by `radii`.
+///
+/// Anti-aliasing a path costs for every row it spans, so only the rounded
+/// ends are filled as paths, and the straight stretch between them as a
+/// rectangle, which costs far less. That stretch starts and ends on whole
+/// pixels, so the pieces meet without a seam.
+fn fill_corners(
+	pixmap: &mut Pixmap,
+	layout: &Layout,
+	(x, y, w, h): (f32, f32, f32, f32),
+	radii: [f32; 4],
+	paint: &Paint,
+	clip: Option<&Mask>,
+) {
+	let s = layout.scale;
+	let (x, y, w, h) = (x * s, y * s, w * s, h * s);
+	let [tl, tr, br, bl] = radii.map(|r| (r * s).min(w / 2.0).min(h / 2.0).max(0.0));
+	let mut path = |rect, radii| {
+		if let Some(path) = pixel_corner_path(rect, radii) {
+			pixmap.fill_path(&path, paint, FillRule::Winding, Transform::identity(), clip);
+		}
+	};
+	// Split along the longer side, where the straight stretch is.
+	let (start, end, from, to) = if h >= w {
+		(y, y + h, tl.max(tr), bl.max(br))
+	} else {
+		(x, x + w, tl.max(bl), tr.max(br))
+	};
+	let (a, b) = ((start + from).ceil(), (end - to).floor());
+	if b - a < 1.0 {
+		path((x, y, w, h), [tl, tr, br, bl]);
+		return;
+	}
+	let middle = if h >= w {
+		path((x, y, w, a - y), [tl, tr, 0.0, 0.0]);
+		path((x, b, w, y + h - b), [0.0, 0.0, br, bl]);
+		Rect::from_xywh(x, a, w, b - a)
+	} else {
+		path((x, y, a - x, h), [tl, 0.0, 0.0, bl]);
+		path((b, y, x + w - b, h), [0.0, tr, br, 0.0]);
+		Rect::from_xywh(a, y, b - a, h)
+	};
+	if let Some(middle) = middle {
+		pixmap.fill_rect(middle, paint, Transform::identity(), clip);
 	}
 }
 
