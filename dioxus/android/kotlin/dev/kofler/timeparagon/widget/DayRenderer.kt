@@ -24,8 +24,18 @@ const val ALL_DAY_ROW_DP = 30f
 
 private const val GUTTER_DP = 34f
 private const val END_PADDING_DP = 8f
-private const val ITEM_GAP_DP = 2f
+/** The space between items side by side. Above and below they meet, as in the app. */
+private const val COLUMN_GAP_DP = 2f
 private const val RADIUS_DP = 6f
+
+/** An item's edge, as `EVENT_EDGE` in `timeparagon_core::theme`, so back-to-back
+ * items of one color still read as two. It straddles the outline. */
+private const val EDGE_DP = 1f
+private const val EDGE_COLOR = 0x47000000
+
+/** A trip's edge, as `TRAVEL_EDGE` in `timeparagon_core::theme`. */
+private const val TRAVEL_EDGE_DP = 0.75f
+private const val TRAVEL_EDGE_COLOR = 0x73000000
 
 /** The shortest a travel box is drawn, so its words fit in it. */
 private const val TRAVEL_MIN_DP = 16f
@@ -69,6 +79,67 @@ internal fun parsePath(data: String): Path {
         }
     }
     return path
+}
+
+/**
+ * Which corners of a box meet another box directly above or below it. Those
+ * are drawn square, so back-to-back items, or an item, the trip to the next
+ * and the next, read as one continuous strip, as on the app's grids.
+ */
+internal class Corners(
+    val topLeft: Boolean = false,
+    val topRight: Boolean = false,
+    val bottomRight: Boolean = false,
+    val bottomLeft: Boolean = false,
+) {
+    /** Each corner's radius, as `Path.addRoundRect` takes them. */
+    fun radii(radius: Float): FloatArray {
+        val corner = { joined: Boolean -> if (joined) 0f else radius }
+        val topLeft = corner(topLeft)
+        val topRight = corner(topRight)
+        val bottomRight = corner(bottomRight)
+        val bottomLeft = corner(bottomLeft)
+        return floatArrayOf(
+            topLeft, topLeft, topRight, topRight,
+            bottomRight, bottomRight, bottomLeft, bottomLeft,
+        )
+    }
+}
+
+/**
+ * Finds the corners where boxes touch, as `timeparagon_core::calendar::layout`'s
+ * `joined_corners` does for the app: one ends where the other starts, and the
+ * other reaches under (or over) that corner. Boxes that overlap, like a trip
+ * drawn over the end of the item before it, are not joined. Each box is its
+ * left, top, right and bottom; edges within [tolerance] of each other meet.
+ */
+internal fun joinedCorners(boxes: List<FloatArray>, tolerance: Float): List<Corners> {
+    val same = { a: Float, b: Float -> kotlin.math.abs(a - b) <= tolerance }
+    val atOrBefore = { a: Float, b: Float -> a <= b + tolerance }
+    val before = { a: Float, b: Float -> a < b - tolerance }
+    // Whether `other` covers `x`, counting its left edge but not its right
+    // one, or its right edge but not its left one.
+    val coversLeft = { other: FloatArray, x: Float -> atOrBefore(other[0], x) && before(x, other[2]) }
+    val coversRight = { other: FloatArray, x: Float -> before(other[0], x) && atOrBefore(x, other[2]) }
+    return boxes.mapIndexed { index, box ->
+        if (box[3] <= box[1]) return@mapIndexed Corners()
+        var topLeft = false
+        var topRight = false
+        var bottomRight = false
+        var bottomLeft = false
+        boxes.forEachIndexed { otherIndex, other ->
+            if (otherIndex == index || other[3] <= other[1]) return@forEachIndexed
+            if (same(other[3], box[1])) {
+                topLeft = topLeft || coversLeft(other, box[0])
+                topRight = topRight || coversRight(other, box[2])
+            }
+            if (same(other[1], box[3])) {
+                bottomLeft = bottomLeft || coversLeft(other, box[0])
+                bottomRight = bottomRight || coversRight(other, box[2])
+            }
+        }
+        Corners(topLeft, topRight, bottomRight, bottomLeft)
+    }
 }
 
 class WidgetColors(
@@ -207,17 +278,14 @@ class DayRenderer(
         // The next hour's label straddles the seam, so half of it lands here.
         drawGrid(canvas, hour + 1)
 
+        // Edges straddle a box's outline, so one ending on the seam reaches past it.
+        val reach = dp(EDGE_DP)
+        val inRow = { box: RectF -> box.bottom + reach > rowTop && box.top - reach < rowBottom }
         val placed = placement
-        placed.visible.forEach { place ->
-            if (place.bottom > rowTop && place.top < rowBottom) drawItem(canvas, place)
-        }
-        placed.overflow.forEach { group ->
-            if (group.bottom > rowTop && group.top < rowBottom) drawOverflow(canvas, group)
-        }
+        placed.visible.forEach { place -> if (inRow(place.box)) drawItem(canvas, place) }
+        placed.overflow.forEach { group -> if (inRow(group.box)) drawOverflow(canvas, group) }
         // Over the items, since a trip can run back across the one before it.
-        placed.trips.forEach { trip ->
-            if (trip.box.bottom > rowTop && trip.box.top < rowBottom) drawTravel(canvas, trip)
-        }
+        placed.trips.forEach { trip -> if (inRow(trip.box)) drawTravel(canvas, trip) }
         data.nowMinutes()?.let { minutes ->
             val y = minutes * hourHeight / 60f
             if (y + dp(5f) > rowTop && y - dp(5f) < rowBottom) drawNow(canvas, y)
@@ -253,17 +321,16 @@ class DayRenderer(
         canvas.drawCircle(laneStart, y, dp(4f), fill)
     }
 
-    private class Place(val item: WidgetItem, val box: RectF) {
-        val top get() = box.top
-        val bottom get() = box.bottom
+    /** Anything drawn as a box on the timeline, whose corners can join others'. */
+    private abstract class Piece(val box: RectF) {
+        var corners = Corners()
     }
 
-    private class Overflow(val box: RectF, val count: Int) {
-        val top get() = box.top
-        val bottom get() = box.bottom
-    }
+    private class Place(val item: WidgetItem, box: RectF) : Piece(box)
 
-    private class Trip(val travel: WidgetTravel, val box: RectF)
+    private class Overflow(box: RectF, val count: Int) : Piece(box)
+
+    private class Trip(val travel: WidgetTravel, box: RectF) : Piece(box)
 
     private class Placed(
         val visible: List<Place>,
@@ -303,34 +370,53 @@ class DayRenderer(
         if (count > 0) overflow += Overflow(boxFor(start, end, maxColumns - 1, maxColumns), count)
         // A trip to an item folded into "+N" has nothing on screen to hang off.
         val trips = visible.mapNotNull { place -> place.item.travel?.let { tripFor(it, place.box) } }
+        val pieces = visible + overflow + trips
+        // Both sides of a seam come from the same minute, so they meet exactly
+        // but for rounding; a minute apart is a whole dp.
+        val joined = joinedCorners(
+            pieces.map { floatArrayOf(it.box.left, it.box.top, it.box.right, it.box.bottom) },
+            tolerance = dp(0.25f),
+        )
+        pieces.zip(joined).forEach { (piece, corners) -> piece.corners = corners }
         Placed(visible, overflow, trips)
     }
 
     /** Ends where the item starts and lasts as long as the trip takes. */
     private fun tripFor(travel: WidgetTravel, item: RectF): Trip {
         val height = max(travel.minutes * hourHeight / 60f, dp(TRAVEL_MIN_DP))
-        val top = max(0f, item.top - dp(ITEM_GAP_DP) - height)
+        val top = max(0f, item.top - height)
         val width = if (travel.halfWidth) item.width() / 2 else item.width()
         return Trip(travel, RectF(item.left, top, item.left + width, top + height))
     }
 
+    /** Spans its minutes exactly, so one ending as the next starts meets it. */
     private fun boxFor(start: Int, end: Int, column: Int, columns: Int): RectF {
         val width = laneWidth / columns
         val left = laneStart + column * width
-        val gap = dp(ITEM_GAP_DP)
+        val gap = dp(COLUMN_GAP_DP)
         return RectF(
             left + gap / 2,
-            start * hourHeight / 60f + gap / 2,
+            start * hourHeight / 60f,
             left + width - gap / 2,
-            end * hourHeight / 60f - gap / 2,
+            end * hourHeight / 60f,
         )
+    }
+
+    /** Fills a piece, square where it joins another, and draws its edge. */
+    private fun drawPiece(canvas: Canvas, piece: Piece, color: Int, edge: Int, edgeWidth: Float) {
+        val outline = Path()
+        outline.addRoundRect(piece.box, piece.corners.radii(dp(RADIUS_DP)), Path.Direction.CW)
+        fill.color = color
+        canvas.drawPath(outline, fill)
+        stroke.color = edge
+        stroke.strokeWidth = edgeWidth
+        canvas.drawPath(outline, stroke)
     }
 
     private fun drawItem(canvas: Canvas, place: Place) {
         val item = place.item
         val ink = inkOn(item.color)
-        fill.color = item.color
-        canvas.drawRoundRect(place.box, dp(RADIUS_DP), dp(RADIUS_DP), fill)
+        drawPiece(canvas, place, item.color, EDGE_COLOR, dp(EDGE_DP))
 
         canvas.save()
         canvas.clipRect(place.box)
@@ -379,11 +465,7 @@ class DayRenderer(
     }
 
     private fun drawTravel(canvas: Canvas, trip: Trip) {
-        fill.color = trip.travel.color
-        canvas.drawRoundRect(trip.box, dp(RADIUS_DP), dp(RADIUS_DP), fill)
-        stroke.color = 0x73000000
-        stroke.strokeWidth = max(1f, dp(0.75f))
-        canvas.drawRoundRect(trip.box, dp(RADIUS_DP), dp(RADIUS_DP), stroke)
+        drawPiece(canvas, trip, trip.travel.color, TRAVEL_EDGE_COLOR, max(1f, dp(TRAVEL_EDGE_DP)))
 
         canvas.save()
         canvas.clipRect(trip.box)
@@ -402,8 +484,7 @@ class DayRenderer(
     }
 
     private fun drawOverflow(canvas: Canvas, group: Overflow) {
-        fill.color = colors.overflow
-        canvas.drawRoundRect(group.box, dp(RADIUS_DP), dp(RADIUS_DP), fill)
+        drawPiece(canvas, group, colors.overflow, EDGE_COLOR, dp(EDGE_DP))
         text.typeface = bold
         text.textSize = sp(12f)
         text.color = colors.text
