@@ -15,7 +15,7 @@ use super::controls::with_info;
 use super::layout::{Breakpoint, Metrics};
 pub(super) use timeparagon_core::alarms::repeat_label;
 
-const SHORTCUTS_INFO: &str = "Global shortcuts. Each action can have several, and any of them triggers it. Combine Ctrl, Alt, Shift or Meta with a letter, number or named key (e.g. Space or F2).";
+const SHORTCUTS_INFO: &str = "Global shortcuts. Each action can have several, and any of them triggers it. Combine Ctrl, Alt, Shift or Super with a letter, number or named key (e.g. Space or F2).";
 const SYNC_URL_INFO: &str = "Leave blank to disable sync.";
 const NOTES_INFO: &str = "To see the same notes on mobile, sync this folder and choose its copy there. Colors and connections use database sync.";
 const DOCK_RESERVATION_INFO: &str =
@@ -740,7 +740,7 @@ fn shortcut_action<'a>(
 	}
 
 	let mut input =
-		crate::ui::controls::text_input("e.g. Meta+F", &editor.input).size(metrics.label());
+		crate::ui::controls::text_input("e.g. Super+F", &editor.input).size(metrics.label());
 	let mut add = crate::ui::controls::action_button(
 		text(if editor.busy { "Applying…" } else { "Add" }).size(metrics.label()),
 	);
@@ -805,9 +805,12 @@ fn shortcut_chip<'a>(
 	.style(crate::ui::controls::surface);
 
 	container(
-		row![text(shortcut).size(metrics.label()), remove]
-			.spacing(2)
-			.align_y(Center),
+		row![
+			text(display_shortcut(shortcut)).size(metrics.label()),
+			remove
+		]
+		.spacing(2)
+		.align_y(Center),
 	)
 	.padding(iced::Padding {
 		top: 1.0,
@@ -817,6 +820,20 @@ fn shortcut_chip<'a>(
 	})
 	.style(crate::ui::controls::tag)
 	.into()
+}
+
+fn display_shortcut(shortcut: &str) -> String {
+	shortcut
+		.split('+')
+		.map(|part| {
+			if part.trim().eq_ignore_ascii_case("meta") {
+				"Super"
+			} else {
+				part.trim()
+			}
+		})
+		.collect::<Vec<_>>()
+		.join("+")
 }
 
 fn calendar_order<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {

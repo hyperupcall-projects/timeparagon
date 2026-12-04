@@ -153,15 +153,15 @@ The shortcuts are owned by `timeparagon daemon`, a small process that does
 nothing but register the keys through KDE's KGlobalAccel and show, hide or
 reshape the panel and the dock. There are two actions:
 
-- **Toggle Visibility** (`Meta+F` by default) hides TimeParagon completely, as
+- **Toggle Visibility** (`Super+F` by default) hides TimeParagon completely, as
   the panel or as the dock. Pressed again, it brings back the same shape as it
   was: the panel keeps running while hidden, so its tab, open panes and width
   are all as you left them.
-- **Toggle Shape** (`Meta+Shift+U` by default) switches between the panel and
+- **Toggle Shape** (`Super+Shift+U` by default) switches between the panel and
   the dock. While TimeParagon is hidden it comes back in the other shape.
 
 Each action can have **several** shortcuts, and any of them triggers it. Open
-**Settings → Keyboard shortcuts**, type a combination such as `Meta+J` or
+**Settings → Keyboard shortcuts**, type a combination such as `Super+J` or
 `Ctrl+Alt+T` beside the action, and select **Add**; the **×** on a shortcut
 drops it. Changes take effect immediately and KDE remembers them across restarts.
 The actions also appear in KDE **System Settings → Shortcuts**. The daemon must
@@ -179,8 +179,8 @@ Its settings are this device's `panel.*` settings, kept in the database:
 | --- | --- | --- |
 | `panel.side` | `"left"` | Which edge to anchor the panel to: `"left"` or `"right"` |
 | `panel.width` | `200` | Panel width in logical pixels; set by resizing the panel. Height always fills the screen |
-| `panel.toggle_visibility` | `["Meta+F"]` | Global shortcuts, as `Modifier+Key`. Any number per action |
-| `panel.toggle_shape` | `["Meta+Shift+U"]` | |
+| `panel.toggle_visibility` | `["Super+F"]` | Global shortcuts, as `Modifier+Key`. Any number per action |
+| `panel.toggle_shape` | `["Super+Shift+U"]` | |
 | `panel.toggle_reservation` | `[]` | |
 
 The shortcuts are set in **Settings**, and are only defaults: once registered

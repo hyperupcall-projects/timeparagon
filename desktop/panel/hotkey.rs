@@ -310,7 +310,7 @@ fn parse_shortcut(spec: &str) -> Result<i32> {
 	let key = key.ok_or_else(|| anyhow!("shortcut '{spec}' does not contain a key"))?;
 	anyhow::ensure!(
 		modifiers != 0 || (0x0100_0030..=0x0100_003b).contains(&key),
-		"Use Ctrl, Alt, Shift or Meta with the key, or use F1–F12"
+		"Use Ctrl, Alt, Shift or Super with the key, or use F1–F12"
 	);
 	Ok(modifiers | key)
 }

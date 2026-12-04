@@ -28,7 +28,7 @@ owning application over D-Bus when the key is pressed. It is the same mechanism
 KWin, Plasma, and every KDE app use, and it works on Wayland.
 
 ```
-Meta+F ──► KWin (owns the keyboard; hosts the KGlobalAccel daemon)
+Super+F ──► KWin (owns the keyboard; hosts the KGlobalAccel daemon)
               │
               └── D-Bus signal `globalShortcutPressed` ──► this app
 ```
@@ -577,7 +577,7 @@ automatically, so typing goes to the launcher. The obvious worry is that a
 full-height keyboard-grabbing surface could trap the user. It does not: KWin's
 `GlobalShortcutFilter::keyboardKey` processes global shortcuts unless
 `isKeyboardShortcutsInhibited()` is set, and a layer surface does not set it. So
-**Meta+F always dismisses the panel** — you cannot get stuck.
+**Super+F always dismisses the panel** — you cannot get stuck.
 
 (Note: in KWin's layer-shell implementation `acceptsFocus` is a plain bool, so
 `Exclusive` and `OnDemand` behave identically there.)

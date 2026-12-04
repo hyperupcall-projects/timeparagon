@@ -433,14 +433,14 @@ fn a_bad_or_repeated_shortcut_is_refused_without_touching_the_desktop() {
 		assert!(!editor.busy, "{input:?} was sent to the desktop");
 		assert!(matches!(editor.result, Some(Err(_))), "{input:?}");
 	}
-	assert_eq!(state.config.panel.toggle_visibility, ["Meta+F"]);
+	assert_eq!(state.config.panel.toggle_visibility, ["Super+F"]);
 }
 
 #[test]
 fn an_action_keeps_every_shortcut_that_was_applied() {
 	let mut state = State::blank();
 	let action = panel::Action::ToggleVisibility;
-	let both = vec!["Meta+J".to_owned(), "Meta+F".to_owned()];
+	let both = vec!["Super+J".to_owned(), "Super+F".to_owned()];
 
 	let _ = update(
 		&mut state,
