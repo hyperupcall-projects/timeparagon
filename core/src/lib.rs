@@ -17,6 +17,7 @@ pub mod clock;
 pub mod config;
 pub mod database_migration;
 pub mod database_sync;
+pub mod footer;
 pub mod fsutil;
 pub mod habit_edit;
 pub mod habits;

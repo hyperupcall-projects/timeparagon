@@ -65,7 +65,7 @@ fn picture(item: Item, size: u32) -> Element {
 }
 
 /// The stroke as SVG path data.
-fn svg_path(shape: Shape) -> String {
+pub(crate) fn svg_path(shape: Shape) -> String {
 	let through = |points: &[(f32, f32)]| {
 		points
 			.iter()

@@ -1411,6 +1411,7 @@ mod tests {
 	#[test]
 	fn new_tasks_stay_in_the_sidebar_with_every_planning_window_open() {
 		use crate::app::{CalendarView, Sidebar};
+		use iced::widget::Id;
 
 		for (view, screen) in [
 			(CalendarView::Day, crate::app::Screen::Calendar),
@@ -1430,7 +1431,7 @@ mod tests {
 			state.editor_window = Some(iced::window::Id::unique());
 
 			let mut ui = simulator(&state, 400.0);
-			ui.click("Manual entry").unwrap();
+			ui.click(Id::new("panel-add-task")).unwrap();
 			let message = ui
 				.into_messages()
 				.find(|message| matches!(message, Message::Inbox(Action::NewTask)))
@@ -1440,18 +1441,16 @@ mod tests {
 			let mut main = simulator(&state, 400.0);
 			assert!(main.find("Manual entry").is_ok(), "{view:?}");
 			assert!(main.find("Cancel").is_ok(), "{view:?}");
-			for hidden in [
-				"Schedule",
-				"Day view",
-				"Settings",
-				"Multimedia entry",
-				"Reply to Sam",
-			] {
+			for hidden in ["Schedule", "Day view", "Settings", "Reply to Sam"] {
 				assert!(
 					main.find(hidden).is_err(),
 					"{hidden} must be replaced by the form"
 				);
 			}
+			assert!(
+				main.find(Id::new("panel-add-multimedia")).is_err(),
+				"the footer must be replaced by the form"
+			);
 			let mut editor = iced_test::Simulator::with_size(
 				iced_test::core::Settings::default(),
 				Size::new(900.0, 700.0),
@@ -1464,7 +1463,7 @@ mod tests {
 			let _ = crate::app::update(&mut state, Message::Inbox(Action::Cancel));
 			let mut main = simulator(&state, 400.0);
 			assert!(main.find("Schedule").is_ok());
-			assert!(main.find("Manual entry").is_ok());
+			assert!(main.find(Id::new("panel-add-task")).is_ok());
 		}
 	}
 

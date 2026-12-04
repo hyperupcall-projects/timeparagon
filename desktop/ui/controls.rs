@@ -1026,7 +1026,7 @@ pub fn footer_alert(t: &Theme, s: button::Status) -> button::Style {
 	style
 }
 
-/// Flat segment in the bottom bar (Multimedia / Manual entry). Same surface as
+/// Flat segment in the bottom bar (the two New buttons). Same surface as
 /// the Logs button; the label stays in the accent ink.
 pub fn footer_entry(t: &Theme, s: button::Status) -> button::Style {
 	let mut style = footer_neutral(t, s);

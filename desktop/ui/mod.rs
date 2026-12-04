@@ -55,6 +55,7 @@ use crate::app::{
 	CalendarMessage, CalendarView, NavigationMessage, Pane, PlanTab, ResizeEdge, SystemMessage,
 };
 use crate::app::{Message, Popup, Screen, State};
+use timeparagon_core::footer;
 
 use layout::Metrics;
 
@@ -1217,8 +1218,11 @@ fn below_nav<'a>(top: f32, left: f32, card: Element<'a, Message>) -> Element<'a,
 
 #[derive(Clone, Copy)]
 enum FooterIcon {
-	Logs { busy: bool },
-	Plus,
+	Logs {
+		busy: bool,
+	},
+	/// One of the New buttons' pictures, in the accent ink.
+	Entry(&'static [timeparagon_core::more_menu::Shape]),
 }
 
 impl iced::widget::canvas::Program<Message> for FooterIcon {
@@ -1232,7 +1236,7 @@ impl iced::widget::canvas::Program<Message> for FooterIcon {
 		bounds: iced::Rectangle,
 		_cursor: iced::mouse::Cursor,
 	) -> Vec<iced::widget::canvas::Geometry> {
-		use iced::widget::canvas::{self, Frame, LineCap, LineJoin, Path, Stroke};
+		use iced::widget::canvas::{self, Frame, LineCap, LineJoin, Stroke};
 		let mut frame = Frame::new(renderer, bounds.size());
 		let scale = bounds.width.min(bounds.height) / 24.0;
 		let palette = theme.extended_palette();
@@ -1254,17 +1258,17 @@ impl iced::widget::canvas::Program<Message> for FooterIcon {
 					frame.stroke(&more_menu::path(*shape, scale), stroke);
 				}
 			}
-			FooterIcon::Plus => {
+			FooterIcon::Entry(picture) => {
 				let stroke = Stroke {
 					style: canvas::Style::Solid(palette.primary.weak.text),
-					width: 2.3 * scale,
+					width: 2.0 * scale,
 					line_cap: LineCap::Round,
 					line_join: LineJoin::Round,
 					..Default::default()
 				};
-				let point = |x: f32, y: f32| iced::Point::new(x * scale, y * scale);
-				frame.stroke(&Path::line(point(12.0, 5.0), point(12.0, 19.0)), stroke);
-				frame.stroke(&Path::line(point(5.0, 12.0), point(19.0, 12.0)), stroke);
+				for shape in picture {
+					frame.stroke(&more_menu::path(*shape, scale), stroke);
+				}
 			}
 		}
 		vec![frame.into_geometry()]
@@ -1285,7 +1289,8 @@ fn footer_divider(theme: &iced::Theme) -> iced::widget::rule::Style {
 }
 
 /// The bottom action bar: background activity / Logs on the left, beside
-/// Multimedia entry and Manual entry.
+/// the two New buttons, a picture for multimedia entry and a hand for manual
+/// entry.
 fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Element<'a, Message> {
 	let compact = available_width < 320.0;
 	let font_size = if compact { 11.0 } else { 12.0 };
@@ -1293,10 +1298,12 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 	let gap = if compact { 3.0 } else { 5.0 };
 	let pad = if compact { [0, 4] } else { [0, 6] };
 
-	let entry_button = |id: &'static str, label: &'static str, tip: &'static str, action| {
+	let entry_button = |id: &'static str, picture, tip: &'static str, action| {
 		let content = row![
-			footer_icon(FooterIcon::Plus, icon_size),
-			text(label).size(font_size).wrapping(text::Wrapping::None),
+			footer_icon(FooterIcon::Entry(picture), icon_size),
+			text(footer::NEW_LABEL)
+				.size(font_size)
+				.wrapping(text::Wrapping::None),
 		]
 		.spacing(gap)
 		.align_y(Alignment::Center);
@@ -1327,18 +1334,18 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 
 	let buttons = row![
 		activity_button(state, font_size, icon_size, gap, pad),
-		iced::widget::rule::vertical(1).style(footer_divider),
+		Space::new().width(1),
 		entry_button(
 			"panel-add-multimedia",
-			"Multimedia entry",
-			"Add from voice, text, or picture",
+			footer::MULTIMEDIA,
+			footer::MULTIMEDIA_TIP,
 			crate::inbox::Action::NewMultimedia,
 		),
-		iced::widget::rule::vertical(1).style(footer_divider),
+		Space::new().width(1),
 		entry_button(
 			"panel-add-task",
-			"Manual entry",
-			"Create new item manually",
+			footer::MANUAL,
+			footer::MANUAL_TIP,
 			crate::inbox::Action::NewTask,
 		),
 	]
@@ -1346,11 +1353,19 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 	.width(Fill)
 	.height(Fill)
 	.align_y(Alignment::Center);
+	// The dividers lie over the buttons, in a row of the same widths. Drawn
+	// between them, one could vanish under the next button's fill when the
+	// thirds fall between pixels.
+	let segment = || Space::new().width(Fill).height(Fill);
+	let divider = || iced::widget::rule::vertical(1).style(footer_divider);
+	let dividers = row![segment(), divider(), segment(), divider(), segment()]
+		.width(Fill)
+		.height(Fill);
 
 	container(
 		column![
 			iced::widget::rule::horizontal(1).style(footer_divider),
-			buttons,
+			iced::widget::stack![buttons, dividers],
 		]
 		.spacing(0)
 		.width(Fill)
@@ -1363,8 +1378,8 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 }
 
 /// The foot of the panel's left side: what is happening in the background,
-/// or "Logs" when nothing is. It opens the log either way. A failure left
-/// unread tints the button until that press.
+/// or "Logs" when nothing is. It opens the log either way, as its tooltip
+/// says. A failure left unread tints the button until that press.
 fn activity_button<'a>(
 	state: &State,
 	font_size: f32,
@@ -1385,26 +1400,32 @@ fn activity_button<'a>(
 	let content = row![footer_icon(FooterIcon::Logs { busy }, icon_size), label]
 		.spacing(gap)
 		.align_y(Alignment::Center);
+	let button = button(
+		container(content)
+			.clip(true)
+			.width(Fill)
+			.height(Fill)
+			.center_x(Fill)
+			.center_y(Fill),
+	)
+	.width(Fill)
+	.height(Fill)
+	.padding(pad)
+	.style(move |theme: &iced::Theme, status| {
+		if unseen {
+			crate::ui::controls::footer_alert(theme, status)
+		} else {
+			crate::ui::controls::footer_neutral(theme, status)
+		}
+	})
+	.on_press(Message::Navigation(NavigationMessage::ActivityLogToggled));
 	container(
-		button(
-			container(content)
-				.clip(true)
-				.width(Fill)
-				.height(Fill)
-				.center_x(Fill)
-				.center_y(Fill),
+		tooltip(
+			button,
+			text(footer::LOGS_TIP).size(12),
+			tooltip::Position::Top,
 		)
-		.width(Fill)
-		.height(Fill)
-		.padding(pad)
-		.style(move |theme: &iced::Theme, status| {
-			if unseen {
-				crate::ui::controls::footer_alert(theme, status)
-			} else {
-				crate::ui::controls::footer_neutral(theme, status)
-			}
-		})
-		.on_press(Message::Navigation(NavigationMessage::ActivityLogToggled)),
+		.style(crate::ui::controls::surface),
 	)
 	.id("activity-status")
 	.width(Fill)

@@ -2926,7 +2926,7 @@ textarea {
 /* ------------------------------------------------------------- added sheets */
 
 /* The desktop's panel footer: what is happening in the background (or
-   Logs), beside Multimedia entry and Manual entry. */
+   Logs), beside the two New buttons for multimedia and manual entry. */
 .panel-footer {
     flex: none;
     display: flex;

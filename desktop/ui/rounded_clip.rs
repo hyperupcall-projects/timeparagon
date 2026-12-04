@@ -1,4 +1,5 @@
 //! Rounded clipping for window content. Iced containers only clip a rectangle.
+//! The content's overlays, such as tooltips and menus, stay inside it too.
 use iced::advanced::{
 	Clipboard, Layout, Shell, Widget, layout, overlay, renderer,
 	widget::{Operation, Tree},
@@ -155,13 +156,99 @@ impl<Message> Widget<Message, Theme, Renderer> for RoundedClip<'_, Message> {
 		viewport: &Rectangle,
 		translation: Vector,
 	) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
-		self.content.as_widget_mut().overlay(
-			&mut tree.children[0],
-			layout,
-			renderer,
-			viewport,
-			translation,
-		)
+		// The content's overlays are laid out as if the body were the whole
+		// window, then moved back into place.
+		let body = layout.bounds() + translation;
+		let origin = Vector::new(body.x, body.y);
+		self.content
+			.as_widget_mut()
+			.overlay(
+				&mut tree.children[0],
+				layout,
+				renderer,
+				viewport,
+				translation - origin,
+			)
+			.map(|inner| {
+				overlay::Element::new(Box::new(Inside {
+					inner,
+					origin,
+					size: body.size(),
+				}))
+			})
+	}
+}
+
+/// An overlay kept inside the body it was opened from. Tooltips and menus
+/// snap within the space they are given, which is otherwise the whole window,
+/// margin and border included, so one near the panel's edge would hang over
+/// the transparent margin.
+struct Inside<'a, Message> {
+	inner: overlay::Element<'a, Message, Theme, Renderer>,
+	origin: Vector,
+	size: Size,
+}
+
+impl<Message> overlay::Overlay<Message, Theme, Renderer> for Inside<'_, Message> {
+	fn layout(&mut self, renderer: &Renderer, bounds: Size) -> layout::Node {
+		let size = Size::new(
+			self.size.width.min(bounds.width - self.origin.x).max(0.0),
+			self.size.height.min(bounds.height - self.origin.y).max(0.0),
+		);
+		self.inner
+			.as_overlay_mut()
+			.layout(renderer, size)
+			.translate(self.origin)
+	}
+	fn draw(
+		&self,
+		renderer: &mut Renderer,
+		theme: &Theme,
+		style: &renderer::Style,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+	) {
+		self.inner
+			.as_overlay()
+			.draw(renderer, theme, style, layout, cursor);
+	}
+	fn operate(&mut self, layout: Layout<'_>, renderer: &Renderer, operation: &mut dyn Operation) {
+		self.inner
+			.as_overlay_mut()
+			.operate(layout, renderer, operation);
+	}
+	fn update(
+		&mut self,
+		event: &iced::Event,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+		renderer: &Renderer,
+		clipboard: &mut dyn Clipboard,
+		shell: &mut Shell<'_, Message>,
+	) {
+		self.inner
+			.as_overlay_mut()
+			.update(event, layout, cursor, renderer, clipboard, shell);
+	}
+	fn mouse_interaction(
+		&self,
+		layout: Layout<'_>,
+		cursor: mouse::Cursor,
+		renderer: &Renderer,
+	) -> mouse::Interaction {
+		self.inner
+			.as_overlay()
+			.mouse_interaction(layout, cursor, renderer)
+	}
+	fn overlay<'b>(
+		&'b mut self,
+		layout: Layout<'b>,
+		renderer: &Renderer,
+	) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+		self.inner.as_overlay_mut().overlay(layout, renderer)
+	}
+	fn index(&self) -> f32 {
+		self.inner.as_overlay().index()
 	}
 }
 
@@ -170,9 +257,28 @@ mod tests {
 	use super::*;
 	use iced::{
 		Color, Fill,
-		widget::{Space, container},
+		widget::{Space, button, container, row, text, tooltip},
 	};
 	use iced_test::{Simulator, core::Settings};
+
+	const RED: [u8; 4] = [255, 0, 0, 255];
+
+	/// The rendered pixels, at the simulator's scale of two per unit.
+	fn pixels<Message>(ui: &mut Simulator<'_, Message>) -> iced::advanced::graphics::image::Buffer {
+		let directory = tempfile::tempdir().unwrap();
+		ui.snapshot(&Theme::Light)
+			.unwrap()
+			.matches_image(directory.path().join("clip"))
+			.unwrap();
+		let path = std::fs::read_dir(directory.path())
+			.unwrap()
+			.next()
+			.unwrap()
+			.unwrap()
+			.path();
+		iced::advanced::graphics::image::load(&iced::advanced::image::Handle::from_path(path))
+			.unwrap()
+	}
 
 	#[test]
 	fn square_children_cannot_paint_into_rounded_corners() {
@@ -181,30 +287,51 @@ mod tests {
 				.style(|_| container::Style::default().background(Color::from_rgb(1.0, 0.0, 0.0)));
 			let element: Element<'_, ()> = rounded_clip(child, radius);
 			let mut ui = Simulator::with_size(Settings::default(), Size::new(64.0, 64.0), element);
-			let directory = tempfile::tempdir().unwrap();
-			ui.snapshot(&Theme::Light)
-				.unwrap()
-				.matches_image(directory.path().join("clip"))
-				.unwrap();
-			let path = std::fs::read_dir(directory.path())
-				.unwrap()
-				.next()
-				.unwrap()
-				.unwrap()
-				.path();
-			let image = iced::advanced::graphics::image::load(
-				&iced::advanced::image::Handle::from_path(path),
-			)
-			.unwrap();
-			let red = [255, 0, 0, 255];
-			assert_eq!(image.get_pixel(64, 64).0, red);
+			let image = pixels(&mut ui);
+			assert_eq!(image.get_pixel(64, 64).0, RED);
 			for (x, y) in [(0, 0), (127, 0), (0, 127), (127, 127)] {
 				if radius > 0.0 {
-					assert_ne!(image.get_pixel(x, y).0, red);
+					assert_ne!(image.get_pixel(x, y).0, RED);
 				} else {
-					assert_eq!(image.get_pixel(x, y).0, red);
+					assert_eq!(image.get_pixel(x, y).0, RED);
 				}
 			}
 		}
+	}
+
+	#[test]
+	fn a_tooltip_at_the_edge_stays_out_of_the_margin() {
+		// A body inset 40 from each side of a 300-wide window, with a small
+		// button at its right edge whose red tooltip is wider than the button.
+		let tip = container(text("A tooltip far wider than its button"))
+			.style(|_| container::Style::default().background(Color::from_rgb(1.0, 0.0, 0.0)));
+		let body = row![
+			Space::new().width(Fill),
+			tooltip(button(text("B")).width(20), tip, tooltip::Position::Top),
+		]
+		.height(Fill)
+		.align_y(iced::Bottom);
+		let element: Element<'_, ()> = container(rounded_clip(body, 8.0))
+			.padding(40)
+			.width(Fill)
+			.height(Fill)
+			.into();
+		let mut ui = Simulator::with_size(Settings::default(), Size::new(300.0, 160.0), element);
+		let button = ui.find("B").unwrap().bounds().center();
+		ui.point_at(button);
+		let _ = ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+			position: button,
+		})]);
+
+		let image = pixels(&mut ui);
+		let red_columns: Vec<u32> = (0..image.width())
+			.filter(|&x| (0..image.height()).any(|y| image.get_pixel(x, y).0 == RED))
+			.collect();
+		assert!(!red_columns.is_empty(), "the tooltip opened");
+		// 40 and 260 units, at two pixels each.
+		assert!(
+			red_columns.iter().all(|&x| (80..520).contains(&x)),
+			"{red_columns:?}"
+		);
 	}
 }

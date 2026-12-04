@@ -2,6 +2,8 @@
 use super::authentication::CalendarUnavailable;
 use super::calendar_state::{CalendarEffects, DayData, use_day_data};
 use super::*;
+use timeparagon_core::footer;
+use timeparagon_core::more_menu::Shape;
 
 #[component]
 pub(super) fn Workspace() -> Element {
@@ -476,8 +478,9 @@ fn activity_class(busy: bool, attention: bool, unseen_error: bool) -> &'static s
 
 /// The foot of every page, as on the desktop: what is happening in the
 /// background, or Logs when nothing is, which opens the log either way, and
-/// the button that creates something new. Choosing a time or an alarm's
-/// minute brings a bar of its own, which takes the footer's place.
+/// the two New buttons, a picture for multimedia entry and a hand for manual
+/// entry. Choosing a time or an alarm's minute brings a bar of its own, which
+/// takes the footer's place.
 #[component]
 pub(super) fn PanelFooter() -> Element {
 	let SyncState {
@@ -530,46 +533,51 @@ pub(super) fn PanelFooter() -> Element {
 		footer { id: "panel-footer", class: "panel-footer",
 			button {
 				class: "{activity_class(busy, attention, unseen_error)}",
-				aria_label: "{label}. Open the log",
+				title: footer::LOGS_TIP,
+				aria_label: "{label}. {footer::LOGS_TIP}",
 				onclick: move |_| show_log.set(true),
 				{logs_icon()}
 				span { "{label}" }
 			}
 			button {
 				class: "panel-add",
-				title: "Add from voice, text, or picture",
-				aria_label: "Multimedia entry",
+				title: footer::MULTIMEDIA_TIP,
+				aria_label: "New multimedia entry",
 				disabled: !can_create,
 				onclick: move |_| {
 					media_capture.set(crate::ai_input::Capture::Voice);
 					media_create.set(true);
 				},
-				{plus_icon()}
-				span { "Multimedia entry" }
+				{footer_picture(footer::MULTIMEDIA)}
+				span { {footer::NEW_LABEL} }
 			}
 			button {
 				class: "panel-add",
-				title: "Create new item manually",
-				aria_label: "Manual entry",
+				title: footer::MANUAL_TIP,
+				aria_label: "New manual entry",
 				disabled: !can_create,
 				onclick: move |_| {
 					manual_capture.set(crate::ai_input::Capture::Manual);
 					manual_create.set(true);
 				},
-				{plus_icon()}
-				span { "Manual entry" }
+				{footer_picture(footer::MANUAL)}
+				span { {footer::NEW_LABEL} }
 			}
 		}
 	}
 }
 
-fn plus_icon() -> Element {
+/// One of the New buttons' pictures, drawn in the button's own ink.
+fn footer_picture(picture: &'static [Shape]) -> Element {
 	rsx! {
 		svg {
 			class: "panel-footer-icon", width: "13", height: "13", view_box: "0 0 24 24",
-			fill: "none", stroke: "currentColor", stroke_width: "2.4", stroke_linecap: "round",
+			fill: "none", stroke: "currentColor", stroke_width: "2",
+			stroke_linecap: "round", stroke_linejoin: "round",
 			"aria-hidden": "true", "focusable": "false",
-			path { d: "M12 5v14M5 12h14" }
+			for shape in picture {
+				path { d: crate::more::svg_path(*shape) }
+			}
 		}
 	}
 }
