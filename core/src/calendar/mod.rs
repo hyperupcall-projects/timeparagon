@@ -2083,6 +2083,68 @@ impl Store {
 			.collect()
 	}
 
+	/// The timed items of `day` that trips go between, in
+	/// [`crate::places::stop_order`]: the events the grid draws, and the tasks
+	/// and habits planned in its time blocks, which it draws inside them
+	/// rather than on their own.
+	pub fn travel_stops_on<'a>(
+		&'a self,
+		day: NaiveDate,
+		settings: &'a CalendarSettings,
+	) -> Vec<&'a Event> {
+		self.with_planned(vec![self.timed_events_on(day, settings)], settings)
+			.pop()
+			.unwrap_or_default()
+	}
+
+	/// [`Store::travel_stops_on`] for each of `days`, in the same order.
+	pub fn travel_stops_on_days<'a>(
+		&'a self,
+		days: &[NaiveDate],
+		settings: &'a CalendarSettings,
+	) -> Vec<Vec<&'a Event>> {
+		self.with_planned(self.timed_events_on_days(days, settings), settings)
+	}
+
+	/// Adds to each day's grid events the timed tasks planned in the time
+	/// blocks among them, and puts each day in stop order.
+	fn with_planned<'a>(
+		&'a self,
+		mut days: Vec<Vec<&'a Event>>,
+		settings: &CalendarSettings,
+	) -> Vec<Vec<&'a Event>> {
+		let blocks: Vec<&Event> = days
+			.iter()
+			.flatten()
+			.copied()
+			.filter(|event| crate::timeblocking::is_block(event, settings))
+			.collect();
+		if !blocks.is_empty() {
+			// Indexed once, so a range of days looks each task up once.
+			let index =
+				crate::timeblocking::membership::BlockIndex::new(blocks, settings.day_start_hour());
+			for task in self
+				.events
+				.iter()
+				.filter(|event| !event.all_day && crate::timeblocking::names_block(event))
+			{
+				let Some(block) = index.block_of(task) else {
+					continue;
+				};
+				for stops in &mut days {
+					let has = |event: &Event| stops.iter().any(|stop| std::ptr::eq(*stop, event));
+					if has(block) && !has(task) {
+						stops.push(task);
+					}
+				}
+			}
+		}
+		for stops in &mut days {
+			stops.sort_by_cached_key(|event| crate::places::stop_order(event));
+		}
+		days
+	}
+
 	/// Every day whose events are in hand: the day in view and the days
 	/// visited before it, oldest first.
 	pub fn loaded_days(&self) -> Vec<NaiveDate> {

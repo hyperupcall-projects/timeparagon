@@ -1727,6 +1727,98 @@ fn the_trips_of_a_day_become_boxes_on_the_events_they_lead_to() {
 	assert_ne!(travel_key(&found), travel_key(&[]));
 }
 
+/// A task or habit planned in a time block has no block of its own on the
+/// grid, so the trip to it is drawn on its time block, ending where the task
+/// starts in it.
+#[test]
+fn a_trip_to_a_task_in_a_time_block_ends_where_the_task_starts_in_the_block() {
+	let mut state = State::blank();
+	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
+	state.config.calendar.app_calendar = Some("app".into());
+	let travel = &mut state.config.travel;
+	let home = travel.add_place("Home", "1 Elm St", "g-home", 0.0, 0.0);
+	let gym = travel.add_place("Gym", "2 Oak St", "g-gym", 0.0, 1.0);
+	travel.home = Some(home);
+
+	let day = state.calendar.day;
+	let template = state.calendar.event("lunch").unwrap().clone();
+	let item = |id: &str, minute: u32, minutes: i64| {
+		let start = calendar::at_clock(day, 17, minute);
+		calendar::Event {
+			id: id.into(),
+			calendar_id: "app".into(),
+			title: id.into(),
+			start,
+			end: start + chrono::Duration::minutes(minutes),
+			details: Default::default(),
+			..template.clone()
+		}
+	};
+	// Posting a letter first, with no place, then a run from the gym.
+	for (id, minute, place) in [("post", 0, None), ("run", 30, Some(gym))] {
+		let mut task = item(id, minute, 30);
+		task.details.task_data = Some(crate::task_db::TaskData {
+			id: minute.into(),
+			metadata: crate::timeblocking::Metadata {
+				block: Some("app/errands".into()),
+				minutes: 30,
+				order: minute.into(),
+				location: place,
+				habit_id: place.map(|_| "run".to_owned()),
+				..Default::default()
+			},
+		});
+		state.calendar.events.push(task);
+	}
+	state.calendar.events.push(item("errands", 0, 60));
+
+	let errands = Block {
+		id: "errands".into(),
+		title: "errands".into(),
+		when: String::new(),
+		start_min: 17 * 60,
+		end_min: 18 * 60,
+		column: 1,
+		columns: 2,
+		column_span: 1,
+		color: Color::WHITE,
+		editable: true,
+		pending: false,
+		tasks: vec![
+			("post".into(), "post".into(), 30),
+			("run".into(), "run".into(), 30),
+		],
+		time_block: true,
+		habit: None,
+		completion: None,
+		sleep_timer: None,
+		note: false,
+		location: false,
+		joined: layout::Joined::default(),
+	};
+
+	let found = travel_boxes(&state, &[errands], day);
+
+	assert_eq!(found.len(), 1, "{found:?}");
+	assert_eq!(
+		found[0].leg,
+		crate::travel::Leg {
+			from: home,
+			to: gym
+		}
+	);
+	assert_eq!(
+		(
+			found[0].anchor_min,
+			found[0].column,
+			found[0].columns,
+			found[0].below
+		),
+		(17 * 60 + 30, 1, 2, false)
+	);
+	assert_eq!(found[0].between.1, "run");
+}
+
 #[test]
 fn a_click_in_alarm_mode_sets_the_alarm_at_the_minute_under_the_pointer() {
 	let tomorrow = today().succ_opt().unwrap();

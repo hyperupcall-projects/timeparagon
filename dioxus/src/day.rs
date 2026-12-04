@@ -1064,17 +1064,27 @@ pub fn capacity_label(minutes: i64) -> String {
 	duration_label(minutes)
 }
 
-/// The day's timed events in the order the desktop walks them, so both find
-/// the same trips.
-fn timed_in_order(model: &DayModel) -> Vec<&TimedEvent> {
-	let mut timed: Vec<&TimedEvent> = model.timed.iter().collect();
-	timed.sort_by_key(|timed| (timed.event.start, timed.event.end));
-	timed
+/// The day's stops in the order the desktop walks them, so both find the
+/// same trips: its timed events, and the timed tasks and habits planned in
+/// its time blocks. Each comes with the event on the grid that draws it,
+/// which for a task in a block is the block.
+fn stops_in_order(model: &DayModel) -> Vec<(&Event, &TimedEvent)> {
+	let mut stops: Vec<(&Event, &TimedEvent)> = Vec::new();
+	for timed in &model.timed {
+		stops.push((&timed.event, timed));
+		for task in timed.tasks.iter().filter(|task| !task.event.all_day) {
+			if !stops.iter().any(|(stop, _)| stop.id == task.event.id) {
+				stops.push((&task.event, timed));
+			}
+		}
+	}
+	stops.sort_by_cached_key(|(event, _)| places::stop_order(event));
+	stops
 }
 
 /// The trips a day's grid makes.
 pub fn day_hops(model: &DayModel, travel: &PlaceSettings) -> Vec<places::Hop> {
-	travel.day_hops(timed_in_order(model).into_iter().map(|timed| &timed.event))
+	travel.day_hops(stops_in_order(model).into_iter().map(|(event, _)| event))
 }
 
 /// The trips on the grid, with the times already worked out and synced.
@@ -1083,11 +1093,19 @@ pub fn travel_boxes(model: &DayModel, travel: &PlaceSettings) -> Vec<TravelBox> 
 	if !travel.show {
 		return Vec::new();
 	}
-	let timed = timed_in_order(model);
+	let stops = stops_in_order(model);
+	let offset = model.hour_start as i32 * 60;
 	day_hops(model, travel)
 		.into_iter()
 		.filter_map(|hop| {
-			let timed = timed.iter().find(|timed| timed.event.id == hop.before)?;
+			let (event, timed) = stops.iter().find(|(event, _)| event.id == hop.before)?;
+			// A trip to a task in a block ends where the task starts in it.
+			let anchor_min = if timed.event.id == event.id {
+				timed.start_min
+			} else {
+				minutes_into_day(event.start, model.day, offset)
+					.clamp(timed.start_min, timed.end_min)
+			};
 			let mode = travel.mode_for(hop.leg.from, hop.leg.to);
 			let route = travel.route(hop.leg);
 			Some(TravelBox {
@@ -1097,7 +1115,7 @@ pub fn travel_boxes(model: &DayModel, travel: &PlaceSettings) -> Vec<TravelBox> 
 					None => format!("{mode} · no time yet"),
 				},
 				minutes: route.map_or(0, |route| route.seconds.div_ceil(60)),
-				anchor_min: timed.start_min,
+				anchor_min,
 				column: timed.column,
 				columns: timed.columns,
 				column_span: timed.column_span,
@@ -2805,6 +2823,49 @@ mod tests {
 		assert_eq!(boxes[1].event_id, "gym");
 		assert_eq!(boxes[1].label, "Bike · no time yet");
 		assert_eq!(boxes[1].minutes, 0);
+	}
+
+	/// Tasks and habits planned in a time block are drawn inside it, not on
+	/// their own, but are reached like any event: the trip to each hangs on
+	/// the block, ending where the task starts in it.
+	#[test]
+	fn a_trip_to_a_task_or_habit_in_a_block_ends_where_it_starts_in_the_block() {
+		let planned = |id: &str, minute: u32, order: i64, place: u64| {
+			let start = at(9, minute);
+			let mut task = event(id, "blocks", id, start, start + Duration::minutes(30));
+			task.details.task_data = Some(TaskData {
+				id: order,
+				metadata: Metadata {
+					block: Some("blocks/b1".into()),
+					minutes: 30,
+					order,
+					location: Some(place),
+					..Metadata::default()
+				},
+			});
+			task
+		};
+		let mut habit = planned("run", 30, 2, 3);
+		habit.details.task_data.as_mut().unwrap().metadata.habit_id = Some("run".into());
+		let snapshot = snapshot(vec![
+			event("b1", "blocks", "Errands", at(9, 0), at(11, 0)),
+			planned("lecture", 0, 1, 2),
+			habit,
+		]);
+		let model = build_model(&snapshot, &settings());
+		let drawn: Vec<&str> = model.timed.iter().map(|t| t.event.id.as_str()).collect();
+		assert_eq!(drawn, ["b1"]);
+
+		let boxes = travel_boxes(&model, &travel_settings());
+		let trips: Vec<(&str, i32, bool)> = boxes
+			.iter()
+			.map(|trip| (trip.event_id.as_str(), trip.anchor_min, trip.time_block))
+			.collect();
+		assert_eq!(
+			trips,
+			[("lecture", 9 * 60, true), ("run", 9 * 60 + 30, true)]
+		);
+		assert_eq!(boxes[0].label, "20 min bike ride");
 	}
 
 	#[test]

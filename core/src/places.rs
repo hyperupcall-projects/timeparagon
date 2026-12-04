@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -204,6 +205,19 @@ pub fn hops(places: &[Place], home: Option<u64>, stops: &[Stop]) -> Vec<Hop> {
 	found
 }
 
+/// The order a day's stops are reached in: by start, then a time block before
+/// the tasks and habits planned in it, then by end.
+///
+/// Every list of stops is sorted by this, so the day view, the phone and the
+/// reminders all find the same trips.
+pub fn stop_order(event: &Event) -> (DateTime<Local>, bool, DateTime<Local>) {
+	(
+		event.start,
+		crate::timeblocking::names_block(event),
+		event.end,
+	)
+}
+
 /// The different trips among `hops`, in the order they are first made.
 pub fn unique_legs(hops: impl IntoIterator<Item = Hop>) -> Vec<Leg> {
 	let mut legs: Vec<Leg> = Vec::new();
@@ -345,7 +359,7 @@ impl PlaceSettings {
 		}
 	}
 
-	/// The trips a day needs, given its timed events in the order they happen.
+	/// The trips a day needs, given its stops in [`stop_order`].
 	pub fn day_hops<'a>(&self, events: impl IntoIterator<Item = &'a Event>) -> Vec<Hop> {
 		let stops: Vec<Stop> = events
 			.into_iter()

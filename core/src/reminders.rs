@@ -586,7 +586,7 @@ fn trips(timed: &[&Event], travel: &PlaceSettings) -> Vec<Trip> {
 
 	let mut found = Vec::new();
 	for events in days.values_mut() {
-		events.sort_by_key(|event| (event.start, event.end));
+		events.sort_by_cached_key(|event| places::stop_order(event));
 		let stops: Vec<places::Stop> = events
 			.iter()
 			.map(|event| places::Stop {

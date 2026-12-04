@@ -166,11 +166,25 @@ use timeparagon_core::theme::{
 pub(super) use timeparagon_core::theme::{TRAVEL_LABEL_HEIGHT, TRAVEL_MIN_HEIGHT};
 
 /// The gray boxes for the day's trips, found from the blocks already laid out.
+///
+/// A trip to a task or habit planned in a time block is drawn on that block,
+/// ending at the minute the task starts.
 pub(super) fn travel_boxes(state: &State, blocks: &[Block], day: NaiveDate) -> Vec<TravelBox> {
+	let offset = state.config.calendar.day_end_minutes();
 	crate::travel::day_hops(state, day)
 		.into_iter()
 		.filter_map(|hop| {
-			let block = blocks.iter().find(|block| block.id == hop.before)?;
+			let (block, anchor_min) = match blocks.iter().find(|block| block.id == hop.before) {
+				Some(block) => (block, block.start_min),
+				None => {
+					let block = blocks.iter().find(|block| {
+						block.time_block && block.tasks.iter().any(|task| task.0 == hop.before)
+					})?;
+					let task = state.calendar.event(&hop.before)?;
+					let start = minutes_into_day(task.start, day, offset);
+					(block, start.clamp(block.start_min, block.end_min))
+				}
+			};
 			let minutes = match crate::travel::summary(state, hop.leg) {
 				crate::travel::Summary::Ready(route) => route.seconds.div_ceil(60),
 				_ => 0,
@@ -180,7 +194,7 @@ pub(super) fn travel_boxes(state: &State, blocks: &[Block], day: NaiveDate) -> V
 				leg: hop.leg,
 				label: crate::travel::short_label(state, hop.leg),
 				between: (hop.from_title, hop.to_title),
-				anchor_min: block.start_min,
+				anchor_min,
 				below: false,
 				minutes,
 				column: block.column,

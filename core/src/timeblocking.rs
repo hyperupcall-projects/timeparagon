@@ -196,6 +196,15 @@ pub fn is_block(event: &Event, settings: &CalendarSettings) -> bool {
 		&& settings.app_calendar.as_deref() == Some(&event.calendar_id)
 }
 
+/// Whether a task names a time block to be in, read without copying its
+/// metadata, for checks that run over every task. The block need not be
+/// loaded; [`block_of`] says which one it is.
+pub fn names_block(event: &Event) -> bool {
+	event.is_task()
+		&& metadata_ref(event)
+			.is_some_and(|metadata| metadata.block.is_some() || metadata.block_series.is_some())
+}
+
 /// A task that still needs a time: unscheduled, or waiting on a schedule write.
 pub fn in_backlog(event: &Event) -> bool {
 	event.is_task() && !event.completed && event.task_ref().is_some() && !is_assigned(event)

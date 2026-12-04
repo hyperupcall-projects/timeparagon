@@ -5,9 +5,9 @@
 //! address whatever they are renamed to. A task points at a place by id; a
 //! calendar event is matched to a place by its location text.
 //!
-//! Every event with a place is a trip's destination. The trip starts at the
-//! place of the nearest earlier event that has one, or at Home when there is
-//! none. How long a trip takes comes from the Mapbox Directions API, and is
+//! Every event, task or habit with a place is a trip's destination, including
+//! the tasks and habits planned in a time block. The trip starts at the place
+//! of the nearest earlier one that has one, or at Home when there is none. How long a trip takes comes from the Mapbox Directions API, and is
 //! kept in the config (`travel.routes`) so that it is only asked for once, by
 //! any device.
 
@@ -561,7 +561,7 @@ pub fn reconcile(state: &mut State) -> Task<Message> {
 			let days = state.calendar_dates();
 			for events in state
 				.calendar
-				.timed_events_on_days(&days, &state.config.calendar)
+				.travel_stops_on_days(&days, &state.config.calendar)
 			{
 				legs.extend(hops_of(state, events).into_iter().map(|hop| hop.leg));
 			}
@@ -692,16 +692,16 @@ pub fn hops(travel: &TravelSettings, stops: &[Stop]) -> Vec<Hop> {
 	timeparagon_core::places::hops(&travel.places, travel.home, stops)
 }
 
-/// The trips of one day, from the events the grid draws for it.
+/// The trips of one day, between the events the grid draws for it and the
+/// tasks and habits it draws inside their time blocks.
 pub fn day_hops(state: &State, day: NaiveDate) -> Vec<Hop> {
 	hops_of(
 		state,
-		state.calendar.timed_events_on(day, &state.config.calendar),
+		state.calendar.travel_stops_on(day, &state.config.calendar),
 	)
 }
 
-/// The trips between a day's timed events, given in the order the grid
-/// draws them.
+/// The trips between a day's stops, given in stop order.
 fn hops_of(state: &State, events: Vec<&Event>) -> Vec<Hop> {
 	let stops: Vec<Stop> = events
 		.into_iter()
@@ -1066,6 +1066,111 @@ mod tests {
 		let _ = update(&mut state, Action::EventLocationSaved(Ok(())));
 
 		assert_ne!(state.task_operations.revision, before);
+	}
+
+	/// A day of Standup at the Office, then an Errands time block at the
+	/// Office from 17:00 with a task at the Gym and then a habit at the Cafe
+	/// planned in it, which the grid draws inside the block.
+	fn day_with_a_planned_block() -> (State, [u64; 3]) {
+		let mut state = State::blank();
+		state.calendar = crate::calendar::Store::with_snapshot(crate::calendar::sample_snapshot());
+		state.config.calendar.app_calendar = Some("app".into());
+		let travel = &mut state.config.travel;
+		let office = travel.add_place("Office", "500 Market St, Springfield", "m-o", 1.0, 1.0);
+		let gym = travel.add_place("Gym", "66 Mint St, Springfield", "m-g", 2.0, 2.0);
+		let cafe = travel.add_place("Cafe", "1 Pine St, Springfield", "m-c", 3.0, 3.0);
+		for event in &mut state.calendar.events {
+			event.details.location = String::new();
+		}
+		state.calendar.set_location("standup", "Office");
+
+		let day = state.calendar.day;
+		let template = state.calendar.event("lunch").unwrap().clone();
+		let item = |id: &str, hour, minute, minutes| {
+			let start = crate::calendar::at_clock(day, hour, minute);
+			crate::calendar::Event {
+				id: id.into(),
+				calendar_id: "app".into(),
+				title: id.into(),
+				start,
+				end: start + chrono::Duration::minutes(minutes),
+				details: Default::default(),
+				..template.clone()
+			}
+		};
+		let planned = |id: &str, minute, place, habit: Option<&str>| {
+			let mut task = item(id, 17, minute, 30);
+			task.details.task_data = Some(crate::task_db::TaskData {
+				id: minute.into(),
+				metadata: tb::Metadata {
+					block: Some("app/errands".into()),
+					minutes: 30,
+					order: minute.into(),
+					location: Some(place),
+					habit_id: habit.map(str::to_owned),
+					..Default::default()
+				},
+			});
+			task
+		};
+		let mut errands = item("errands", 17, 0, 60);
+		errands.details.location = "Office".into();
+		state.calendar.events.extend([
+			planned("post", 0, gym, None),
+			planned("run", 30, cafe, Some("run")),
+			errands,
+		]);
+		(state, [office, gym, cafe])
+	}
+
+	/// The grid draws what is planned in a time block inside it rather than
+	/// on its own, but a task or habit there is reached like any event, with
+	/// the block reached before what is planned in it.
+	#[test]
+	fn tasks_and_habits_planned_in_a_time_block_are_reached_like_events() {
+		let (state, [office, gym, cafe]) = day_with_a_planned_block();
+		let day = state.calendar.day;
+		let drawn: Vec<&str> = state
+			.calendar
+			.timed_events_on(day, &state.config.calendar)
+			.iter()
+			.map(|event| event.id.as_str())
+			.collect();
+		assert!(!drawn.contains(&"post") && !drawn.contains(&"run"));
+
+		// The block is at the Office already, so the walk from the standup is
+		// only to the gym and then to the cafe.
+		assert_eq!(
+			trips(&state),
+			[
+				(
+					Leg {
+						from: office,
+						to: gym
+					},
+					"post".to_owned()
+				),
+				(
+					Leg {
+						from: gym,
+						to: cafe
+					},
+					"run".to_owned()
+				),
+			]
+		);
+
+		// The week and month views find the same stops.
+		let ids = |events: Vec<&Event>| -> Vec<String> {
+			events.into_iter().map(|event| event.id.clone()).collect()
+		};
+		assert_eq!(
+			ids(state
+				.calendar
+				.travel_stops_on_days(&[day], &state.config.calendar)
+				.remove(0)),
+			ids(state.calendar.travel_stops_on(day, &state.config.calendar))
+		);
 	}
 
 	#[test]
