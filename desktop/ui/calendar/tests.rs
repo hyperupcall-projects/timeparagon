@@ -1517,6 +1517,7 @@ fn canvas_with_one_block() -> DayCanvas {
 		selection: None,
 		planned_block: None,
 		external_drag: false,
+		cancel_token: 0,
 		drop_preview: None,
 		drop_block: None,
 	}
@@ -2296,6 +2297,26 @@ fn resizing_the_top_keeps_the_end_and_the_bottom_keeps_the_start() {
 }
 
 #[test]
+fn a_cancelled_drag_is_dropped_before_its_release() {
+	let state = DrawState::default();
+	state.set_drag(Some(Drag {
+		id: "standup".into(),
+		mode: DragMode::Move,
+		origin_y: 0.0,
+		start_min: 9 * 60,
+		end_min: 9 * 60 + 30,
+		preview_start: 9 * 60 + 30,
+		preview_end: 10 * 60,
+	}));
+
+	// The next token drops the preview, and only reports a drag the first
+	// time; later events cannot still move the block.
+	assert!(state.cancel_drag(1));
+	assert!(state.drag().is_none());
+	assert!(!state.cancel_drag(1));
+}
+
+#[test]
 fn dragging_across_a_day_boundary_preserves_the_full_task_or_block_interval() {
 	for hour in [0, 3] {
 		for task in [false, true] {
@@ -2341,6 +2362,13 @@ fn dragging_across_a_day_boundary_preserves_the_full_task_or_block_interval() {
 					iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
 				]);
 				let messages: Vec<_> = ui.into_messages().collect();
+				assert!(
+					messages.iter().any(|m| matches!(
+						m,
+						Message::Calendar(CalendarMessage::CalendarDragStarted)
+					)),
+					"a moving drag is announced to the app: {messages:?}"
+				);
 				assert!(
 					messages.iter().any(|m| matches!(m,
 						Message::Event(EventMessage::EventTimeChanged { start, end, .. })

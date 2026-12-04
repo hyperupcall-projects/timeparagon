@@ -241,6 +241,9 @@ pub(super) struct DayCanvas {
 	/// Keep the block being planned outlined when the pointer moves to its panel.
 	pub(super) planned_block: Option<String>,
 	pub(super) external_drag: bool,
+	/// The app's token for a cancelled drag. A later token means Escape put
+	/// the dragged block back, so its preview is dropped.
+	pub(super) cancel_token: u64,
 	/// The task in the air as it would be placed on this day if let go now.
 	pub(super) drop_preview: Option<Block>,
 	/// The time block the task in the air would join if let go now.
@@ -342,6 +345,11 @@ pub(super) struct DrawState {
 	pub(super) create: std::cell::RefCell<Option<CreateDrag>>,
 	/// The move or resize of the adjustable draft block in progress, if any.
 	pub(super) draft_drag: std::cell::RefCell<Option<DraftDrag>>,
+	/// The last cancellation token this canvas acted on.
+	pub(super) cancel_token: std::cell::Cell<u64>,
+	/// Whether the pointer has moved since the block was picked up, so the
+	/// app knows a real drag is under way rather than a click.
+	pub(super) drag_announced: std::cell::Cell<bool>,
 }
 
 impl DrawState {
@@ -353,6 +361,13 @@ impl DrawState {
 	/// Replaces the drag in progress, or clears it with `None`.
 	pub(super) fn set_drag(&self, drag: Option<Drag>) {
 		*self.drag.borrow_mut() = drag;
+	}
+
+	/// Starts a drag that has not moved yet, as a press that may still become
+	/// a click.
+	pub(super) fn set_drag_start(&self, drag: Drag) {
+		self.drag_announced.set(false);
+		self.set_drag(Some(drag));
 	}
 
 	/// A copy of the new-event drag in progress, if there is one.
@@ -374,6 +389,18 @@ impl DrawState {
 	pub(super) fn set_draft_drag(&self, drag: Option<DraftDrag>) {
 		*self.draft_drag.borrow_mut() = drag;
 	}
+
+	/// Drops a block drag when the app says Escape cancelled it. Returns
+	/// whether this canvas had a drag to put back.
+	pub(super) fn cancel_drag(&self, token: u64) -> bool {
+		if self.cancel_token.get() == token {
+			return false;
+		}
+		self.cancel_token.set(token);
+		let had_drag = self.drag().is_some();
+		self.set_drag(None);
+		had_drag
+	}
 }
 
 impl Default for DrawState {
@@ -386,6 +413,8 @@ impl Default for DrawState {
 			drag: std::cell::RefCell::new(None),
 			create: std::cell::RefCell::new(None),
 			draft_drag: std::cell::RefCell::new(None),
+			cancel_token: std::cell::Cell::new(0),
+			drag_announced: std::cell::Cell::new(false),
 		}
 	}
 }
@@ -400,6 +429,11 @@ impl canvas::Program<Message> for DayCanvas {
 		bounds: Rectangle,
 		cursor: mouse::Cursor,
 	) -> Option<canvas::Action<Message>> {
+		// Escape drops the drag before any later pointer event is read, so
+		// letting go after cancelling cannot still move the block.
+		if state.cancel_drag(self.cancel_token) {
+			return Some(canvas::Action::request_redraw().and_capture());
+		}
 		// Alarm mode takes the pointer for itself: the grid is not a place to
 		// drag events or draw new ones until the mode is left. Zooming still
 		// works, so the time can be picked more finely.
@@ -487,14 +521,29 @@ impl canvas::Program<Message> for DayCanvas {
 				// A drag owns the pointer until it is released, so the hover
 				// highlight stays out of the way while the block follows it.
 				if let Some(drag) = state.drag() {
+					// A press that has not moved yet may still be a click, so
+					// the app is only told about a drag once the pointer moves.
+					let announce = !state.drag_announced.replace(true);
+					let mut moved = false;
 					if let Some(point) = cursor.position_in(bounds) {
-						let moved = self.preview(&drag, point.y);
-						if moved.preview_start != drag.preview_start
-							|| moved.preview_end != drag.preview_end
+						let preview = self.preview(&drag, point.y);
+						if preview.preview_start != drag.preview_start
+							|| preview.preview_end != drag.preview_end
 						{
-							state.set_drag(Some(moved));
-							return Some(canvas::Action::request_redraw().and_capture());
+							state.set_drag(Some(preview));
+							moved = true;
 						}
+					}
+					if announce {
+						return Some(
+							canvas::Action::publish(Message::Calendar(
+								CalendarMessage::CalendarDragStarted,
+							))
+							.and_capture(),
+						);
+					}
+					if moved {
+						return Some(canvas::Action::request_redraw().and_capture());
 					}
 					return Some(canvas::Action::capture());
 				}
@@ -630,7 +679,7 @@ impl canvas::Program<Message> for DayCanvas {
 					&& self.draggable(index)
 				{
 					let block = self.blocks.get(index)?;
-					state.set_drag(Some(Drag {
+					state.set_drag_start(Drag {
 						id: block.id.clone(),
 						mode,
 						origin_y: point.y,
@@ -638,7 +687,7 @@ impl canvas::Program<Message> for DayCanvas {
 						end_min: block.end_min,
 						preview_start: block.start_min,
 						preview_end: block.end_min,
-					}));
+					});
 					return Some(canvas::Action::request_redraw().and_capture());
 				}
 
@@ -831,6 +880,9 @@ impl canvas::Program<Message> for DayCanvas {
 		bounds: Rectangle,
 		cursor: mouse::Cursor,
 	) -> Vec<Geometry> {
+		// A cancelled drag is cleared here too, so the rebuilt view shows the
+		// block back at its original time without waiting for another event.
+		state.cancel_drag(self.cancel_token);
 		// The dragged block is left out of the cached grid and drawn on top
 		// instead, so the preview can follow the pointer without retracing the
 		// day. Retrace stationary blocks only when their joined corners change.

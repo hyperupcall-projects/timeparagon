@@ -235,6 +235,7 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			Task::none()
 		}
 		EventMessage::EventOpened(id) => {
+			state.calendar_dragging = false;
 			state.clock_open = None;
 			state.notes.attach_target = None;
 			let id = calendar::deadline::source_id(&id).to_owned();
@@ -382,6 +383,7 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			}
 		}
 		EventMessage::EventTimeChanged { id, start, end } => {
+			state.calendar_dragging = false;
 			if state.calendar.pending_move.is_some() {
 				return Task::none();
 			}

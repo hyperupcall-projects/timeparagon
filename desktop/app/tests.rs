@@ -2294,6 +2294,53 @@ fn dragging_a_task_can_be_cancelled_with_escape() {
 }
 
 #[test]
+fn dragging_a_calendar_block_can_be_cancelled_with_escape() {
+	let mut state = State::blank();
+	state.calendar_dragging = true;
+
+	// While a block is in the air, Escape cancels the drag before anything
+	// else looks at the key.
+	assert!(
+		key_message(
+			&state,
+			Key::Named(keyboard::key::Named::Space),
+			keyboard::Modifiers::default()
+		)
+		.is_none()
+	);
+	let message = key_message(
+		&state,
+		Key::Named(keyboard::key::Named::Escape),
+		keyboard::Modifiers::default(),
+	);
+	assert!(matches!(
+		message,
+		Some(Message::Calendar(CalendarMessage::CalendarDragCancelled))
+	));
+	let _ = update(&mut state, message.unwrap());
+	assert!(!state.calendar_dragging);
+	assert_eq!(state.drag_cancel, 1);
+}
+
+#[test]
+fn dropping_a_calendar_block_ends_the_drag_before_escape_is_pressed() {
+	let mut state = State::blank();
+	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
+	let event = state.calendar.events.iter().find(|e| !e.is_task()).unwrap();
+	let (id, start, end) = (event.id.clone(), event.start, event.end);
+	state.calendar_dragging = true;
+	let _ = update(
+		&mut state,
+		Message::Event(EventMessage::EventTimeChanged {
+			id,
+			start: start + chrono::Duration::hours(1),
+			end: end + chrono::Duration::hours(1),
+		}),
+	);
+	assert!(!state.calendar_dragging);
+}
+
+#[test]
 fn the_floating_card_follows_the_pointer_only_while_dragging() {
 	let mut state = State::blank();
 	let _ = update(

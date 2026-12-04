@@ -440,6 +440,15 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 			publish_day_window(state);
 			Task::none()
 		}
+		CalendarMessage::CalendarDragStarted => {
+			state.calendar_dragging = true;
+			Task::none()
+		}
+		CalendarMessage::CalendarDragCancelled => {
+			state.calendar_dragging = false;
+			state.drag_cancel = state.drag_cancel.wrapping_add(1);
+			Task::none()
+		}
 		CalendarMessage::CalendarDayShift(days) => {
 			let today =
 				calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour());

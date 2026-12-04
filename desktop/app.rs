@@ -360,6 +360,11 @@ pub struct State {
 	pub database_unsent: usize,
 	/// Whether the user is actively moving or resizing the calendar draft block.
 	pub draft_dragging: bool,
+	/// Whether an event or time block is being dragged on a calendar grid.
+	pub calendar_dragging: bool,
+	/// Bumped when Escape cancels a calendar drag. The canvas clears its
+	/// preview when it sees a token it has not handled yet.
+	pub drag_cancel: u64,
 	/// Persistent cursor and selection state for new events, event edits and habits.
 	pub task_description: text_editor::Content,
 	pub task_creation_window: bool,
@@ -726,6 +731,10 @@ pub enum CalendarMessage {
 	WeekScrolled(f32),
 	/// The vertical scroll of whichever grid is showing: its top and height.
 	CalendarGridScrolled(f32, f32),
+	/// An event or time block is being dragged on a grid.
+	CalendarDragStarted,
+	/// Escape put the dragged event or time block back where it started.
+	CalendarDragCancelled,
 
 	CalendarMenuToggled,
 	/// The Actions button in the calendar header.
@@ -983,6 +992,8 @@ impl State {
 			activity: crate::activity::Activity::default(),
 			database_unsent: 0,
 			draft_dragging: false,
+			calendar_dragging: false,
+			drag_cancel: 0,
 			task_description: text_editor::Content::new(),
 			task_creation_window: false,
 			popup: None,
@@ -2136,6 +2147,13 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 		return escape(Message::EventEdit(
 			EventEditMessage::EventEditRepeatPreview(None),
 		));
+	}
+
+	// An event or time block dragged on a calendar grid is put back where it
+	// started before anything else looks at the key, so Escape cancels the
+	// drag instead of closing the view underneath it.
+	if state.calendar_dragging {
+		return escape(Message::Calendar(CalendarMessage::CalendarDragCancelled));
 	}
 
 	// A task that is in the air is put back where it started before anything
