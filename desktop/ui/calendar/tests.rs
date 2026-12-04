@@ -1577,9 +1577,17 @@ fn a_travel_box_sits_just_before_its_event_as_tall_as_the_trip() {
 	let event = canvas.block_rect(&canvas.blocks[0], 600.0);
 	assert_eq!((rect.x, rect.width), (event.x, event.width));
 
-	// A trip too short to hold a line of text is still tall enough to read.
+	// A short trip is still tall enough for its rounded corners to show, and
+	// one with no time yet is just tall enough for its words.
 	let short = trip_before_standup(2);
 	assert_eq!(canvas.travel_rect(&short, 600.0).height, TRAVEL_MIN_HEIGHT);
+	let ten = trip_before_standup(10);
+	assert_eq!(canvas.travel_rect(&ten, 600.0).height, 10.0);
+	let unknown = trip_before_standup(0);
+	assert_eq!(
+		canvas.travel_rect(&unknown, 600.0).height,
+		TRAVEL_LABEL_HEIGHT
+	);
 
 	// The trip home hangs off the end of the last event instead.
 	let home = TravelBox {

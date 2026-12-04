@@ -167,8 +167,13 @@ pub const HABIT_RECORD_WIDTH: f32 = 56.0;
 /// The widest a night's Start/Finish sleep button gets.
 pub const SLEEP_TIMER_WIDTH: f32 = 72.0;
 pub const NEEDLE_RADIUS: f32 = 5.5;
-/// The shortest a travel box is drawn, so its words fit in it.
-pub const TRAVEL_MIN_HEIGHT: f32 = 16.0;
+/// The shortest a travel box is drawn, however short the trip: tall enough
+/// for its rounded corners to show. Taller ones are as tall as the trip.
+pub const TRAVEL_MIN_HEIGHT: f32 = 6.0;
+/// The shortest a travel box that shows its words: shorter ones are left
+/// blank. A trip whose time isn't known yet is drawn this tall, so its words
+/// still show.
+pub const TRAVEL_LABEL_HEIGHT: f32 = 16.0;
 
 /// The hour lines across a day grid.
 pub const HOUR_LINE: Color = Color::from_rgba(

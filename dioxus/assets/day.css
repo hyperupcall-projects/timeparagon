@@ -859,6 +859,11 @@ textarea {
     pointer-events: none;
 }
 
+/* Too short for its words, so only as tall as the trip takes. */
+.grid-travel.blank {
+    padding: 0;
+}
+
 .now-line {
     position: absolute;
     left: 0;

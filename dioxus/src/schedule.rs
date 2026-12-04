@@ -443,7 +443,7 @@ fn schedule_grid(
 								}
 							}
 							for (trip, joined) in trips {
-								div { class: "grid-travel", style: "{crate::travel_style(trip, *joined)}", "{trip.label}" }
+								{crate::travel_view(trip, *joined, zoom)}
 							}
 							if let Some(minutes) = model.now_min {
 								div { id: "now-line", class: "now-line", style: "top:{crate::scaled_px(minutes as f32 * HOUR_HEIGHT / 60.0)};", span { class: "now-dot" } }

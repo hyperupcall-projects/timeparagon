@@ -151,11 +151,11 @@ pub(super) fn corners_key(corners: &[layout::Joined]) -> u64 {
 	})
 }
 
-pub(super) use timeparagon_core::theme::TRAVEL_MIN_HEIGHT;
 use timeparagon_core::theme::{
 	BLOCK_ACTION, BLOCK_ACTION_INSET, BLOCK_ACTION_RADIUS, BLOCK_FILLED, EVENT_DROPS,
 	HABIT_RECORD_WIDTH, HOUR_LINE, SLEEP_TIMER_WIDTH, TIME_BLOCK_LABEL_SHARE, TRAVEL_EDGE,
 };
+pub(super) use timeparagon_core::theme::{TRAVEL_LABEL_HEIGHT, TRAVEL_MIN_HEIGHT};
 
 /// The gray boxes for the day's trips, found from the blocks already laid out.
 pub(super) fn travel_boxes(state: &State, blocks: &[Block], day: NaiveDate) -> Vec<TravelBox> {
@@ -1177,6 +1177,10 @@ impl DayCanvas {
 				},
 			);
 
+			// A trip too short for a line of words is left blank.
+			if bounds.height < TRAVEL_LABEL_HEIGHT {
+				continue;
+			}
 			let room = (bounds.width - BLOCK_PADDING - BLOCK_PADDING_RIGHT).max(8.0);
 			fill_glyphs(
 				frame,
@@ -1197,12 +1201,17 @@ impl DayCanvas {
 	}
 
 	/// Where a trip's box sits: on the event it belongs to, hanging off its
-	/// start (or its end, for the trip home) by as long as the trip takes.
+	/// start (or its end, for the trip home) by as long as the trip takes. A
+	/// trip whose time isn't known yet is drawn just tall enough for its words.
 	pub(super) fn travel_rect(&self, trip: &TravelBox, width: f32) -> Rectangle {
 		let minute_height = self.hour_height / 60.0;
 		let grid_width = (width - self.gutter).max(40.0);
 		let columns = trip.columns.max(1) as f32;
-		let height = (trip.minutes as f32 * minute_height).max(TRAVEL_MIN_HEIGHT);
+		let height = if trip.minutes == 0 {
+			TRAVEL_LABEL_HEIGHT
+		} else {
+			(trip.minutes as f32 * minute_height).max(TRAVEL_MIN_HEIGHT)
+		};
 		let anchor = trip.anchor_min as f32 * minute_height;
 		let span = trip.column_span.max(1) as f32;
 		let box_width = (span * grid_width / columns - EVENT_GAP).max(8.0);

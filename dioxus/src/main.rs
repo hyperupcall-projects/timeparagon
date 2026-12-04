@@ -850,12 +850,7 @@ fn timeline(
 	let trips: Vec<Element> = travel
 		.iter()
 		.zip(trip_joins)
-		.map(|(trip, joined)| {
-			let style = travel_style(trip, joined);
-			rsx! {
-				div { key: "travel-{trip.event_id}", class: "grid-travel", style: "{style}", "{trip.label}" }
-			}
-		})
+		.map(|(trip, joined)| travel_view(trip, joined, zoom))
 		.collect();
 
 	let now_line = model.now_min.map(|minutes| {
@@ -1427,11 +1422,40 @@ fn event_colors(fill: timeparagon_core::Color) -> String {
 	)
 }
 
+/// A trip's gray box, with its words only when it is tall enough for them.
+fn travel_view(trip: &day::TravelBox, joined: calendar::layout::Joined, zoom: f32) -> Element {
+	let style = travel_style(trip, joined);
+	if travel_height(trip, zoom) < look::TRAVEL_LABEL_HEIGHT {
+		rsx! {
+			div { key: "travel-{trip.event_id}", class: "grid-travel blank", style: "{style}" }
+		}
+	} else {
+		rsx! {
+			div { key: "travel-{trip.event_id}", class: "grid-travel", style: "{style}", "{trip.label}" }
+		}
+	}
+}
+
+/// How tall a trip's box is at `zoom`, as `travel_style` draws it.
+fn travel_height(trip: &day::TravelBox, zoom: f32) -> f32 {
+	if trip.minutes == 0 {
+		look::TRAVEL_LABEL_HEIGHT
+	} else {
+		(trip.minutes as f32 * HOUR_HEIGHT * zoom / 60.0).max(look::TRAVEL_MIN_HEIGHT)
+	}
+}
+
 /// Where a trip's box sits: ending at the start of the event it leads to, in
-/// that event's column.
+/// that event's column. It is as tall as the trip takes, though never too
+/// short for its rounded corners, or just tall enough for its words while its
+/// time isn't known.
 fn travel_style(trip: &day::TravelBox, joined: calendar::layout::Joined) -> String {
-	let duration = scaled_px(trip.minutes as f32 * HOUR_HEIGHT / 60.0);
-	let height = format!("max({}px, {duration})", look::TRAVEL_MIN_HEIGHT);
+	let height = if trip.minutes == 0 {
+		format!("{}px", look::TRAVEL_LABEL_HEIGHT)
+	} else {
+		let duration = scaled_px(trip.minutes as f32 * HOUR_HEIGHT / 60.0);
+		format!("max({}px, {duration})", look::TRAVEL_MIN_HEIGHT)
+	};
 	let anchor = scaled_px(trip.anchor_min as f32 * HOUR_HEIGHT / 60.0);
 	let top = format!("max(0px, calc({anchor} - {height}))");
 	let (left, span) = column_position(trip.column, trip.columns, trip.column_span);
@@ -1546,6 +1570,33 @@ mod tests {
 			separated,
 			format!("--event-corners:{};", [radius.as_str(); 4].join(" "))
 		);
+	}
+
+	#[test]
+	fn a_short_trip_keeps_its_corners_but_drops_its_words() {
+		let trip = day::TravelBox {
+			event_id: "standup".into(),
+			label: "2 min walk".into(),
+			minutes: 2,
+			anchor_min: 9 * 60,
+			column: 0,
+			columns: 1,
+			column_span: 1,
+			time_block: false,
+		};
+		assert_eq!(travel_height(&trip, 1.0), look::TRAVEL_MIN_HEIGHT);
+		assert!(travel_height(&trip, 1.0) < look::TRAVEL_LABEL_HEIGHT);
+		let style = travel_style(&trip, calendar::layout::Joined::default());
+		assert!(
+			style.contains(&format!("height:max({}px, ", look::TRAVEL_MIN_HEIGHT)),
+			"{style}"
+		);
+
+		// Zoomed in far enough, the same trip has room for its words.
+		assert!(travel_height(&trip, 8.0) >= look::TRAVEL_LABEL_HEIGHT);
+		// Without a time yet it keeps the height its words need.
+		let unknown = day::TravelBox { minutes: 0, ..trip };
+		assert_eq!(travel_height(&unknown, 1.0), look::TRAVEL_LABEL_HEIGHT);
 	}
 
 	#[test]
