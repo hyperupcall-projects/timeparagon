@@ -957,7 +957,7 @@ fn event_label(
 	height: f32,
 	time_format: TimeFormat,
 	search: &Search,
-	(note, location): (bool, bool),
+	marked: &BlockMarks,
 ) -> Element {
 	let when = event_when(&timed.event, time_format);
 	let fit = text_fit(height, when.lines().count());
@@ -981,10 +981,10 @@ fn event_label(
 			for time in times {
 				div { class: "event-time", "{time}" }
 			}
-			if note || location {
+			if marked.any() {
 				div { class: "event-marks",
-					for mark in timeparagon_core::marks::marks(note, location) {
-						{mark_icon(mark)}
+					for mark in marked.marks() {
+						{mark_button(mark, marked)}
 					}
 				}
 			}
@@ -992,7 +992,40 @@ fn event_label(
 	}
 }
 
-/// One of the icons along the bottom of an event.
+/// One of the icons along the bottom of an event, which opens what it marks:
+/// the note in the notes sheet, or the location on the chosen map. Its touch
+/// area reaches past the icon, as the icon alone is too small for a finger.
+fn mark_button(mark: timeparagon_core::marks::Mark, marked: &BlockMarks) -> Element {
+	use timeparagon_core::marks::Mark;
+	let (label, note, url) = match mark {
+		Mark::Note => ("Open note", marked.note.clone(), None),
+		Mark::Location => ("Open location", None, marked.location.clone()),
+	};
+	// The grid draws outside the app too, for the widget, where there is no
+	// notes sheet to open.
+	let opening = try_consume_context::<notes::NoteOpening>();
+	rsx! {
+		span {
+			class: "event-mark-hit",
+			role: "button",
+			"aria-label": label,
+			title: label,
+			onclick: move |event| {
+				event.stop_propagation();
+				event.prevent_default();
+				if let (Some(id), Some(notes::NoteOpening(mut opening))) = (note.clone(), opening) {
+					opening.set(Some(id));
+				}
+				if let Some(url) = url.clone() {
+					notes::open_link(url);
+				}
+			},
+			{mark_icon(mark)}
+		}
+	}
+}
+
+/// The drawing of one of the icons along the bottom of an event.
 fn mark_icon(mark: timeparagon_core::marks::Mark) -> Element {
 	rsx! {
 		svg {
@@ -1018,25 +1051,53 @@ pub(crate) struct Marks<'a> {
 	pub notes: &'a timeparagon_core::notes::Library,
 	/// The habits whose notes show on their events.
 	pub habits: &'a timeparagon_core::habits::Library,
-	pub places: &'a [timeparagon_core::places::Place],
+	/// The saved places, and the map a location opens on.
+	pub travel: &'a timeparagon_core::places::PlaceSettings,
 }
 
 impl Marks<'_> {
-	/// Whether an event shows the note icon and the location pin. Hidden
-	/// details hide both.
+	/// The note icon and location pin an event shows, and what they open.
+	/// Hidden details hide both.
 	pub(crate) fn of(
 		&self,
 		event: &Event,
 		settings: &CalendarSettings,
 		search: &Search,
-	) -> (bool, bool) {
+	) -> BlockMarks {
 		if search.hides_details(event) {
-			return (false, false);
+			return BlockMarks::default();
 		}
-		(
-			notes::has_notes(self.notes, event, settings, self.habits),
-			timeparagon_core::places::has_location(self.places, event),
-		)
+		BlockMarks {
+			note: notes::newest_note(self.notes, event, settings, self.habits),
+			location: self.travel.location_url(event),
+		}
+	}
+}
+
+/// The icons in an event's bottom-left corner, and what pressing each opens.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct BlockMarks {
+	/// The most recently changed note connected to the event.
+	pub note: Option<String>,
+	/// Where the event happens, as a page of the chosen map, or the link its
+	/// location already is.
+	pub location: Option<String>,
+}
+
+impl BlockMarks {
+	/// Whether it shows the note icon and the location pin.
+	pub(crate) fn shown(&self) -> (bool, bool) {
+		(self.note.is_some(), self.location.is_some())
+	}
+
+	pub(crate) fn any(&self) -> bool {
+		self.note.is_some() || self.location.is_some()
+	}
+
+	/// The icons, in the order they are drawn from the corner.
+	pub(crate) fn marks(&self) -> impl Iterator<Item = timeparagon_core::marks::Mark> {
+		let (note, location) = self.shown();
+		timeparagon_core::marks::marks(note, location)
 	}
 }
 
@@ -1052,7 +1113,7 @@ struct SleepTimer {
 fn timed_event_view(
 	timed: &TimedEvent,
 	joined: calendar::layout::Joined,
-	marked: (bool, bool),
+	marked: BlockMarks,
 	time_format: TimeFormat,
 	open_block: Signal<Option<String>>,
 	editing: Signal<Option<Event>>,
@@ -1079,7 +1140,7 @@ fn timed_event_view(
 			&timed.calendar_name
 		}
 	);
-	let label = event_label(timed, height, time_format, search, marked);
+	let label = event_label(timed, height, time_format, search, &marked);
 
 	if timed.time_block {
 		let mut open = open_block;
@@ -1935,7 +1996,7 @@ mod sheet_tests {
 				Marks {
 					notes: &Default::default(),
 					habits: &Default::default(),
-					places: &[],
+					travel: &Default::default(),
 				},
 				TimeFormat::TwentyFourHour,
 				block,
@@ -2062,7 +2123,7 @@ mod sheet_tests {
 				Marks {
 					notes: &library,
 					habits: &habits,
-					places: &[],
+					travel: &Default::default(),
 				},
 				TimeFormat::TwentyFourHour,
 				open,
@@ -2079,6 +2140,64 @@ mod sheet_tests {
 		assert_eq!(html.matches("data-mark=\"note\"").count(), 2, "{html}");
 		assert_eq!(html.matches("data-mark=\"location\"").count(), 2, "{html}");
 		assert_eq!(html.matches("class=\"event-marks\"").count(), 3, "{html}");
+		// Each icon is something to press, with a name to be read out.
+		assert_eq!(
+			html.matches("aria-label=\"Open note\"").count(),
+			2,
+			"{html}"
+		);
+		assert_eq!(
+			html.matches("aria-label=\"Open location\"").count(),
+			2,
+			"{html}"
+		);
+	}
+
+	#[test]
+	fn a_blocks_icons_open_its_newest_note_and_its_location_on_the_chosen_map() {
+		let start = Local.with_ymd_and_hms(2026, 11, 4, 9, 0, 0).unwrap();
+		let mut event = Event {
+			id: "standup".into(),
+			calendar_id: "work".into(),
+			title: "Standup".into(),
+			start,
+			end: start + chrono::Duration::hours(1),
+			all_day: false,
+			color: calendar::colors::DEFAULT_EVENT,
+			completed: false,
+			details: calendar::Details {
+				location: "Cafe Luna".into(),
+				..Default::default()
+			},
+		};
+		let settings = CalendarSettings::default();
+		let habits = timeparagon_core::habits::Library::default();
+		let mut library = Library::default();
+		let link = notes::target_of(&event, &settings, &habits).unwrap();
+		library.create("Older", vec![link.clone()]);
+		let newer = library.create("Newer", vec![link]);
+		for note in &mut library.notes {
+			note.modified_ms = if note.id == newer { 2 } else { 1 };
+		}
+		let mut travel = timeparagon_core::places::PlaceSettings::default();
+		travel.map_app = timeparagon_core::places::MapApp::GoogleMaps;
+		let marks = Marks {
+			notes: &library,
+			habits: &habits,
+			travel: &travel,
+		};
+
+		let marked = marks.of(&event, &settings, &Search::default());
+		assert_eq!(marked.note.as_deref(), Some(newer.as_str()));
+		assert_eq!(
+			marked.location.as_deref(),
+			Some("https://www.google.com/maps/search/?api=1&query=Cafe%20Luna")
+		);
+
+		event.details.location.clear();
+		let marked = marks.of(&event, &settings, &Search::default());
+		assert_eq!(marked.location, None);
+		assert_eq!(marked.shown(), (true, false));
 	}
 
 	#[test]
@@ -2127,7 +2246,7 @@ mod sheet_tests {
 			};
 			rsx! {
 				for timed in &model.timed {
-					{timed_event_view(timed, Default::default(), (false, false), TimeFormat::TwelveHour, open, editing, timer, 1.0, &Search::default())}
+					{timed_event_view(timed, Default::default(), BlockMarks::default(), TimeFormat::TwelveHour, open, editing, timer, 1.0, &Search::default())}
 				}
 			}
 		}
@@ -2192,7 +2311,7 @@ mod sheet_tests {
 				Marks {
 					notes: &Default::default(),
 					habits: &Default::default(),
-					places: &[],
+					travel: &Default::default(),
 				},
 				TimeFormat::TwentyFourHour,
 				block,

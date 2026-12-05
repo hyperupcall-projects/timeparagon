@@ -342,20 +342,23 @@ pub fn former_target_of(event: &Event, settings: &CalendarSettings) -> Option<Li
 	})
 }
 
-/// Whether notes are connected to an event, for the icon on its block.
-pub fn has_notes(
+/// The note the icon on an event's block opens, when notes are connected to
+/// it: the most recently changed of them.
+pub fn newest_note(
 	library: &Library,
 	event: &Event,
 	settings: &CalendarSettings,
 	habits: &HabitLibrary,
-) -> bool {
+) -> Option<String> {
 	[
 		target_of(event, settings, habits),
 		former_target_of(event, settings),
 	]
 	.into_iter()
 	.flatten()
-	.any(|link| library.any_linked(&link))
+	.flat_map(|link| library.linked(&link))
+	.max_by_key(|note| note.modified_ms)
+	.map(|note| note.id.clone())
 }
 
 /// What the open note could connect to, from the day on show.
@@ -391,7 +394,7 @@ pub(crate) fn pastel_css(color: Pastel) -> String {
 	format!("background: rgb({red},{green},{blue}); color: #1f1f1f;")
 }
 
-fn open_link(url: String) {
+pub(crate) fn open_link(url: String) {
 	spawn_forever(async move {
 		let _ = tokio::task::spawn_blocking(move || calendar::oauth::open_in_browser(&url)).await;
 	});
@@ -1049,9 +1052,9 @@ mod tests {
 		assert_eq!(link, habit_link("run", "Run"));
 		assert_eq!(former_target_of(&habit, &settings), None);
 		let mut library = Library::default();
-		assert!(!has_notes(&library, &habit, &settings, &habits));
+		assert!(newest_note(&library, &habit, &settings, &habits).is_none());
 		library.create("Route", vec![link]);
-		assert!(has_notes(&library, &habit, &settings, &habits));
+		assert!(newest_note(&library, &habit, &settings, &habits).is_some());
 
 		// The habit is connected from its page, not offered with the events.
 		assert!(candidates(&note(Vec::new()), &[habit], "run", &settings).is_empty());

@@ -255,7 +255,7 @@ pub(super) fn DayBody() -> Element {
 							div { class: "sidebar-scroll", {lists} }
 						}
 					}
-					{timeline(model, &travel, &settings, crate::Marks { notes: &notes_store.library.read(), habits: &habit_names.read(), places: &config.read().travel.places }, time_format, selected_block, editing, sleep_timer, calendar_zoom(), &search_state.read())}
+					{timeline(model, &travel, &settings, crate::Marks { notes: &notes_store.library.read(), habits: &habit_names.read(), travel: &config.read().travel }, time_format, selected_block, editing, sleep_timer, calendar_zoom(), &search_state.read())}
 					if let Some(snapshot) = &snapshot {
 						calendar_gestures::Gestures {
 							context: EditContext::new(&config.read(), snapshot),

@@ -162,6 +162,9 @@ pub enum Action {
 	SetMode(Leg, TravelMode),
 	Recalculate(Leg),
 	OpenMaps(Leg),
+	/// Opens where an event happens, from the pin on its block: a page of
+	/// the chosen map, or the link its location already is.
+	OpenLocation(String),
 	Routed(RouteKey, Result<Route, String>),
 	/// Google answered a change to an event's location.
 	EventLocationSaved(Result<(), String>),
@@ -367,6 +370,13 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				&& let Err(error) = crate::calendar::oauth::open_in_browser(&url)
 			{
 				log::warn!("could not open the map: {error}");
+			}
+			Task::none()
+		}
+
+		Action::OpenLocation(url) => {
+			if let Err(error) = crate::calendar::oauth::open_in_browser(&url) {
+				log::warn!("could not open the location: {error}");
 			}
 			Task::none()
 		}

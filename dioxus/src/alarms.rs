@@ -329,7 +329,7 @@ mod placement_tests {
 				header { class: "nav-card", div { class: "nav-row", "TimeParagon" } }
 				div { class: "day-header", "Tuesday, November 17" }
 				div { class: "day-body",
-					{crate::timeline(&model, &[], &settings, crate::Marks { notes: &Default::default(), habits: &Default::default(), places: &[] }, TimeFormat::TwelveHour, open_block, editing, crate::SleepTimer { busy: false, press: Callback::new(|_| {}) }, 1.0, &calendar::search::Search::default())}
+					{crate::timeline(&model, &[], &settings, crate::Marks { notes: &Default::default(), habits: &Default::default(), travel: &Default::default() }, TimeFormat::TwelveHour, open_block, editing, crate::SleepTimer { busy: false, press: Callback::new(|_| {}) }, 1.0, &calendar::search::Search::default())}
 					crate::calendar_gestures::Gestures { context, zoom, on_saved: |_| {} }
 				}
 				PlacementControls { config }

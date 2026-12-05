@@ -31,10 +31,12 @@ pub(super) struct Block {
 	pub(super) completion: Option<Completion>,
 	/// The Start sleep or Finish sleep button a night offers.
 	pub(super) sleep_timer: Option<calendar::sleep::Timer>,
-	/// Whether notes are connected to it, marked with a page icon.
-	pub(super) note: bool,
-	/// Whether it has a location, marked with a pin icon.
-	pub(super) location: bool,
+	/// The newest note connected to it, marked with a page icon that opens
+	/// that note.
+	pub(super) note: Option<String>,
+	/// Where it happens, on the map chosen in settings, marked with a pin
+	/// icon that opens it.
+	pub(super) location: Option<String>,
 	/// The corners that meet a neighbour directly above or below.
 	pub(super) joined: layout::Joined,
 }
@@ -47,7 +49,7 @@ impl Block {
 
 	/// What its bottom-left icons show: (notes, location).
 	pub(super) fn marked(&self) -> (bool, bool) {
-		(self.note, self.location)
+		(self.note.is_some(), self.location.is_some())
 	}
 
 	/// The Record action replaces the completion checkbox on linked habits.
@@ -641,6 +643,12 @@ impl canvas::Program<Message> for DayCanvas {
 					return Some(canvas::Action::capture());
 				}
 
+				// The note and location icons open what they mark rather than
+				// the event.
+				if let Some(message) = self.mark_at(point, bounds.width) {
+					return Some(canvas::Action::publish(message).and_capture());
+				}
+
 				for block in &self.blocks {
 					if !block.time_block {
 						continue;
@@ -880,6 +888,7 @@ impl canvas::Program<Message> for DayCanvas {
 			if self.record_at(point, bounds.width).is_some()
 				|| self.completion_at(point, bounds.width).is_some()
 				|| self.sleep_timer_at(point, bounds.width).is_some()
+				|| self.mark_at(point, bounds.width).is_some()
 			{
 				return mouse::Interaction::Pointer;
 			}
@@ -1226,21 +1235,13 @@ impl DayCanvas {
 			);
 
 			let ink = on_color(fill);
-			let title_size = if self.compact { 11.0 } else { 12.0 };
-			let mut label_bounds = block_bounds;
-			if block.time_block {
-				label_bounds = block_actions(block_bounds).0;
-			} else if block.habit.is_some() {
-				label_bounds = habit_actions(block_bounds).0;
-			} else if block.sleep_timer.is_some() {
-				label_bounds = sleep_actions(block_bounds).0;
-			}
+			let title_size = self.title_size();
+			let label_bounds = label_bounds(block, block_bounds);
 			if let Some(completion) = block.completion() {
-				let (label, checkbox) = completion_bounds(label_bounds);
-				label_bounds = label;
+				let checkbox = completion_bounds(actions_bounds(block, block_bounds)).1;
 				draw_completion_checkbox(frame, checkbox, completion.completed(), ink, false);
 			}
-			let text_bottom = if label_bounds.height >= 14.0 {
+			let text_bottom = if label_bounds.height >= MIN_LABEL_HEIGHT {
 				draw_block_label(
 					frame,
 					label_bounds,
@@ -1795,6 +1796,40 @@ impl DayCanvas {
 				.contains(point)
 				.then_some(block.id.as_str())
 		})
+	}
+
+	/// How large a block's title is written.
+	fn title_size(&self) -> f32 {
+		if self.compact { 11.0 } else { 12.0 }
+	}
+
+	/// What the note or location icon under a grid point opens, if there is
+	/// one. A little slack around each icon keeps it from being missed.
+	pub(super) fn mark_at(&self, point: Point, width: f32) -> Option<Message> {
+		let block = self.blocks.get(self.hit(Some(point), width)?)?;
+		if block.note.is_none() && block.location.is_none() {
+			return None;
+		}
+		let bounds = label_bounds(block, self.block_rect(block, width));
+		let text_bottom = if bounds.height >= MIN_LABEL_HEIGHT {
+			label_layout(bounds, &block.title, &block.when, self.title_size()).bottom
+		} else {
+			bounds.y
+		};
+		let marks = marks(block.note.is_some(), block.location.is_some());
+		let (mark, _) = mark_slots(bounds, text_bottom, self.compact, marks)
+			.into_iter()
+			.find(|(_, rect)| mark_target(*rect).contains(point))?;
+		match mark {
+			Mark::Note => block
+				.note
+				.clone()
+				.map(|id| Message::Notes(crate::notes::Action::Open(id))),
+			Mark::Location => block
+				.location
+				.clone()
+				.map(|url| Message::Travel(crate::travel::Action::OpenLocation(url))),
+		}
 	}
 
 	/// The habit and day of the Record button under a grid point, if any.
@@ -2494,4 +2529,42 @@ impl<'a, P: canvas::Program<Message> + 'a> From<LayeredCanvas<P>> for Element<'a
 	fn from(canvas: LayeredCanvas<P>) -> Element<'a, Message> {
 		Element::new(canvas)
 	}
+}
+
+/// A block shorter than this has no room for its label.
+const MIN_LABEL_HEIGHT: f32 = 14.0;
+
+/// What of a block is left for its title, time and icons once its buttons
+/// and checkbox have their share, before the checkbox is taken out.
+fn actions_bounds(block: &Block, bounds: Rectangle) -> Rectangle {
+	if block.time_block {
+		block_actions(bounds).0
+	} else if block.habit.is_some() {
+		habit_actions(bounds).0
+	} else if block.sleep_timer.is_some() {
+		sleep_actions(bounds).0
+	} else {
+		bounds
+	}
+}
+
+/// What of a block its title, time and icons go in: what its buttons and
+/// checkbox leave.
+pub(super) fn label_bounds(block: &Block, bounds: Rectangle) -> Rectangle {
+	let label = actions_bounds(block, bounds);
+	if block.completion().is_some() {
+		completion_bounds(label).0
+	} else {
+		label
+	}
+}
+
+/// The area that answers a press on a block's icon: the icon and a little
+/// around it.
+pub(super) fn mark_target(icon: Rectangle) -> Rectangle {
+	const SLACK: f32 = 2.0;
+	Rectangle::new(
+		Point::new(icon.x - SLACK, icon.y - SLACK),
+		Size::new(icon.width + 2.0 * SLACK, icon.height + 2.0 * SLACK),
+	)
 }

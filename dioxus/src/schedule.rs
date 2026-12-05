@@ -285,7 +285,7 @@ pub fn Planner(
 					crate::calendar_gestures::Gestures { context, zoom, on_saved: move |_| revision.set(revision() + 1) }
 				}
 				if let Some(snapshot) = snapshot.as_ref() {
-					{schedule_grid(snapshot, &dates, &settings, crate::Marks { notes: notes_library, habits: &names.read(), places: &config.read().travel.places }, time_format, zoom(), shown_count, on_open, on_block, (!search.is_modified()).then(|| config.read().clone()).as_ref(), &search)}
+					{schedule_grid(snapshot, &dates, &settings, crate::Marks { notes: notes_library, habits: &names.read(), travel: &config.read().travel }, time_format, zoom(), shown_count, on_open, on_block, (!search.is_modified()).then(|| config.read().clone()).as_ref(), &search)}
 				}
 			}
 		}
@@ -408,7 +408,7 @@ fn schedule_grid(
 												title: "{day::display_title(&timed.event, search)}\n{crate::event_when(&timed.event, time_format)}",
 												button { class: "event-open", r#type: "button", disabled: timed.event.details.sending,
 													onclick: move |_| on_open.call(open_task.clone()),
-													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
+													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, &marked)}
 												}
 												{crate::completion_control(&task)}
 											}
@@ -427,14 +427,14 @@ fn schedule_grid(
 												onclick: move |_| { if is_block || is_habit { on_block.call(opened.clone()); } else { on_open.call(opened.clone()); } },
 												if is_habit {
 													div { class: "block-label", onclick: move |event| { event.stop_propagation(); on_open.call(edit_habit.clone()); },
-														{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
+														{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, &marked)}
 													}
 												} else if is_block {
 													div { class: "block-label",
-														{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
+														{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, &marked)}
 													}
 												} else {
-													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, marked)}
+													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, &marked)}
 												}
 												if is_block { span { class: "block-plan", "Plan" } }
 												if is_habit { span { class: "block-plan", "Record" } }
@@ -656,7 +656,7 @@ mod tests {
 			crate::Marks {
 				notes: &Default::default(),
 				habits: &Default::default(),
-				places: &[],
+				travel: &Default::default(),
 			},
 			TimeFormat::TwelveHour,
 			1.0,

@@ -759,7 +759,9 @@ textarea {
     width: 100%;
 }
 
-/* Icons that do not fit across wrap into a second row, also out of sight. */
+/* Icons that do not fit across wrap into a second row, pushed far enough
+   down to be out of sight below the event. The row is not clipped itself, so
+   each icon's touch area can reach past it. */
 .event-marks {
     flex: none;
     box-sizing: content-box;
@@ -769,15 +771,37 @@ textarea {
     margin-bottom: 4px;
     display: flex;
     flex-wrap: wrap;
-    gap: 0 3px;
-    overflow: hidden;
+    gap: 200px 3px;
     color: var(--ev-time);
 }
 
-.event-mark {
+/* An icon opens what it marks. It is too small for a finger on its own, so
+   its touch area reaches up over the text, down to the event's edge, and
+   sideways to meet its neighbour's halfway across the gap. */
+.event-mark-hit {
+    position: relative;
     flex: none;
+    display: block;
     width: 12px;
     height: 12px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.event-mark-hit::before {
+    content: "";
+    position: absolute;
+    inset: -10px -1.5px -4px -1.5px;
+}
+
+.event-mark-hit:first-child::before { left: -8px; }
+.event-mark-hit:last-child::before { right: -10px; }
+
+.event-mark {
+    display: block;
+    width: 12px;
+    height: 12px;
+    pointer-events: none;
 }
 
 .grid-event.block,

@@ -315,7 +315,7 @@ fn refresh() -> bool {
 	let marks = crate::Marks {
 		notes: &notes,
 		habits: &habits,
-		places: &config.travel.places,
+		travel: &config.travel,
 	};
 	let search = timeparagon_core::calendar::search::Search::default();
 	write(Some(&widget_day(
@@ -323,7 +323,7 @@ fn refresh() -> bool {
 		&travel,
 		&config.calendar,
 		snapshot.fetched_at,
-		|event| marks.of(event, &config.calendar, &search),
+		|event| marks.of(event, &config.calendar, &search).shown(),
 	)));
 	if config.reminders.any_enabled()
 		|| config.sleep_alarms.any_enabled()

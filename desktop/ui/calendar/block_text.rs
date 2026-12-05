@@ -32,27 +32,26 @@ pub(super) fn draw_block_label(
 	pending: bool,
 ) -> f32 {
 	let font = crate::ui::controls::pending_font(Font::DEFAULT, pending);
-	let when_size = title_size - 1.0;
-	let title_line = line_height(title_size);
-	let when_line = line_height(when_size);
-	let text_width = (bounds.width - BLOCK_PADDING - BLOCK_PADDING_RIGHT).max(8.0);
-
-	let (top, room) = text_room(bounds.height, title_size);
-	let title_top = bounds.y + top;
-
-	let lines = fit_lines(title, title_size, text_width, room);
-
-	for (index, line) in lines.iter().enumerate() {
+	let layout = label_layout(bounds, title, when, title_size);
+	let text_width = label_width(bounds);
+	let lines = layout
+		.title
+		.into_iter()
+		.map(|line| (line, title_size, ink))
+		.chain(
+			layout
+				.times
+				.into_iter()
+				.map(|line| (line, title_size - 1.0, ink.scale_alpha(0.85))),
+		);
+	for ((content, position), size, color) in lines {
 		fill_glyphs(
 			frame,
 			Text {
-				content: line.clone(),
-				position: Point::new(
-					bounds.x + BLOCK_PADDING,
-					title_top + index as f32 * title_line,
-				),
-				color: ink,
-				size: Pixels(title_size),
+				content,
+				position,
+				color,
+				size: Pixels(size),
 				font,
 				align_x: iced::alignment::Horizontal::Left.into(),
 				align_y: iced::alignment::Vertical::Top,
@@ -62,6 +61,42 @@ pub(super) fn draw_block_label(
 			},
 		);
 	}
+
+	layout.bottom
+}
+
+/// Where a block's title and time go, as [`draw_block_label`] draws them.
+pub(super) struct LabelLayout {
+	/// The title's lines, each with where its top-left corner goes.
+	pub(super) title: Vec<(String, Point)>,
+	/// The time's lines under the title, placed the same way.
+	pub(super) times: Vec<(String, Point)>,
+	/// How far down the block the text reaches.
+	pub(super) bottom: f32,
+}
+
+/// The width a block's text is fitted into.
+fn label_width(bounds: Rectangle) -> f32 {
+	(bounds.width - BLOCK_PADDING - BLOCK_PADDING_RIGHT).max(8.0)
+}
+
+/// Lays out a block's title and time without drawing them, so what is drawn
+/// below them, and found under the pointer there, sits where they end.
+pub(super) fn label_layout(
+	bounds: Rectangle,
+	title: &str,
+	when: &str,
+	title_size: f32,
+) -> LabelLayout {
+	let when_size = title_size - 1.0;
+	let title_line = line_height(title_size);
+	let when_line = line_height(when_size);
+	let text_width = label_width(bounds);
+
+	let (top, room) = text_room(bounds.height, title_size);
+	let title_top = bounds.y + top;
+
+	let lines = fit_lines(title, title_size, text_width, room);
 
 	// The time sits under the title, so it has to clear however many lines
 	// the title took rather than a fixed one-line offset.
@@ -71,7 +106,22 @@ pub(super) fn draw_block_label(
 	} else {
 		title_bottom
 	};
+	let title = lines
+		.into_iter()
+		.enumerate()
+		.map(|(index, line)| {
+			(
+				line,
+				Point::new(
+					bounds.x + BLOCK_PADDING,
+					title_top + index as f32 * title_line,
+				),
+			)
+		})
+		.collect();
+
 	let when_top = title_bottom + BLOCK_GAP;
+	let mut times = Vec::new();
 	for (index, line) in when.lines().enumerate() {
 		let top = when_top + index as f32 * when_line;
 		if top + when_line > bounds.y + bounds.height {
@@ -81,24 +131,14 @@ pub(super) fn draw_block_label(
 			continue;
 		};
 		bottom = top + when_line;
-		fill_glyphs(
-			frame,
-			Text {
-				content: when,
-				position: Point::new(bounds.x + BLOCK_PADDING, top),
-				color: ink.scale_alpha(0.85),
-				size: Pixels(when_size),
-				font,
-				align_x: iced::alignment::Horizontal::Left.into(),
-				align_y: iced::alignment::Vertical::Top,
-				line_height: text::LineHeight::default(),
-				shaping: text::Shaping::Basic,
-				max_width: text_width,
-			},
-		);
+		times.push((when, Point::new(bounds.x + BLOCK_PADDING, top)));
 	}
 
-	bottom
+	LabelLayout {
+		title,
+		times,
+		bottom,
+	}
 }
 
 /// The time to write under a title, if there is one that fits.
@@ -341,9 +381,9 @@ pub(super) fn cache_key(
 		hash = hash.wrapping_mul(31).wrapping_add(u64::from(block.pending));
 		hash = hash
 			.wrapping_mul(31)
-			.wrapping_add(u64::from(block.note))
+			.wrapping_add(u64::from(block.note.is_some()))
 			.wrapping_mul(31)
-			.wrapping_add(u64::from(block.location));
+			.wrapping_add(u64::from(block.location.is_some()));
 		hash = hash
 			.wrapping_mul(31)
 			.wrapping_add(u64::from(block.time_block));

@@ -414,6 +414,43 @@ impl PlaceSettings {
 			.and_then(|id| self.place(id))
 			.map(|home| (home.lng, home.lat))
 	}
+
+	/// Where an event's location pin leads: see [`location_url`].
+	pub fn location_url(&self, event: &Event) -> Option<String> {
+		location_url(self.map_app, &self.places, &self.event_places, event)
+	}
+}
+
+/// Where an event's location pin leads, on the chosen map: the saved place it
+/// is at, or else a search for its location text. A location that is itself
+/// a link, such as a video call's, is opened as it is. `None` when the event
+/// has no location.
+pub fn location_url(
+	app: MapApp,
+	places: &[Place],
+	event_places: &BTreeMap<String, u64>,
+	event: &Event,
+) -> Option<String> {
+	if let Some(place) = place_of(places, event_places, event)
+		.and_then(|id| places.iter().find(|place| place.id == id))
+	{
+		return Some(place_url(app, place));
+	}
+	let text = event.details.location.trim();
+	if text.is_empty() {
+		None
+	} else if is_link(text) {
+		Some(text.to_owned())
+	} else {
+		Some(search_map_url(app, text))
+	}
+}
+
+/// Whether a location is a web address rather than somewhere to look up.
+fn is_link(text: &str) -> bool {
+	let lower = text.to_ascii_lowercase();
+	(lower.starts_with("https://") || lower.starts_with("http://"))
+		&& !text.contains(char::is_whitespace)
 }
 
 /// Saves a place Mapbox found, unless it is saved already, and returns its id.
@@ -683,6 +720,30 @@ pub fn maps_url(app: MapApp, mode: TravelMode, from: &Place, to: &Place) -> Stri
 	}
 }
 
+/// A page of the chosen map with a pin on one place.
+pub fn place_url(app: MapApp, place: &Place) -> String {
+	match app {
+		MapApp::OpenStreetMap => format!(
+			"https://www.openstreetmap.org/?mlat={lat}&mlon={lng}#map=17/{lat}/{lng}",
+			lat = place.lat,
+			lng = place.lng,
+		),
+		MapApp::GoogleMaps => format!(
+			"https://www.google.com/maps/search/?api=1&query={}%2C{}",
+			place.lat, place.lng,
+		),
+	}
+}
+
+/// A page of the chosen map searching for a location as it was written.
+pub fn search_map_url(app: MapApp, query: &str) -> String {
+	let query = urlencoding::encode(query.trim());
+	match app {
+		MapApp::OpenStreetMap => format!("https://www.openstreetmap.org/search?query={query}"),
+		MapApp::GoogleMaps => format!("https://www.google.com/maps/search/?api=1&query={query}"),
+	}
+}
+
 /// A GET against Mapbox. Blocking.
 pub fn get(url: &str) -> Result<Value, String> {
 	match crate::calendar::api::agent().get(url).call() {
@@ -812,6 +873,48 @@ mod tests {
 		event.id = "event".into();
 		event.details.location = location.to_owned();
 		place_of(places, &BTreeMap::new(), &event)
+	}
+
+	#[test]
+	fn a_location_pin_opens_the_place_or_a_search_on_the_chosen_map() {
+		let mut travel = PlaceSettings {
+			places: vec![place(1, "Office", "1 Main St")],
+			..PlaceSettings::default()
+		};
+		let mut event = crate::calendar::sample_snapshot().events.remove(0);
+		event.id = "event".into();
+		event.details.location = String::new();
+		assert_eq!(travel.location_url(&event), None);
+
+		event.details.location = "Office".into();
+		assert_eq!(
+			travel.location_url(&event).unwrap(),
+			"https://www.openstreetmap.org/?mlat=1&mlon=2#map=17/1/2"
+		);
+		travel.map_app = MapApp::GoogleMaps;
+		assert_eq!(
+			travel.location_url(&event).unwrap(),
+			"https://www.google.com/maps/search/?api=1&query=1%2C2"
+		);
+
+		event.details.location = " Café Luna, Rome ".into();
+		assert_eq!(
+			travel.location_url(&event).unwrap(),
+			"https://www.google.com/maps/search/?api=1&query=Caf%C3%A9%20Luna%2C%20Rome"
+		);
+		travel.map_app = MapApp::OpenStreetMap;
+		assert!(
+			travel
+				.location_url(&event)
+				.unwrap()
+				.starts_with("https://www.openstreetmap.org/search?query=Caf")
+		);
+
+		event.details.location = "https://meet.example.com/abc".into();
+		assert_eq!(
+			travel.location_url(&event).as_deref(),
+			Some("https://meet.example.com/abc")
+		);
 	}
 
 	#[test]

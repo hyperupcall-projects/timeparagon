@@ -286,9 +286,10 @@ pub(super) fn day_canvas_with_gutter<'a>(
 				sleep_timer: (!hidden)
 					.then(|| calendar::sleep::timer(event, now))
 					.flatten(),
-				note: !hidden && has_notes(state, event),
-				location: !hidden
-					&& timeparagon_core::places::has_location(&state.config.travel.places, event),
+				note: (!hidden).then(|| newest_note(state, event)).flatten(),
+				location: (!hidden)
+					.then(|| state.config.travel.location_url(event))
+					.flatten(),
 				joined: layout::Joined::default(),
 				// Planned capacity is independent of standalone task visibility.
 				tasks: if time_block {
@@ -411,8 +412,8 @@ pub(super) fn day_canvas_with_gutter<'a>(
 			habit: None,
 			completion: event_completion(state, &event),
 			sleep_timer: None,
-			note: false,
-			location: false,
+			note: None,
+			location: None,
 			joined: layout::Joined::default(),
 		})
 	});
@@ -462,10 +463,13 @@ pub(super) fn day_canvas_with_gutter<'a>(
 	.into()
 }
 
-/// Whether notes are connected to an event, for the icon on its block. A
-/// habit's events share the habit's notes.
-pub(super) fn has_notes(state: &State, event: &Event) -> bool {
-	crate::notes::target_of(state, event).is_some_and(|link| state.notes.library.any_linked(&link))
+/// The note the icon on an event's block opens, when notes are connected to
+/// the event: the most recently changed of them. A habit's events share the
+/// habit's notes.
+pub(super) fn newest_note(state: &State, event: &Event) -> Option<String> {
+	let link = crate::notes::target_of(state, event)?;
+	let note = state.notes.library.linked(&link).into_iter().next()?;
+	Some(note.id.clone())
 }
 
 /// Minutes in a day, the height of the grid in minutes.

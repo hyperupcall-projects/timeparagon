@@ -510,6 +510,16 @@ impl TravelSettings {
 		self.places.iter().find(|place| place.id == id)
 	}
 
+	/// Where an event's location pin leads, on the map chosen here.
+	pub fn location_url(&self, event: &timeparagon_core::calendar::Event) -> Option<String> {
+		timeparagon_core::places::location_url(
+			self.map_app,
+			&self.places,
+			&self.event_places,
+			event,
+		)
+	}
+
 	/// The places in alphabetical order, ignoring case.
 	pub fn sorted(&self) -> Vec<&Place> {
 		let mut places: Vec<&Place> = self.places.iter().collect();

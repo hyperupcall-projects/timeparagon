@@ -240,14 +240,14 @@ fn use_platform_publication() {
 				let marks = crate::Marks {
 					notes: &notes,
 					habits: &habits,
-					places: &config.travel.places,
+					travel: &config.travel,
 				};
 				let search = calendar::search::Search::default();
 				model
 					.timed
 					.iter()
 					.map(|timed| {
-						let marked = marks.of(&timed.event, &settings, &search);
+						let marked = marks.of(&timed.event, &settings, &search).shown();
 						(timed.event.id.clone(), marked)
 					})
 					.collect()

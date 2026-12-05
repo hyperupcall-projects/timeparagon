@@ -1854,8 +1854,8 @@ fn canvas_with_one_block() -> DayCanvas {
 			habit: None,
 			completion: None,
 			sleep_timer: None,
-			note: false,
-			location: false,
+			note: None,
+			location: None,
 			joined: layout::Joined::default(),
 		}],
 		travel: Vec::new(),
@@ -2060,8 +2060,8 @@ fn the_trips_of_a_day_become_boxes_on_the_events_they_lead_to() {
 		habit: None,
 		completion: None,
 		sleep_timer: None,
-		note: false,
-		location: false,
+		note: None,
+		location: None,
 		joined: layout::Joined::default(),
 	};
 	let blocks = [at("standup", 540, 570), at("review", 840, 900)];
@@ -2151,8 +2151,8 @@ fn a_trip_to_a_task_in_a_time_block_ends_where_the_task_starts_in_the_block() {
 		habit: None,
 		completion: None,
 		sleep_timer: None,
-		note: false,
-		location: false,
+		note: None,
+		location: None,
 		joined: layout::Joined::default(),
 	};
 
@@ -2345,8 +2345,8 @@ fn the_cache_key_holds_until_a_traced_detail_changes() {
 		habit: None,
 		completion: None,
 		sleep_timer: None,
-		note: false,
-		location: false,
+		note: None,
+		location: None,
 		joined: layout::Joined::default(),
 	};
 
@@ -2378,11 +2378,11 @@ fn the_cache_key_holds_until_a_traced_detail_changes() {
 		block("Standup", "09:00 – 10:00", 1.0),
 		block("Standup", "09:00 – 09:30", 0.5),
 		Block {
-			note: true,
+			note: Some("note".into()),
 			..block("Standup", "09:00 – 09:30", 1.0)
 		},
 		Block {
-			location: true,
+			location: Some("https://example.com".into()),
 			..block("Standup", "09:00 – 09:30", 1.0)
 		},
 	] {
@@ -3738,6 +3738,89 @@ fn a_habit_events_record_button_has_margins_and_leaves_the_rest_clickable() {
 	}
 }
 
+/// What a click at `point` on `canvas` sends.
+fn clicked(canvas: DayCanvas, point: Point) -> Vec<Message> {
+	let element: Element<'_, Message> = canvas_widget(canvas).width(600).height(1440).into();
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(600.0, 1440.0),
+		element,
+	);
+	ui.point_at(point);
+	ui.simulate([
+		iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+		iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+	]);
+	ui.into_messages().collect()
+}
+
+#[test]
+fn a_blocks_note_and_location_icons_open_the_note_and_the_map() {
+	let mut canvas = canvas_with_one_block();
+	// An hour and a half leaves room for the icons under the title and time.
+	canvas.blocks[0].end_min = 10 * 60 + 30;
+	canvas.blocks[0].note = Some("agenda".into());
+	canvas.blocks[0].location = Some("https://maps.example/office".into());
+	let bounds = canvas.block_rect(&canvas.blocks[0], 600.0);
+	let label = label_layout(bounds, "Standup", "09:00 – 09:30", 12.0);
+	let slots = mark_slots(bounds, label.bottom, false, marks(true, true));
+	let [(Mark::Note, note), (Mark::Location, pin)] = slots[..] else {
+		panic!("both icons should fit: {slots:?}");
+	};
+
+	let opened_note = |messages: &[Message]| {
+		messages
+			.iter()
+			.any(|m| matches!(m, Message::Notes(crate::notes::Action::Open(id)) if id == "agenda"))
+	};
+	let opened_map = |messages: &[Message]| {
+		messages.iter().any(|m| {
+			matches!(m, Message::Travel(crate::travel::Action::OpenLocation(url))
+				if url == "https://maps.example/office")
+		})
+	};
+	let opened_event = |messages: &[Message]| {
+		messages
+			.iter()
+			.any(|m| matches!(m, Message::Event(EventMessage::EventOpened(id)) if id == "standup"))
+	};
+
+	// Each icon, and the slack just outside its corner, opens what it marks
+	// and not the event.
+	for point in [note.center(), Point::new(note.x - 1.0, note.y - 1.0)] {
+		let messages = clicked(canvas_clone(&canvas), point);
+		assert!(opened_note(&messages), "{point:?}");
+		assert!(
+			!opened_map(&messages) && !opened_event(&messages),
+			"{point:?}"
+		);
+	}
+	for point in [
+		pin.center(),
+		Point::new(pin.x + pin.width + 1.0, pin.center().y),
+	] {
+		let messages = clicked(canvas_clone(&canvas), point);
+		assert!(opened_map(&messages), "{point:?}");
+		assert!(
+			!opened_note(&messages) && !opened_event(&messages),
+			"{point:?}"
+		);
+	}
+
+	// The rest of the block still opens the event.
+	let messages = clicked(
+		canvas_clone(&canvas),
+		Point::new(bounds.center_x(), bounds.y + 6.0),
+	);
+	assert!(opened_event(&messages));
+	assert!(!opened_note(&messages) && !opened_map(&messages));
+
+	// A block without them has nothing there to press.
+	canvas.blocks[0].note = None;
+	canvas.blocks[0].location = None;
+	assert!(canvas.mark_at(note.center(), 600.0).is_none());
+}
+
 #[test]
 fn an_event_without_a_habit_has_no_record_button() {
 	let canvas = canvas_with_one_block();
@@ -4349,12 +4432,12 @@ fn a_block_is_marked_when_notes_are_connected_to_its_event() {
 	let snapshot = calendar::sample_snapshot();
 	let (event, other) = (snapshot.events[0].clone(), snapshot.events[1].clone());
 	state.calendar = calendar::Store::with_snapshot(snapshot);
-	assert!(!has_notes(&state, &event));
+	assert_eq!(newest_note(&state, &event), None);
 
 	let link = crate::notes::target_of(&state, &event).unwrap();
-	state.notes.library.create("Agenda", vec![link]);
-	assert!(has_notes(&state, &event));
-	assert!(!has_notes(&state, &other));
+	let agenda = state.notes.library.create("Agenda", vec![link]);
+	assert_eq!(newest_note(&state, &event), Some(agenda));
+	assert_eq!(newest_note(&state, &other), None);
 }
 
 #[test]
