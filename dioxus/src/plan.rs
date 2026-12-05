@@ -40,6 +40,23 @@ impl PlanView {
 	pub fn menu_label(self) -> &'static str {
 		self.label()
 	}
+
+	/// The label on a narrow screen, where the full one would be clipped.
+	pub fn short_label(self) -> &'static str {
+		match self {
+			Self::MultiDay => "Multi-day",
+			Self::Month => "Month",
+			Self::Schedule => "Schedule",
+		}
+	}
+
+	/// The label on the narrowest phones, where even the short one is too wide.
+	pub fn tiny_label(self) -> &'static str {
+		match self {
+			Self::MultiDay => "Plan",
+			Self::Month | Self::Schedule => self.short_label(),
+		}
+	}
 }
 
 /// The lists beneath the Tasks button.
@@ -912,6 +929,14 @@ mod tests {
 		assert_eq!(
 			PlanView::ALL.map(PlanView::menu_label),
 			["Multi-day view", "Month view", "Schedule view"]
+		);
+		assert_eq!(
+			PlanView::ALL.map(PlanView::short_label),
+			["Multi-day", "Month", "Schedule"]
+		);
+		assert_eq!(
+			PlanView::ALL.map(PlanView::tiny_label),
+			["Plan", "Month", "Schedule"]
 		);
 	}
 }

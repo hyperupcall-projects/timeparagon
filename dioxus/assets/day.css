@@ -94,25 +94,26 @@ textarea {
     flex: none;
     display: flex;
     align-items: stretch;
-    min-height: 44px;
-    background: var(--card);
+    min-height: 38px;
+    background: transparent;
     color: var(--on-card);
-    border: 1px solid var(--edge);
+    border: 1px solid transparent;
     border-radius: var(--radius-control);
-    box-shadow: var(--shadow-button);
     overflow: hidden;
 }
 
+/* Lit like the other tabs, so Plan reads as one of them. */
 .plan-switch.active {
-    background: var(--accent);
-    border-color: var(--accent-edge);
-    color: var(--on-accent);
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--on-accent-soft);
+    box-shadow: var(--shadow-nav);
 }
 
 .plan-main,
 .plan-toggle {
     appearance: none;
-    padding: 0 9px;
+    padding: 0 10px;
     border: none;
     background: transparent;
     color: inherit;
@@ -120,15 +121,24 @@ textarea {
     cursor: pointer;
 }
 
-/* A thumb-sized target: the chevron is the part people miss. */
+/* The chevron keeps its own full-size target beside the label. */
 .plan-toggle {
     flex: none;
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 38px;
+    min-height: 38px;
     padding: 0;
     border-left: 1px solid var(--hairline);
-    font-size: 22px;
+    font-size: 16px;
     line-height: 1;
+}
+
+.plan-switch.active .plan-toggle {
+    border-left-color: color-mix(in srgb, currentColor 30%, transparent);
+}
+
+.plan-label-short,
+.plan-label-tiny {
+    display: none;
 }
 
 .plan-main:active,
@@ -4659,6 +4669,22 @@ textarea {
         overflow: hidden;
         text-overflow: ellipsis;
     }
+
+    .plan-label-full {
+        display: none;
+    }
+
+    .plan-label-short {
+        display: inline;
+    }
+}
+
+/* Between the usual breakpoints, the short label needs a little more room. */
+@media (max-width: 400px) {
+    .plan-main {
+        padding: 0 4px;
+        font-size: 12px;
+    }
 }
 
 /* Keep every destination visible on small phones. */
@@ -4679,6 +4705,17 @@ textarea {
     .plan-main {
         padding: 0 3px;
         font-size: 12px;
+    }
+}
+
+/* On the narrowest phones only Plan itself fits beside the chevron. */
+@media (max-width: 340px) {
+    .plan-label-short {
+        display: none;
+    }
+
+    .plan-label-tiny {
+        display: inline;
     }
 }
 

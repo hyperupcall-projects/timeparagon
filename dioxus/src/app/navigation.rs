@@ -238,9 +238,12 @@ pub(super) fn Topbar() -> Element {
 					div { class: if plan_active { "plan-switch active" } else { "plan-switch" },
 						button {
 							class: "plan-main",
+							aria_label: plan_view().label(),
 							aria_pressed: (page() == Page::Plan).to_string(),
 							onclick: move |_| plan_nav.choose(plan_view()),
-							"{plan_view().label()}"
+							span { class: "plan-label-full", aria_hidden: "true", "{plan_view().label()}" }
+							span { class: "plan-label-short", aria_hidden: "true", "{plan_view().short_label()}" }
+							span { class: "plan-label-tiny", aria_hidden: "true", "{plan_view().tiny_label()}" }
 						}
 						button {
 							class: "plan-toggle",
