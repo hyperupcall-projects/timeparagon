@@ -71,13 +71,15 @@ pub(crate) fn weekday_choices(
 
 /// The full repeat editor: the switch, how often it repeats and when the
 /// series finishes, with a Preview of the days it falls on from `anchor`,
-/// its first day.
+/// its first day. A `locked` switch stays on and greyed out, for items such
+/// as habits that always repeat; how often they repeat can still change.
 #[component]
 pub fn RepeatEditor(
 	rule: Rule,
 	anchor: NaiveDate,
 	first_day: FirstDayOfWeek,
 	busy: bool,
+	#[props(default)] locked: bool,
 	on_action: EventHandler<Action>,
 ) -> Element {
 	let mut preview = use_signal(|| None::<NaiveDate>);
@@ -88,10 +90,10 @@ pub fn RepeatEditor(
 		div { class: "repeat",
 			div { class: "repeat-head",
 				button {
-					class: "source-row repeat-switch",
+					class: if locked { "source-row repeat-switch locked" } else { "source-row repeat-switch" },
 					role: "switch",
 					aria_checked: repeating.to_string(),
-					disabled: busy,
+					disabled: busy || locked,
 					onclick: move |_| {
 						on_action.call(Action::Repeat(if repeating { RepeatMode::Never } else { RepeatMode::Weekly }))
 					},

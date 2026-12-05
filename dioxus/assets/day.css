@@ -2646,6 +2646,17 @@ textarea {
     cursor: default;
 }
 
+.repeat-switch.locked {
+    cursor: not-allowed;
+}
+
+/* Always on, as a disabled native control reads: still green, but faded
+   and dulled towards grey. */
+.repeat-switch.locked .source-switch {
+    filter: grayscale(0.4);
+    opacity: 0.6;
+}
+
 .repeat-switch .chip-icon {
     opacity: 1;
 }

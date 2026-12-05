@@ -129,12 +129,14 @@ enum MonthlyPick {
 
 /// The full repeat editor: the switch, how often it repeats and when the
 /// series finishes. `on_preview`, when given, is sent by the button that
-/// opens the calendar preview.
+/// opens the calendar preview. A `locked` switch stays on and greyed out, for
+/// items such as habits that always repeat; how often can still change.
 pub fn editor<'a, F>(
 	rule: &'a recurrence::Rule,
 	first_day: FirstDayOfWeek,
 	metrics: &Metrics,
 	busy: bool,
+	locked: bool,
 	on_preview: Option<Message>,
 	map: F,
 ) -> Element<'a, Message>
@@ -153,20 +155,38 @@ where
 		row![
 			repeat_icon(size + 3.0),
 			controls::field_label("Repeat", size),
-			controls::toggler(repeating).size(size + 5.0),
+			controls::toggler(repeating)
+				.size(size + 5.0)
+				.style(move |theme, status| {
+					let style = controls::toggler_style(theme, status);
+					if locked {
+						greyed_toggler(theme, style)
+					} else {
+						style
+					}
+				}),
 		]
 		.spacing(8)
 		.align_y(Alignment::Center),
 	)
 	.padding(0)
 	.style(bare)
-	.on_press_maybe(enabled.then(|| {
+	.on_press_maybe((enabled && !locked).then(|| {
 		send(recurrence::Action::Repeat(if repeating {
 			RepeatMode::Never
 		} else {
 			RepeatMode::Weekly
 		}))
 	}));
+	// A locked switch shows it cannot be pressed, as a disabled native one
+	// does.
+	let toggle: Element<'a, Message> = if locked {
+		mouse_area(toggle)
+			.interaction(mouse::Interaction::NotAllowed)
+			.into()
+	} else {
+		toggle.into()
+	};
 	// As tall with the preview button as without, so turning the repeat on
 	// does not move what follows.
 	let mut header = row![toggle, Space::new().width(Fill)]
@@ -448,6 +468,31 @@ fn choice<'a, V: Copy + Eq>(
 }
 
 /// A button that is only its content.
+/// A switch that cannot be changed, greyed as a disabled native one is:
+/// still mostly its accent, but dulled towards grey.
+fn greyed_toggler(
+	theme: &Theme,
+	style: iced::widget::toggler::Style,
+) -> iced::widget::toggler::Style {
+	let palette = theme.extended_palette();
+	let toward_grey = |color: Color, grey: Color| Color {
+		r: color.r * 0.6 + grey.r * 0.4,
+		g: color.g * 0.6 + grey.g * 0.4,
+		b: color.b * 0.6 + grey.b * 0.4,
+		a: 1.0,
+	};
+	let edge = toward_grey(
+		palette.primary.strong.color,
+		palette.background.stronger.color,
+	);
+	iced::widget::toggler::Style {
+		background: toward_grey(palette.primary.base.color, palette.background.strong.color).into(),
+		background_border_color: edge,
+		foreground_border_color: edge,
+		..style
+	}
+}
+
 fn bare(theme: &Theme, _status: button::Status) -> button::Style {
 	button::Style {
 		background: None,
@@ -888,7 +933,15 @@ mod tests {
 			let mut ui = Simulator::with_size(
 				Settings::default(),
 				size,
-				editor(&rule, first_day, &Metrics::of(size), false, None, edit),
+				editor(
+					&rule,
+					first_day,
+					&Metrics::of(size),
+					false,
+					false,
+					None,
+					edit,
+				),
 			);
 			ui.click("Sun").unwrap();
 			assert!(sent(
@@ -907,7 +960,15 @@ mod tests {
 		let mut ui = Simulator::with_size(
 			Settings::default(),
 			size,
-			editor(&never, FirstDayOfWeek::Sunday, &metrics, false, None, edit),
+			editor(
+				&never,
+				FirstDayOfWeek::Sunday,
+				&metrics,
+				false,
+				false,
+				None,
+				edit,
+			),
 		);
 		assert!(ui.find("When").is_err());
 		ui.click("Repeat").unwrap();
@@ -920,13 +981,46 @@ mod tests {
 		let mut ui = Simulator::with_size(
 			Settings::default(),
 			size,
-			editor(&weekly, FirstDayOfWeek::Sunday, &metrics, false, None, edit),
+			editor(
+				&weekly,
+				FirstDayOfWeek::Sunday,
+				&metrics,
+				false,
+				false,
+				None,
+				edit,
+			),
 		);
 		for label in ["When", "Every", "Finishes", "Forever", "Until", "After"] {
 			assert!(ui.find(label).is_ok(), "{label}");
 		}
 		ui.click("Repeat").unwrap();
 		assert!(sent(
+			ui.into_messages(),
+			recurrence::Action::Repeat(RepeatMode::Never)
+		));
+	}
+
+	#[test]
+	fn a_locked_repeat_stays_on_and_cannot_be_turned_off() {
+		let size = iced::Size::new(400.0, 600.0);
+		let weekly = recurrence::Rule::weekly(NaiveDate::from_ymd_opt(2026, 10, 29).unwrap());
+		let mut ui = Simulator::with_size(
+			Settings::default(),
+			size,
+			editor(
+				&weekly,
+				FirstDayOfWeek::Sunday,
+				&Metrics::of(size),
+				false,
+				true,
+				None,
+				edit,
+			),
+		);
+		assert!(ui.find("Every").is_ok());
+		ui.click("Repeat").unwrap();
+		assert!(!sent(
 			ui.into_messages(),
 			recurrence::Action::Repeat(RepeatMode::Never)
 		));
@@ -945,6 +1039,7 @@ mod tests {
 				&rule,
 				FirstDayOfWeek::Sunday,
 				&Metrics::of(size),
+				false,
 				false,
 				None,
 				edit,

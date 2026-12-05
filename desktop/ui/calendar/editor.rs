@@ -310,6 +310,7 @@ pub fn event_editor<'a>(
 		state.config.calendar.first_day_of_week,
 		metrics,
 		false,
+		event.is_habit(),
 		Some(Message::EventEdit(
 			EventEditMessage::EventEditRepeatPreview(Some(calendar::first_of_month(
 				draft.start.date_naive(),

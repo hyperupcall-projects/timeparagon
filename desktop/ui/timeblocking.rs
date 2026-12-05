@@ -569,6 +569,7 @@ fn repeat_field<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Ele
 		state.config.calendar.first_day_of_week,
 		metrics,
 		busy,
+		false,
 		None,
 		move |action| msg(crate::task_editor::Action::Repeat(id.clone(), action)),
 	)

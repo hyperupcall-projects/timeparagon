@@ -1715,6 +1715,7 @@ fn EventEditor(
 					anchor,
 					first_day: context.settings.first_day_of_week,
 					busy: is_busy || assigned,
+					locked: habit,
 					on_action: move |action: recurrence::Action| {
 						let mut draft = draft.write();
 						draft.recurrence_changed = true;
