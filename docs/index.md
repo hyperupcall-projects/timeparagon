@@ -6,7 +6,7 @@ TimeParagon is a super app for managing your life. The app is designed to:
 
 - Improve life satisfaction.
 - Maximize flow state.
-- Minimize friction points within productivity workflows.
+- Minimize friction points in productivity workflows.
 - Minimize context-switching between apps.
 
 It:
@@ -98,17 +98,18 @@ To use all features, a bit of setup is required. See [Setup](./setup.md) for ste
 
 AI-generated product documentation:
 
-- [Meeetings](./docs/meetings.md)
-- [Notes](./docs/notes.md)
-- [Reminders](./docs/reminders.md)
-- [Routines](./docs/routines.md)
-- [Shortcut Daemon](./docs/shortcut-daemon.md)
-- [Voice input](./docs/voice-input.md)
+- [Meetings](./meetings.md)
+- [Notes](./notes.md)
+- [Reminders](./reminders.md)
+- [Routines](./routines.md)
+- [Shortcut daemon](./shortcut-daemon.md)
+- [Sleep alarms](./sleep-alarms.md)
+- [Voice input](./voice-input.md)
 
 ## Technical Documentation
 
 AI-generated technical documentation:
 
-- [Design Internals](./docs/design-internals.md)
-- [Data model](./docs/data-model.md): what is stored where, identifiers, and the shape of every record.
-- [Database schema](./docs/database-schema.md): every SQLite table, trigger and JSON column, plus sync internals.
+- [Design internals](./design-internals.md)
+- [Data model](./data-model.md)
+- [Database schema](./database-schema.md)

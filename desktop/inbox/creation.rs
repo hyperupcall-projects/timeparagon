@@ -85,7 +85,6 @@ pub(crate) fn capture(state: &mut State, capture: Capture) -> Task<Message> {
 	let Some(draft) = state.inbox.draft.as_mut() else {
 		return Task::none();
 	};
-	draft.capture_menu = false;
 	if draft.saving || draft.fetching || busy || draft.capture == capture {
 		return Task::none();
 	}

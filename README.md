@@ -1,6 +1,6 @@
 # TimeParagon
 
-Easily manage and track your life with a single app. It is designed to improve life satisfaction, maximize flow state, and minimize friction points within productivity workflows
+Easily manage and track your life with a single app. It is designed to improve life satisfaction, maximize flow state, and minimize friction points in productivity workflows
 
 ## Tour
 
@@ -41,29 +41,29 @@ Of course, there's also week, 2-week, and month views:
 	- Apply custom search or filter:
 		- Show only events that satisfy a filter, like string search, time of day, project, availability, public visibility, location, and more.
 - **Manage your calendar:**
+	- Manage the standard event metdata, plus projects, tags, and notes.
+	- _All event types support an "All-day combined" option._
+	- Improved location handling:
+		- Estimate and visualize travel time and distance based on event locations.
+		- Open locations or trip in Google Maps or OpenStreetMap.
 	- **Events:**
-		- Manage the same event metadata as Google Calendar, plus projects, tags, and notes.
 		- Create Google Meet and Zoom meetings; manage guest lists.
 		- Show join buttons for Google Meet and Zoom meetings.
 		- Send replies to [event invitations](https://support.google.com/calendar/answer/37135?hl=en&co=GENIE.Platform%3DDesktop).
-		- Location
-			- Estimate travel time and distance based on event locations.
-			- Open locations or trip in Google Maps or OpenStreetMap.
 	- **Time blocks:**
-		- Like a regular event, but has special interface for planning and focusing for many tasks or deep work.
-		- Easily add/remove tasks to the time block.
+		- Like an event, but has UI for planning, then focusing on tasks. Great for deep work.
+		- Easily add/remove tasks and habits to the time block.
 		- Has special focus mode:
 			- Area to brain dump.
 			- Automatic pomodoro timer.
 			- Record distractions into chosen "negative" habits.
 	- **Sleep:**
-		- Manage planned sleep times like events.
-		- Track time slept per night.
-		- Set DnD-bypassing wake-up alarms with custom sounds.
-		- Track sleep quality (TODO).
-		- Switch Android notification modes around bedtime and wake-up.
+		- Plan sleep times, just like events.
+		- Record and visualize sleep duration and quality (TODO) over time.
+		- Link wake-up alarms directly to sleep event; customize offset and alarm around.
+		- Includes automations to change phone mode (ie. Do not Disturb), on sleep or wake times.
 - **Capture and manage tasks**:
-	- Manage the same task metadata as Google Tasks, plus projects, tags, priorities, projects, notes, and estimated duration.
+	- Manage standard task metaddata like priorities, projects, and estimated duration.
 	- Create tasks:
 		- By text input
 			- Supports [Todoist keywords](https://www.todoist.com/help/todoist/features/use-task-quick-add-in-todoist-va4Lhpzz).
@@ -110,10 +110,11 @@ Of course, there's also week, 2-week, and month views:
     - Grounding (meditation), Briefing (new email, slack) (TODO)
   - **Focus:**
     - See what the focus of the day/week/month is (TODO).
-- **Manage projects:** (TODO)
+- **Manage projects:**
 	- Groups related events, tasks, notes, autolaunchers, objectives, and goals.
 	- View as list, kanban, or calendar (TODO).
-	- During events and tasks associated with a project, easily launch and position the apps/windows necesssary to do the work. (TODO)
+	- During events and tasks associated with a project, easily launch and position the apps/windows necesssary to do the work (TODO).
+	- Connect folders and files on file system to project (TODO).
 	- Allow voice recording ideas related to project, and AI process into summary that might be general idea, or actual task (TODO).
 - **Notes:**
 	- Associate notes with any entity.

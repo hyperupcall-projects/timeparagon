@@ -814,17 +814,15 @@ fn creation_form<'a>(
 	let cancel = (!draft.saving).then_some(msg(Action::Cancel));
 
 	let capture = draft.capture;
-	let title: Element<'a, Message> = if capture == Capture::Manual {
-		text("Manual entry")
-			.size(label + 2.0)
-			.font(iced::Font {
-				weight: iced::font::Weight::Bold,
-				..iced::Font::DEFAULT
-			})
-			.into()
-	} else {
-		capture_chooser(draft, busy, metrics)
-	};
+	// How the item is being taken in, as chosen from the footer's New buttons.
+	let mut title = row![].spacing(8).align_y(Center);
+	if let Some(icon) = capture_icon(capture, label + 6.0) {
+		title = title.push(icon);
+	}
+	let title = title.push(text(capture.label()).size(label + 2.0).font(iced::Font {
+		weight: iced::font::Weight::Bold,
+		..iced::Font::DEFAULT
+	}));
 	let heading = row![
 		title,
 		Space::new().width(Fill),
@@ -938,67 +936,51 @@ fn capture_icon<'a>(capture: Capture, size: f32) -> Option<Element<'a, Message>>
 	}
 }
 
-/// How wide the capture chooser's list opens.
-const CAPTURE_MENU_WIDTH: f32 = 260.0;
+/// How wide the footer's New list opens.
+const NEW_MENU_WIDTH: f32 = 260.0;
 
-/// The multimedia source chosen at the top of the form, opening a list of the
-/// other multimedia inputs: recording, text, camera or file upload.
-fn capture_chooser<'a>(draft: &'a Draft, busy: bool, metrics: &Metrics) -> Element<'a, Message> {
+/// The list the multimedia New button opens: the ways to take an item in
+/// from voice, text or a picture, in a card rising from the foot of the panel
+/// over that button. Choosing one opens the form already set to it.
+pub(super) fn new_menu<'a>(metrics: &Metrics, footer_width: f32) -> Element<'a, Message> {
+	let dismiss = mouse_area(container(Space::new()).width(Fill).height(Fill)).on_press(
+		Message::Navigation(crate::app::NavigationMessage::NewMenuToggled),
+	);
 	let label = metrics.label();
 	let icon_size = label + 6.0;
-	let entry = |capture: Capture, chosen: bool| {
-		let mut content = row![].spacing(8).align_y(Center);
-		content = content.push(
-			capture_icon(capture, icon_size)
-				.unwrap_or_else(|| Space::new().width(icon_size).height(icon_size).into()),
-		);
-		content = content.push(text(capture.label()).size(label).width(Fill));
-		button(content)
-			.width(Fill)
-			.padding([6, 10])
-			.style(move |theme, status| {
-				if chosen {
-					crate::ui::controls::primary(theme, status)
-				} else {
-					crate::ui::controls::ghost(theme, status)
-				}
-			})
-			.on_press(msg(Action::Capture(capture)))
-	};
 	let mut list = column![].spacing(2).width(Fill);
 	for capture in Capture::MULTIMEDIA {
-		list = list.push(entry(capture, capture == draft.capture));
+		let mut content = row![].spacing(8).align_y(Center);
+		if let Some(icon) = capture_icon(capture, icon_size) {
+			content = content.push(icon);
+		}
+		content = content.push(text(capture.label()).size(label).width(Fill));
+		list = list.push(
+			button(content)
+				.width(Fill)
+				.padding([8, 10])
+				.style(crate::ui::controls::ghost)
+				.on_press(msg(Action::NewMultimedia(capture))),
+		);
 	}
-	let menu = container(list)
+	let width = (footer_width - 12.0).clamp(96.0, NEW_MENU_WIDTH);
+	let card = container(list)
+		.id("new-menu")
+		.width(width)
 		.padding(4)
-		.width(Fill)
 		.style(crate::ui::controls::surface);
-
-	let mut current = row![].spacing(8).align_y(Center);
-	if let Some(icon) = capture_icon(draft.capture, icon_size) {
-		current = current.push(icon);
-	}
-	current = current
-		.push(
-			text(draft.capture.label())
-				.size(label + 2.0)
-				.font(iced::Font {
-					weight: iced::font::Weight::Bold,
-					..iced::Font::DEFAULT
-				}),
-		)
-		.push(text("▾").size(label));
-	let toggle = button(current)
-		.padding([4, 8])
-		.style(crate::ui::controls::secondary)
-		.on_press_maybe((!busy).then_some(msg(Action::CaptureMenu(!draft.capture_menu))));
-	super::anchored_menu::anchored_popover(
-		iced::widget::container(toggle).id("capture-chooser"),
-		iced::widget::opaque(menu),
-		draft.capture_menu && !busy,
-		msg(Action::CaptureMenu(false)),
-		CAPTURE_MENU_WIDTH.min(metrics.size.width - 24.0).max(160.0),
-	)
+	let aligned = column![
+		Space::new().height(Fill),
+		container(iced::widget::opaque(card))
+			.center_x(footer_width)
+			.padding(iced::Padding {
+				bottom: super::PANEL_ACTION_HEIGHT + 4.0,
+				..Default::default()
+			}),
+	]
+	.width(Fill)
+	.height(Fill);
+	stack![dismiss, aligned].into()
 }
 
 /// Where a pasted link came from, and a way to stop treating it as one.
@@ -1491,45 +1473,106 @@ mod tests {
 	}
 
 	#[test]
-	fn the_capture_chooser_offers_typing_or_reading_the_item_in() {
+	fn the_form_names_how_the_item_is_taken_in_without_offering_another_way() {
 		let mut state = sidebar_state();
 		{
 			let mut ui = simulator(&state, 400.0);
+			assert!(ui.find("Manual entry").is_ok());
 			assert!(ui.find("Time Block").is_ok());
 			assert!(ui.find("Record voice").is_err());
 			assert!(ui.find("Start recording").is_err());
 		}
 		let _ = crate::app::update(&mut state, msg(Action::Cancel));
-		let _ = crate::app::update(&mut state, msg(Action::NewMultimedia));
+		let _ = crate::app::update(&mut state, msg(Action::NewMultimedia(Capture::Voice)));
 		assert_eq!(state.inbox.draft.as_ref().unwrap().capture, Capture::Voice);
-		click_through(&mut state, "Record voice");
+		{
+			let mut ui = simulator(&state, 400.0);
+			assert!(ui.find("Record voice").is_ok());
+			assert!(ui.find("Start recording").is_ok());
+			assert!(ui.find("Task, or paste a link").is_ok());
+			for other in [Capture::Text, Capture::Picture, Capture::Upload] {
+				assert!(ui.find(other.label()).is_err(), "{other:?} offered");
+			}
+			assert!(ui.find("Manual entry").is_err());
+		}
+		let _ = crate::app::update(&mut state, msg(Action::Cancel));
+		let _ = crate::app::update(&mut state, msg(Action::NewMultimedia(Capture::Text)));
+		let mut ui = simulator(&state, 400.0);
+		assert!(ui.find("Paste text").is_ok());
+		assert!(ui.find("Record voice").is_err());
+		// Only what is read is offered, and there is nothing to add yet.
+		assert!(ui.find("Find events").is_ok());
+		assert!(ui.find("Time Block").is_err());
+		ui.click("Add").unwrap();
+		assert!(
+			ui.into_messages()
+				.all(|m| !matches!(m, Message::Inbox(Action::Create)))
+		);
+	}
+
+	#[test]
+	fn the_multimedia_new_button_lists_the_ways_to_add_before_opening_the_form() {
+		use crate::app::{Popup, Sidebar};
+		use iced::widget::Id;
+		let mut state = state_with_task("");
+		state.sidebar = Some(Sidebar {
+			width: 400.0,
+			side: crate::panel::Side::Left,
+		});
+		{
+			let mut ui = simulator(&state, 400.0);
+			for capture in Capture::MULTIMEDIA {
+				assert!(ui.find(capture.label()).is_err(), "{capture:?}");
+			}
+		}
+		let messages: Vec<_> = {
+			let mut ui = simulator(&state, 400.0);
+			ui.click(Id::new("panel-add-multimedia")).unwrap();
+			ui.into_messages().collect()
+		};
+		for message in messages {
+			let _ = crate::app::update(&mut state, message);
+		}
+		assert_eq!(state.popup, Some(Popup::NewMenu));
+		assert!(state.inbox.draft.is_none(), "the form waits for a choice");
 		{
 			let mut ui = simulator(&state, 400.0);
 			for capture in Capture::MULTIMEDIA {
 				assert!(ui.find(capture.label()).is_ok(), "{capture:?}");
 			}
-			assert!(ui.find("Manual entry").is_err());
+			// The footer stays put underneath.
+			assert!(ui.find(Id::new("panel-add-task")).is_ok());
 		}
+
 		click_through(&mut state, "Paste text");
-		assert_eq!(state.inbox.draft.as_ref().unwrap().capture, Capture::Text);
-		{
-			let mut ui = simulator(&state, 400.0);
-			// Only what is read is offered, and there is nothing to add yet.
-			assert!(ui.find("Find events").is_ok());
-			assert!(ui.find("Time Block").is_err());
-			ui.click("Add").unwrap();
-			assert!(
-				ui.into_messages()
-					.all(|m| !matches!(m, Message::Inbox(Action::Create)))
-			);
-		}
-		click_through(&mut state, "Paste text");
-		click_through(&mut state, "Record voice");
-		assert_eq!(state.inbox.draft.as_ref().unwrap().capture, Capture::Voice);
+		assert_eq!(state.popup, None);
+		assert_eq!(
+			state.inbox.draft.as_ref().map(|draft| draft.capture),
+			Some(Capture::Text)
+		);
 		let mut ui = simulator(&state, 400.0);
-		assert!(ui.find("Start recording").is_ok());
-		assert!(ui.find("Find events").is_err());
-		assert!(ui.find("Task, or paste a link").is_ok());
+		assert!(ui.find("Find events").is_ok());
+		assert!(ui.find(Id::new("new-menu")).is_err());
+	}
+
+	#[test]
+	fn the_new_list_puts_itself_away_when_clicked_outside() {
+		use crate::app::{NavigationMessage, Popup};
+		let mut state = state_with_task("");
+		let _ = crate::app::update(
+			&mut state,
+			Message::Navigation(NavigationMessage::NewMenuToggled),
+		);
+		let messages: Vec<_> = {
+			let mut ui = simulator(&state, 400.0);
+			ui.click("Reply to Sam").unwrap();
+			ui.into_messages().collect()
+		};
+		for message in messages {
+			let _ = crate::app::update(&mut state, message);
+		}
+		assert_ne!(state.popup, Some(Popup::NewMenu));
+		assert!(state.inbox.draft.is_none());
 	}
 
 	#[test]

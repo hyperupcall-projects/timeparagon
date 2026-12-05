@@ -3343,6 +3343,12 @@ fn an_open_event_closes_before_a_calendar_popup_but_not_before_a_menu() {
 		escape(&state),
 		Some(Message::Navigation(NavigationMessage::PopupDismissed))
 	));
+
+	state.popup = Some(Popup::NewMenu);
+	assert!(matches!(
+		escape(&state),
+		Some(Message::Navigation(NavigationMessage::PopupDismissed))
+	));
 }
 
 #[test]
@@ -3382,7 +3388,12 @@ fn the_log_and_the_navigation_menus_keep_their_own_rules() {
 	let logs = || Message::Navigation(NavigationMessage::ActivityLogToggled);
 
 	// The log puts the menus away.
-	for popup in [Popup::ViewMenu, Popup::DoPlanMenu, Popup::MoreMenu] {
+	for popup in [
+		Popup::ViewMenu,
+		Popup::DoPlanMenu,
+		Popup::MoreMenu,
+		Popup::NewMenu,
+	] {
 		state.popup = Some(popup);
 		state.activity.open = false;
 		let _ = update(&mut state, logs());
@@ -3390,12 +3401,21 @@ fn the_log_and_the_navigation_menus_keep_their_own_rules() {
 		assert_eq!(state.popup, None, "{popup:?} makes way for the log");
 	}
 
-	// More puts the log away, and Plan leaves it open.
+	// More and the New list put the log away, and Plan leaves it open.
 	let _ = update(
 		&mut state,
 		Message::Navigation(NavigationMessage::MoreMenuToggled),
 	);
 	assert!(!state.activity.open);
+
+	state.popup = None;
+	state.activity.open = true;
+	let _ = update(
+		&mut state,
+		Message::Navigation(NavigationMessage::NewMenuToggled),
+	);
+	assert!(!state.activity.open);
+	assert_eq!(state.popup, Some(Popup::NewMenu));
 
 	state.popup = None;
 	state.activity.open = true;

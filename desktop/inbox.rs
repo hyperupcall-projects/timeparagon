@@ -122,8 +122,6 @@ pub struct Draft {
 	pub kind: Option<calendar::DraftKind>,
 	/// How the item is being captured.
 	pub capture: Capture,
-	/// The capture chooser at the top of the form is open.
-	pub capture_menu: bool,
 	pub editor: crate::task_editor::Editor,
 	pub title: String,
 	pub event: Option<Event>,
@@ -176,11 +174,10 @@ pub enum Action {
 	Search(TaskList, String),
 	/// Open the add something popup for manual entry.
 	NewTask,
-	/// Open the add something popup for multimedia entry.
-	NewMultimedia,
+	/// Open the add something popup to take the item in this way, as chosen
+	/// from the list the multimedia New button opens.
+	NewMultimedia(Capture),
 	KindSelected(calendar::DraftKind),
-	/// Open or close the capture chooser.
-	CaptureMenu(bool),
 	/// Take in the item this way instead.
 	Capture(Capture),
 	/// The "View in calendar" preview.
@@ -371,12 +368,19 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			open_draft(state, Capture::Manual);
 			operation::focus(Id::new(TITLE_FIELD))
 		}
-		Action::NewMultimedia => {
-			open_draft(state, Capture::Voice);
-			Task::none()
+		Action::NewMultimedia(capture) => {
+			state.close_popup(crate::app::Popup::NewMenu);
+			if state.inbox.draft.is_some() {
+				return creation::capture(state, capture);
+			}
+			open_draft(state, capture);
+			if capture == Capture::Text {
+				crate::image_input::focus_text()
+			} else {
+				Task::none()
+			}
 		}
 		Action::KindSelected(kind) => creation::select(state, kind),
-		Action::CaptureMenu(open) => edit(state, |draft| draft.capture_menu = open),
 		Action::Capture(capture) => creation::capture(state, capture),
 		Action::Preview(action) => preview::update(state, action),
 		Action::Cancel => {
@@ -970,7 +974,6 @@ pub(crate) fn new_something_at(
 		return focus;
 	};
 	draft.capture = Capture::Manual;
-	draft.capture_menu = false;
 	let day = start.date_naive().to_string();
 	draft.set_title(title);
 	draft.due = day.clone();

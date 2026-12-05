@@ -57,6 +57,14 @@ pub(super) fn update(state: &mut State, message: NavigationMessage) -> Task<Mess
 			if state.activity.open {
 				state.close_plan_menus();
 				state.close_popup(Popup::MoreMenu);
+				state.close_popup(Popup::NewMenu);
+			}
+			Task::none()
+		}
+		NavigationMessage::NewMenuToggled => {
+			// The list and the log rise from the same place.
+			if state.toggle_popup(Popup::NewMenu) {
+				state.activity.open = false;
 			}
 			Task::none()
 		}

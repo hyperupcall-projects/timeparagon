@@ -479,8 +479,9 @@ fn activity_class(busy: bool, attention: bool, unseen_error: bool) -> &'static s
 /// The foot of every page, as on the desktop: what is happening in the
 /// background, or Logs when nothing is, which opens the log either way, and
 /// the two New buttons, a picture for multimedia entry and a hand for manual
-/// entry. Choosing a time or an alarm's minute brings a bar of its own, which
-/// takes the footer's place.
+/// entry. The picture opens a list of the ways to add, rising from the
+/// footer, and the sheet opens on the one chosen. Choosing a time or an
+/// alarm's minute brings a bar of its own, which takes the footer's place.
 #[component]
 pub(super) fn PanelFooter() -> Element {
 	let SyncState {
@@ -505,6 +506,7 @@ pub(super) fn PanelFooter() -> Element {
 		loaded: data,
 		..
 	} = use_context::<DayData>();
+	let mut new_menu = use_signal(|| false);
 	// Opening the log, from this button or from More, clears the tint. A
 	// failure that arrives while the log is already open is on show, so it
 	// does not tint the button after the log closes.
@@ -529,8 +531,11 @@ pub(super) fn PanelFooter() -> Element {
 	let mut media_create = show_create;
 	let mut manual_capture = create_capture;
 	let mut manual_create = show_create;
+	let menu_open = new_menu() && can_create;
 	rsx! {
-		footer { id: "panel-footer", class: "panel-footer",
+		footer {
+			id: "panel-footer",
+			class: if menu_open { "panel-footer menu-open" } else { "panel-footer" },
 			button {
 				class: "{activity_class(busy, attention, unseen_error)}",
 				title: footer::LOGS_TIP,
@@ -543,11 +548,10 @@ pub(super) fn PanelFooter() -> Element {
 				class: "panel-add",
 				title: footer::MULTIMEDIA_TIP,
 				aria_label: "New multimedia entry",
+				aria_haspopup: "menu",
+				aria_expanded: menu_open.to_string(),
 				disabled: !can_create,
-				onclick: move |_| {
-					media_capture.set(crate::ai_input::Capture::Voice);
-					media_create.set(true);
-				},
+				onclick: move |_| new_menu.set(!new_menu()),
 				{footer_picture(footer::MULTIMEDIA)}
 				span { {footer::NEW_LABEL} }
 			}
@@ -562,6 +566,41 @@ pub(super) fn PanelFooter() -> Element {
 				},
 				{footer_picture(footer::MANUAL)}
 				span { {footer::NEW_LABEL} }
+			}
+			if menu_open {
+				NewMenu {
+					on_choose: move |capture| {
+						new_menu.set(false);
+						media_capture.set(capture);
+						media_create.set(true);
+					},
+					on_close: move |()| new_menu.set(false),
+				}
+			}
+		}
+	}
+}
+
+/// The list the multimedia New button opens, over the middle of the footer:
+/// each way to take an item in from voice, text or a picture.
+#[component]
+fn NewMenu(
+	on_choose: EventHandler<crate::ai_input::Capture>,
+	on_close: EventHandler<()>,
+) -> Element {
+	rsx! {
+		div { class: "menu-dismiss", onclick: move |_| on_close.call(()) }
+		div { class: "new-menu", role: "menu", aria_label: footer::MULTIMEDIA_TIP,
+			for option in crate::ai_input::Capture::MULTIMEDIA {
+				button {
+					key: "{option.label()}",
+					class: "capture-option",
+					r#type: "button",
+					role: "menuitem",
+					onclick: move |_| on_choose.call(option),
+					span { class: "capture-icon-slot", {option.icon()} }
+					"{option.label()}"
+				}
 			}
 		}
 	}
@@ -599,7 +638,74 @@ fn logs_icon() -> Element {
 #[cfg(test)]
 mod tests {
 	use super::activity_label;
+	use crate::ai_input::Capture;
+	use dioxus::prelude::*;
+	use std::{cell::Cell, rc::Rc};
 	use timeparagon_core::calendar::operations::LogEntry;
+
+	/// What the New list was last told: a way to add, or to close.
+	type Outcome = Rc<Cell<Option<Option<Capture>>>>;
+
+	fn new_menu(outcome: Outcome) -> Element {
+		let chosen = outcome.clone();
+		rsx! {
+			super::NewMenu {
+				on_choose: move |capture| chosen.set(Some(Some(capture))),
+				on_close: move |()| outcome.set(Some(None)),
+			}
+		}
+	}
+
+	#[test]
+	fn the_new_list_offers_each_way_to_add_and_reports_the_one_tapped() {
+		use dioxus::core::Mutation;
+		use dioxus::html::{
+			PlatformEventData, SerializedHtmlEventConverter, SerializedMouseData,
+			set_event_converter,
+		};
+		use std::any::Any;
+
+		let mut dom = VirtualDom::new_with_props(new_menu, Outcome::default());
+		dom.rebuild_in_place();
+		let html = dioxus_ssr::render(&dom);
+		let mut from = 0;
+		for capture in Capture::MULTIMEDIA {
+			let at = html[from..].find(capture.label()).expect(capture.label());
+			from += at;
+		}
+
+		// Tap each listener in turn, without leaning on the renderer's order.
+		set_event_converter(Box::new(SerializedHtmlEventConverter));
+		let mut outcomes = Vec::new();
+		for index in 0.. {
+			let outcome = Outcome::default();
+			let mut dom = VirtualDom::new_with_props(new_menu, outcome.clone());
+			let clicks: Vec<_> = dom
+				.rebuild_to_vec()
+				.edits
+				.into_iter()
+				.filter_map(|edit| match edit {
+					Mutation::NewEventListener { name, id } if name == "click" => Some(id),
+					_ => None,
+				})
+				.collect();
+			let Some(&target) = clicks.get(index) else {
+				break;
+			};
+			let event = dioxus::core::Event::new(
+				Rc::new(PlatformEventData::new(Box::<SerializedMouseData>::default()))
+					as Rc<dyn Any>,
+				true,
+			);
+			dom.runtime().handle_event("click", event, target);
+			outcomes.push(outcome.get().expect("every tap answers"));
+		}
+		assert_eq!(outcomes.len(), Capture::MULTIMEDIA.len() + 1);
+		assert!(outcomes.contains(&None), "tapping outside closes the list");
+		for capture in Capture::MULTIMEDIA {
+			assert!(outcomes.contains(&Some(capture)), "{capture:?}");
+		}
+	}
 
 	#[test]
 	fn the_footer_says_logs_unless_work_is_under_way() {

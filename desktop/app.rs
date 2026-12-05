@@ -315,6 +315,9 @@ pub enum Popup {
 	DoPlanMenu,
 	/// The More menu under the right-hand navigation group.
 	MoreMenu,
+	/// The ways to add from voice, text or a picture, rising from the
+	/// multimedia New button at the foot of the panel.
+	NewMenu,
 	/// The Calendars tab of the calendar header's View sheet.
 	CalendarMenu,
 	/// The Filter tab of the same sheet. The filter stays on after it closes.
@@ -556,6 +559,8 @@ pub enum NavigationMessage {
 	MoreMenuToggled,
 	/// The log of background work, opened from the foot of the panel.
 	ActivityLogToggled,
+	/// The multimedia New button at the foot of the panel was pressed.
+	NewMenuToggled,
 	/// Escape put away the popup on show.
 	PopupDismissed,
 }

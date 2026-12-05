@@ -415,11 +415,15 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		]
 		.width(Fill)
 		.height(Fill);
-		if state.sidebar.is_some() {
-			// The bottom bar belongs to the main panel; floating editors
-			// never participate in its layout.
+		// The bottom bar belongs to the main panel; floating editors never
+		// participate in its layout.
+		let footer_width = if state.sidebar.is_some() {
 			let borders = 2.0 * state.frame_border_width(state.main_window);
-			let footer_width = (state.calendar_width() - borders).max(1.0).min(size.width);
+			(state.calendar_width() - borders).max(1.0).min(size.width)
+		} else {
+			size.width
+		};
+		if state.sidebar.is_some() {
 			base = base.push(panel_footer(
 				state,
 				Length::Fixed(footer_width),
@@ -445,6 +449,7 @@ pub fn view(state: &State) -> Element<'_, Message> {
 				layers.push(do_plan_menu(state, &nav_metrics));
 			}
 			Some(Popup::MoreMenu) => layers.push(more_menu::view(state, &nav_metrics)),
+			Some(Popup::NewMenu) => layers.push(inbox::new_menu(&nav_metrics, footer_width)),
 			_ => {}
 		}
 		if state.activity.open {
@@ -1290,7 +1295,7 @@ fn footer_divider(theme: &iced::Theme) -> iced::widget::rule::Style {
 
 /// The bottom action bar: background activity / Logs on the left, beside
 /// the two New buttons, a picture for multimedia entry and a hand for manual
-/// entry.
+/// entry. The picture opens a list of the ways to add, rising from the footer.
 fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Element<'a, Message> {
 	let compact = available_width < 320.0;
 	let font_size = if compact { 11.0 } else { 12.0 };
@@ -1298,7 +1303,7 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 	let gap = if compact { 3.0 } else { 5.0 };
 	let pad = if compact { [0, 4] } else { [0, 6] };
 
-	let entry_button = |id: &'static str, picture, tip: &'static str, action| {
+	let entry_button = |id: &'static str, picture, tip: &'static str, message| {
 		let content = row![
 			footer_icon(FooterIcon::Entry(picture), icon_size),
 			text(footer::NEW_LABEL)
@@ -1321,7 +1326,7 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 				.height(Fill)
 				.padding(pad)
 				.style(crate::ui::controls::footer_entry)
-				.on_press(Message::Inbox(action)),
+				.on_press(message),
 				text(tip).size(12),
 				tooltip::Position::Top,
 			)
@@ -1339,14 +1344,14 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 			"panel-add-multimedia",
 			footer::MULTIMEDIA,
 			footer::MULTIMEDIA_TIP,
-			crate::inbox::Action::NewMultimedia,
+			Message::Navigation(NavigationMessage::NewMenuToggled),
 		),
 		Space::new().width(1),
 		entry_button(
 			"panel-add-task",
 			footer::MANUAL,
 			footer::MANUAL_TIP,
-			crate::inbox::Action::NewTask,
+			Message::Inbox(crate::inbox::Action::NewTask),
 		),
 	]
 	.spacing(0)

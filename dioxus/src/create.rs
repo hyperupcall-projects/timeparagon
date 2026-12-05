@@ -166,8 +166,7 @@ pub fn CreateSheet(
 	let mut task_details = use_signal(|| range.map(task_in_range).unwrap_or_default());
 	let mut proposals = use_signal(Vec::<NewEvent>::new);
 	let mut selected = use_signal(|| None::<usize>);
-	let mut capture = use_signal(move || capture);
-	let mut capture_menu = use_signal(|| false);
+	let capture = use_signal(move || capture);
 	let form = EventForm {
 		title,
 		description,
@@ -217,32 +216,6 @@ pub fn CreateSheet(
 	};
 	// Read events wait for one to be chosen before anything can be added.
 	let awaiting = capture().reads_events() && selected().is_none();
-	let mut choose = move |next: Capture| {
-		capture_menu.set(false);
-		if next == capture() || busy() || ai_active() {
-			return;
-		}
-		error.set(None);
-		if next.reads_events() {
-			if selected().is_none() && !proposals.read().is_empty() {
-				review.select(0);
-				kind.set(Kind::Event);
-			}
-		} else {
-			// The proposal on show goes back to the list, out of the way of
-			// what is typed in by hand.
-			if selected().is_some() {
-				review.stash();
-				selected.set(None);
-				title.set(String::new());
-				description.set(String::new());
-			}
-			if next == Capture::Voice {
-				kind.set(Kind::Task);
-			}
-		}
-		capture.set(next);
-	};
 	let tokens: Vec<String> = if kind() == Kind::Task {
 		task_input::detect(&title(), today, &projects)
 			.iter()
@@ -347,39 +320,10 @@ pub fn CreateSheet(
 		div { class: "modal-backdrop editor-backdrop",
 			form { class: "modal editor", role: "dialog", aria_label: "Add", onsubmit: submit,
 				div { class: "modal-head create-head",
-					if capture() == Capture::Manual {
-						span { class: "capture-label", "Manual entry" }
-					} else {
-						div { class: "capture-chooser",
-							button {
-								class: "btn capture-toggle",
-								r#type: "button",
-								aria_haspopup: "menu",
-								aria_expanded: capture_menu().to_string(),
-								disabled: busy() || ai_active(),
-								onclick: move |_| capture_menu.set(!capture_menu()),
-								{capture().icon()}
-								span { class: "capture-label", "{capture().label()}" }
-								span { class: "capture-caret", "aria-hidden": "true", "▾" }
-							}
-							if capture_menu() {
-								div { class: "color-menu-dismiss", onclick: move |_| capture_menu.set(false) }
-								div { class: "capture-menu", role: "menu", aria_label: "How to add",
-									for option in Capture::MULTIMEDIA {
-										button {
-											key: "{option.label()}",
-											class: "capture-option",
-											r#type: "button",
-											role: "menuitemradio",
-											aria_checked: (option == capture()).to_string(),
-											onclick: move |_| choose(option),
-											span { class: "capture-icon-slot", {option.icon()} }
-											"{option.label()}"
-										}
-									}
-								}
-							}
-						}
+					// How the item is being taken in, as chosen from the footer's New buttons.
+					span { class: "capture-heading",
+						{capture().icon()}
+						span { class: "capture-label", "{capture().label()}" }
 					}
 					div { class: "modal-titles" }
 					button {
@@ -943,6 +887,25 @@ mod media_tests {
 		for gone in ["Start recording", "Find events", "Custom color"] {
 			assert!(!html.contains(gone), "{gone} shown");
 		}
+	}
+	#[test]
+	fn a_multimedia_sheet_names_its_way_in_without_offering_the_others() {
+		fn app() -> Element {
+			rsx! {CreateSheet {settings:CalendarSettings::default(),projects:ProjectsSettings::default(),calendars:vec![],default_calendar:None,day:NaiveDate::from_ymd_opt(2026,11,17).unwrap(),capture:Capture::Text,on_created:|_|{},on_close:|_|{}}}
+		}
+		let mut dom = VirtualDom::new(app);
+		dom.rebuild_in_place();
+		let html = dioxus_ssr::render(&dom);
+		assert!(html.contains("Paste text"));
+		for other in [
+			Capture::Voice,
+			Capture::Picture,
+			Capture::Upload,
+			Capture::Manual,
+		] {
+			assert!(!html.contains(other.label()), "{other:?} offered");
+		}
+		assert!(!html.contains("aria-haspopup"));
 	}
 	#[test]
 	fn each_capture_shows_only_its_own_controls() {

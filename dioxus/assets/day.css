@@ -2929,6 +2929,7 @@ textarea {
    Logs), beside the two New buttons for multimedia and manual entry. */
 .panel-footer {
     flex: none;
+    position: relative;
     display: flex;
     height: var(--footer-height);
     padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -3008,6 +3009,35 @@ textarea {
     background: var(--card);
     color: var(--muted);
     cursor: default;
+}
+
+/* While the New list is up the footer rises above the calendar's own
+   floating marks, so nothing on the grid can cover the list. */
+.panel-footer.menu-open {
+    z-index: 40;
+}
+
+.panel-add[aria-expanded="true"] {
+    background: var(--pressed);
+}
+
+/* The ways to add from voice, text or a picture, rising from the
+   multimedia New button over the middle of the footer. */
+.new-menu {
+    position: absolute;
+    z-index: 21;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    display: grid;
+    gap: 2px;
+    width: min(320px, calc(100% - 16px));
+    padding: 4px;
+    background: var(--card);
+    color: var(--on-card);
+    border: 1px solid var(--edge);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-menu);
 }
 
 .sheet-row {
@@ -5472,14 +5502,10 @@ textarea {
 .placement-bar .error-text { flex-basis: 100%; margin: 0; }
 
 /* Media entry follows the desktop draft: compact controls and a review queue. */
-/* The add sheet's heading: how the item is captured, opening the others. */
-.capture-chooser { position: relative; flex: none; }
-.capture-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 700; }
-.capture-caret { font-size: 12px; }
-.capture-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 3; display: grid; gap: 2px; width: min(280px, 80vw); padding: 4px; background: var(--card); color: var(--on-card); border: 1px solid var(--edge); border-radius: var(--radius-card); box-shadow: var(--shadow-floating); }
+/* The add sheet's heading: how the item is being captured. */
+.capture-heading { display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: 40px; font-weight: 700; }
 .capture-option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 10px; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-radius: var(--radius-control); cursor: pointer; }
 .capture-option:hover { background: var(--hover); }
-.capture-option[aria-checked="true"] { background: var(--accent-soft); color: var(--on-accent-soft); }
 .capture-icon-slot { display: inline-flex; width: 20px; height: 20px; flex: none; }
 .capture-icon { flex: none; }
 .ai-source { gap: 8px; padding-inline: 14px; }
