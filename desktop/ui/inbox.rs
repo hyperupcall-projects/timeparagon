@@ -181,7 +181,7 @@ fn invitation_card<'a>(
 				.style(text::secondary),
 		);
 	}
-	container(card.push(super::calendar::reply_buttons(event, metrics)))
+	container(card.push(super::calendar::reply_buttons(state, event, metrics)))
 		.padding(metrics.padding)
 		.width(Fill)
 		.style(crate::ui::controls::card_surface)
@@ -1383,9 +1383,20 @@ mod tests {
 			})
 			.expect("the answer is sent");
 
-		// Answering works though the event isn't in the range on show, and
-		// takes it out of the inbox straight away.
+		// Answering works though the event isn't in the range on show. It
+		// stays in the inbox, locked, until Google takes the answer.
 		let _ = crate::app::update(&mut state, reply);
+		assert_eq!(state.inbox.invitations.len(), 1);
+		assert!(
+			state
+				.calendar
+				.reply_pending(&state.inbox.invitations[0])
+				.is_some()
+		);
+		let _ = crate::app::update(
+			&mut state,
+			Message::Event(EventMessage::EventReplied("far-ahead".into(), Ok(()))),
+		);
 		assert!(state.inbox.invitations.is_empty());
 	}
 

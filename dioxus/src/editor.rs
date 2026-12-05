@@ -2249,7 +2249,9 @@ fn MeetingEditor(
 			MeetingActions {
 				event: ev,
 				settings: context.settings.clone(),
+				reply_to_series: form.reply_to_series,
 				on_saved,
+				on_action,
 			}
 		}
 		// 2. Video call underneath Organizer.
@@ -2322,10 +2324,30 @@ fn MeetingEditor(
 
 /// Joining a call, and answering an invitation.
 #[component]
-fn MeetingActions(event: Event, settings: CalendarSettings, on_saved: EventHandler<()>) -> Element {
+fn MeetingActions(
+	event: Event,
+	settings: CalendarSettings,
+	/// Whether an occurrence is answered for its whole series, as on the
+	/// desktop.
+	reply_to_series: bool,
+	on_saved: EventHandler<()>,
+	on_action: EventHandler<meeting::Action>,
+) -> Element {
 	let attendance = event.details.attendance.clone();
 	let mut answer = use_signal(move || attendance.own_response());
 	let mut busy = use_signal(|| false);
+	// Answers on their way to Google, which the timeline draws locked too.
+	let replies = try_use_context::<crate::calendar_data::Replies>();
+	let sending = replies.and_then(|crate::calendar_data::Replies(replies)| {
+		replies
+			.read()
+			.iter()
+			.find(|reply| reply.covers(&event))
+			.map(|reply| reply.response)
+	});
+	// The answer on its way is the one picked out; the event's own answer only
+	// changes once Google takes it.
+	let shown = sending.or(answer());
 	let mut error = use_signal(|| None::<String>);
 	let join = meeting::join_link(&event.details);
 	let email = event
@@ -2337,11 +2359,21 @@ fn MeetingActions(event: Event, settings: CalendarSettings, on_saved: EventHandl
 	if join.is_none() && email.is_none() {
 		return rsx! {};
 	}
+	// The answers Google takes, in the desktop's order.
 	let choices = [
 		(meeting::Response::Accepted, "Yes"),
-		(meeting::Response::Tentative, "Maybe"),
 		(meeting::Response::Declined, "No"),
+		(meeting::Response::Tentative, "Maybe"),
 	];
+	let occurrence = event.details.recurring_event_id.is_some();
+	// An occurrence answered for its series, and a repeating invitation from
+	// the Inbox, which is its series, answer every occurrence.
+	let to_series = occurrence && reply_to_series;
+	let series = if to_series {
+		event.details.recurring_event_id.clone()
+	} else {
+		(!event.details.recurrence.is_empty()).then(|| event.id.clone())
+	};
 	rsx! {
 		if let Some(url) = join {
 			button {
@@ -2359,34 +2391,47 @@ fn MeetingActions(event: Event, settings: CalendarSettings, on_saved: EventHandl
 		}
 		if let Some(email) = email {
 			Field { label: "Going?",
-				div { class: "editor-row",
+				div { class: "editor-row", "data-sending": sending.is_some(),
 					for (response, label) in choices {
 						{
 							let email = email.clone();
 							let event = event.clone();
-							let chosen = answer() == Some(response);
+							let series = series.clone();
+							let chosen = shown == Some(response);
 							rsx! {
 								button {
 									key: "{label}",
 									class: if chosen { "btn primary editor-grow" } else { "btn editor-grow" },
 									aria_pressed: chosen.to_string(),
-									disabled: busy(),
+									disabled: busy() || sending.is_some(),
 									onclick: move |_| {
-										if chosen {
+										if chosen || sending.is_some() {
 											return;
 										}
-										let previous = answer();
-										// Shown straight away, and taken back if Google refuses.
-										answer.set(Some(response));
+										// The event keeps its answer and look, locked, until
+										// Google takes the new one. A repeating invitation from
+										// the Inbox is its series, so it answers every
+										// occurrence.
+										let reply = calendar::meeting::PendingReply {
+											id: event.id.clone(),
+											series: series.clone(),
+											response,
+											was_waiting: event.details.attendance.awaits_reply(),
+										};
+										if let Some(crate::calendar_data::Replies(mut replies)) = replies {
+											replies.write().push(reply);
+										}
 										busy.set(true);
 										error.set(None);
 										let email = email.clone();
 										let event = event.clone();
 										spawn(async move {
+											let id = event.id.clone();
 											let result = worker(move || {
 												calendar::reply_to_event(
 													&event.calendar_id,
 													&event.id,
+													to_series,
 													&email,
 													response,
 												)
@@ -2394,11 +2439,21 @@ fn MeetingActions(event: Event, settings: CalendarSettings, on_saved: EventHandl
 											.await;
 											busy.set(false);
 											match result {
-												Ok(()) => on_saved.call(()),
-												Err(message) => {
-													answer.set(previous);
-													error.set(Some(message));
+												Ok(()) => {
+													answer.set(Some(response));
+													// Google's copy, of the whole series when it was
+													// answered, is stored by now: read it back.
+													on_saved.call(());
+													if let Some(crate::calendar_data::Changes(mut changes)) =
+														try_consume_context::<crate::calendar_data::Changes>()
+													{
+														changes.set(changes() + 1);
+													}
 												}
+												Err(message) => error.set(Some(message)),
+											}
+											if let Some(crate::calendar_data::Replies(mut replies)) = replies {
+												replies.write().retain(|reply| reply.id != id);
 											}
 										});
 									},
@@ -2409,6 +2464,20 @@ fn MeetingActions(event: Event, settings: CalendarSettings, on_saved: EventHandl
 					}
 				}
 			}
+		}
+		if occurrence {
+			label { class: "editor-check",
+				input {
+					r#type: "checkbox",
+					checked: reply_to_series,
+					disabled: busy() || sending.is_some(),
+					onchange: move |e: FormEvent| on_action.call(meeting::Action::ReplyToSeries(e.checked())),
+				}
+				span { "Answer for all events in the series" }
+			}
+		}
+		if sending.is_some() {
+			p { class: "hint", style: "font-style: italic;", "Sending your answer to Google…" }
 		}
 		if let Some(message) = error() {
 			p { class: "editor-error", role: "alert", "{message}" }
@@ -3984,6 +4053,134 @@ mod tests {
 		let mut dom = VirtualDom::new_with_props(Harness, HarnessProps { event });
 		dom.rebuild_in_place();
 		dioxus_ssr::render(&dom)
+	}
+
+	#[test]
+	fn an_occurrence_offers_the_answers_and_the_series_choice_of_the_desktop() {
+		use calendar::meeting::{Attendance, Guest};
+		#[derive(Props, Clone, PartialEq)]
+		struct Props {
+			occurrence: bool,
+		}
+		#[allow(non_snake_case)]
+		fn App(props: Props) -> Element {
+			let mut event = task();
+			event.id = "review".into();
+			event.details.task_data = None;
+			event.details.recurring_event_id = props.occurrence.then(|| "series".into());
+			event.details.attendance = Attendance {
+				guests: vec![Guest {
+					email: "me@example.com".into(),
+					..Default::default()
+				}],
+				own_email: Some("me@example.com".into()),
+				..Default::default()
+			};
+			rsx! {
+				MeetingActions {
+					event,
+					settings: CalendarSettings::default(),
+					reply_to_series: false,
+					on_saved: |_| {},
+					on_action: |_| {},
+				}
+			}
+		}
+		let render = |occurrence| {
+			let mut dom = VirtualDom::new_with_props(App, Props { occurrence });
+			dom.rebuild_in_place();
+			dioxus_ssr::render(&dom)
+		};
+		let occurrence = render(true);
+		let (yes, no, maybe) = (
+			occurrence.find(">Yes<").unwrap(),
+			occurrence.find(">No<").unwrap(),
+			occurrence.find(">Maybe<").unwrap(),
+		);
+		assert!(yes < no && no < maybe, "{occurrence}");
+		assert!(
+			occurrence.contains("Answer for all events in the series"),
+			"{occurrence}"
+		);
+		let one_off = render(false);
+		assert!(
+			!one_off.contains("Answer for all events in the series"),
+			"{one_off}"
+		);
+	}
+
+	#[test]
+	fn an_answer_on_its_way_locks_the_answers_until_google_takes_it() {
+		use calendar::meeting::{Attendance, Guest, PendingReply, Response};
+		#[derive(Props, Clone, PartialEq)]
+		struct Props {
+			sending: Option<Response>,
+		}
+		#[allow(non_snake_case)]
+		fn App(props: Props) -> Element {
+			let mut event = task();
+			event.id = "review".into();
+			event.details.task_data = None;
+			event.details.attendance = Attendance {
+				guests: vec![Guest {
+					email: "me@example.com".into(),
+					..Default::default()
+				}],
+				own_email: Some("me@example.com".into()),
+				..Default::default()
+			};
+			let replies = use_signal(|| {
+				props
+					.sending
+					.map(|response| PendingReply {
+						id: "review".into(),
+						series: None,
+						response,
+						was_waiting: true,
+					})
+					.into_iter()
+					.collect::<Vec<_>>()
+			});
+			use_context_provider(|| crate::calendar_data::Replies(replies));
+			rsx! {
+				MeetingActions {
+					event,
+					settings: CalendarSettings::default(),
+					reply_to_series: false,
+					on_saved: |_| {},
+					on_action: |_| {},
+				}
+			}
+		}
+		let render = |sending| {
+			let mut dom = VirtualDom::new_with_props(App, Props { sending });
+			dom.rebuild_in_place();
+			dioxus_ssr::render(&dom)
+		};
+
+		let waiting = render(None);
+		assert!(!waiting.contains("Sending your answer"), "{waiting}");
+		assert!(!waiting.contains("disabled"), "{waiting}");
+		assert!(!waiting.contains(r#"aria-pressed="true""#), "{waiting}");
+
+		let sending = render(Some(Response::Tentative));
+		assert!(
+			sending.contains("Sending your answer to Google…"),
+			"{sending}"
+		);
+		assert_eq!(sending.matches("disabled").count(), 3, "{sending}");
+		// The answer on its way is the one picked out.
+		assert!(
+			sending.contains(
+				r#"class="btn primary editor-grow" aria-pressed="true" disabled=true>Maybe<"#
+			),
+			"{sending}"
+		);
+		assert_eq!(
+			sending.matches(r#"aria-pressed="true""#).count(),
+			1,
+			"{sending}"
+		);
 	}
 
 	#[test]

@@ -1358,6 +1358,10 @@ pub struct Store {
 	/// drawn lighter until the write is confirmed, and it goes back to the
 	/// times here if the write fails. Read through [`Store::pending_time`].
 	pending: HashMap<String, PendingTime>,
+	/// Answers to invitations still being written to Google. The events keep
+	/// their old answer, drawn locked, until Google confirms the new one.
+	/// Read through [`Store::reply_pending`].
+	replies: Vec<meeting::PendingReply>,
 	/// The new event being filled in, if the add-event popup is open.
 	pub draft: Option<Draft>,
 	/// The existing event being edited, if the edit-event popup is open.
@@ -1452,6 +1456,7 @@ impl Store {
 			month: first_of_month(day),
 			follow_today: true,
 			pending: HashMap::new(),
+			replies: Vec::new(),
 			draft: None,
 			edit_draft: None,
 			pending_delete: None,
@@ -1491,6 +1496,7 @@ impl Store {
 			// not follow the clock until the user asks it to.
 			follow_today: false,
 			pending: HashMap::new(),
+			replies: Vec::new(),
 			draft: None,
 			edit_draft: None,
 			pending_delete: None,
@@ -1910,6 +1916,52 @@ impl Store {
 	/// The unconfirmed time change for an event, if there is one.
 	pub fn pending_time(&self, id: &str) -> Option<PendingTime> {
 		self.pending.get(id).copied()
+	}
+
+	/// The answer on its way to Google for this event, or for the series it
+	/// belongs to.
+	pub fn reply_pending(&self, event: &Event) -> Option<&meeting::PendingReply> {
+		self.replies.iter().find(|reply| reply.covers(event))
+	}
+
+	/// Whether `event` is drawn as an invitation waiting for an answer: one
+	/// still unanswered, or one whose answer has yet to reach Google, which
+	/// looks as it did until Google takes it.
+	pub fn shows_invitation(&self, event: &Event) -> bool {
+		match self.reply_pending(event) {
+			Some(reply) => reply.was_waiting,
+			None => event.details.attendance.awaits_reply(),
+		}
+	}
+
+	/// Remembers an answer on its way to Google. False when one is already
+	/// on its way for the same event, which has to be answered first.
+	pub fn begin_reply(&mut self, reply: meeting::PendingReply) -> bool {
+		if self.replies.iter().any(|other| {
+			other.id == reply.id || (other.series.is_some() && other.series == reply.series)
+		}) {
+			return false;
+		}
+		self.replies.push(reply);
+		true
+	}
+
+	/// Google refused the answer, so the events stay as they were.
+	pub fn cancel_reply(&mut self, id: &str) -> Option<meeting::PendingReply> {
+		let index = self.replies.iter().position(|reply| reply.id == id)?;
+		Some(self.replies.remove(index))
+	}
+
+	/// Google took the answer: only now does it show, on the event and, when
+	/// the whole series was answered, on every occurrence of it in view.
+	pub fn confirm_reply(&mut self, id: &str) -> Option<meeting::PendingReply> {
+		let reply = self.cancel_reply(id)?;
+		for event in self.events.iter_mut().chain(self.detail_event.iter_mut()) {
+			if reply.covers(event) {
+				event.details.attendance.set_own_response(reply.response);
+			}
+		}
+		Some(reply)
 	}
 
 	/// Google accepted the write, so the chip is final again.
@@ -2983,25 +3035,59 @@ pub fn sync_invitations(client: &GoogleClient, calendar: &Calendar) -> Result<Ve
 	api::fetch_invitations(&token, calendar)
 }
 
-/// Sends the user's answer to an invitation.
+/// Sends the user's answer to an invitation, and returns once Google has
+/// taken it, and, for a whole series, once its occurrences are fetched back:
+/// the answer is only shown then. Blocking: run on a worker thread.
+///
+/// `id` is what was answered: an occurrence or one-off on the timeline, or a
+/// series' master from the inbox, which is always answered whole. `to_series`
+/// answers the whole series an occurrence belongs to.
 pub fn reply_to_event(
 	calendar_id: &str,
-	event_id: &str,
+	id: &str,
+	to_series: bool,
 	email: &str,
 	response: meeting::Response,
 ) -> Result<(), String> {
-	let mut event =
-		operations::cached_event(calendar_id, event_id)?.ok_or("Invitation is not cached")?;
-	event.details.attendance.set_own_response(response);
-	operations::submit(
+	let path = crate::task_db::path().ok_or("Cannot locate database")?;
+	let (event, series) = match repository::event(&path, calendar_id, id)? {
+		Some(event) => {
+			let series = to_series
+				.then(|| event.details.recurring_event_id.clone())
+				.flatten();
+			(event, series)
+		}
+		// A series' master isn't kept, only its occurrences: one of them
+		// stands for it, locked with the rest until the series is back.
+		None => match repository::occurrence(&path, calendar_id, id)? {
+			Some(occurrence) => (occurrence, Some(id.to_owned())),
+			// None of it is on the timeline, so nothing waits on the answer.
+			None if crate::config::isolated() => return Ok(()),
+			None => {
+				let settings = crate::config::Config::load().calendar;
+				return send::reply(
+					&GoogleClient::from_settings(&settings),
+					calendar_id,
+					id,
+					email,
+					response,
+				)
+				.map_err(|error| error.to_string());
+			}
+		},
+	};
+	let mut answered = event.clone();
+	answered.details.attendance.set_own_response(response);
+	operations::submit_and_wait(
 		operations::Job::Reply {
-			event: event.clone(),
+			event: answered.clone(),
 			email: email.into(),
 			response,
+			series,
 		},
-		Some(&event),
-		calendar_id,
-		event_id,
+		Some(&answered),
+		&event.calendar_id,
+		&event.id,
 	)
 }
 

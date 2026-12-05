@@ -1848,6 +1848,7 @@ fn canvas_with_one_block() -> DayCanvas {
 			color: Color::WHITE,
 			editable: true,
 			pending: false,
+			invitation: false,
 			tasks: Vec::new(),
 			time_block: false,
 			block_minutes: None,
@@ -2054,6 +2055,7 @@ fn the_trips_of_a_day_become_boxes_on_the_events_they_lead_to() {
 		color: Color::WHITE,
 		editable: true,
 		pending: false,
+		invitation: false,
 		tasks: Vec::new(),
 		time_block: false,
 		block_minutes: None,
@@ -2142,6 +2144,7 @@ fn a_trip_to_a_task_in_a_time_block_ends_where_the_task_starts_in_the_block() {
 		color: Color::WHITE,
 		editable: true,
 		pending: false,
+		invitation: false,
 		tasks: vec![
 			("post".into(), "post".into(), 30),
 			("run".into(), "run".into(), 30),
@@ -2339,6 +2342,7 @@ fn the_cache_key_holds_until_a_traced_detail_changes() {
 		},
 		editable: true,
 		pending: false,
+		invitation: false,
 		tasks: Vec::new(),
 		time_block: false,
 		block_minutes: None,
@@ -3835,10 +3839,10 @@ fn an_event_without_a_habit_has_no_record_button() {
 	);
 }
 
-#[test]
-fn an_invitation_can_be_answered_but_its_guests_cannot_be_managed() {
-	use calendar::meeting::{Attendance, Guest, Response};
-	let mut state = State::blank();
+/// An event on the sample calendar the user was invited to, answered with
+/// `response`.
+fn invitation(state: &mut State, response: calendar::meeting::Response) -> Event {
+	use calendar::meeting::{Attendance, Guest};
 	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
 	let event = state
 		.calendar
@@ -3846,17 +3850,25 @@ fn an_invitation_can_be_answered_but_its_guests_cannot_be_managed() {
 		.iter_mut()
 		.find(|e| !e.is_task())
 		.unwrap();
+	event.details.organizer = "Boss".into();
 	event.details.attendance = Attendance {
 		guests: vec![Guest {
 			email: "me@example.com".into(),
 			name: String::new(),
-			response: Response::NeedsAction,
+			response,
 			optional: false,
 		}],
 		own_email: Some("me@example.com".into()),
 		..Default::default()
 	};
-	let event = event.clone();
+	event.clone()
+}
+
+#[test]
+fn an_invitation_can_be_answered_but_its_guests_cannot_be_managed() {
+	use calendar::meeting::Response;
+	let mut state = State::blank();
+	let event = invitation(&mut state, Response::Accepted);
 	let form = calendar::meeting::Form::from_event(&event.details);
 	let metrics = Metrics::of(Size::new(800.0, 600.0));
 	let mut ui = iced_test::Simulator::with_size(
@@ -3873,6 +3885,107 @@ fn an_invitation_can_be_answered_but_its_guests_cannot_be_managed() {
 		message,
 		Message::Event(EventMessage::EventReply(id, Response::Tentative)) if id == event.id
 	)));
+}
+
+#[test]
+fn an_unanswered_invitation_asks_for_an_answer_at_the_top_of_its_pane() {
+	use calendar::meeting::Response;
+	let mut state = State::blank();
+	let event = invitation(&mut state, Response::NeedsAction);
+	let metrics = Metrics::of(Size::new(400.0, 600.0));
+
+	{
+		let banner = invitation_banner(&state, &event, &metrics).expect("an invitation banner");
+		let mut ui = iced_test::Simulator::with_size(
+			iced_test::core::Settings::default(),
+			Size::new(400.0, 400.0),
+			banner,
+		);
+		assert!(ui.find("From Boss").is_ok());
+		// A one-off has no series to answer for.
+		assert!(ui.find("Answer for all events in the series").is_err());
+		ui.click("Yes").unwrap();
+		assert!(ui.into_messages().any(|message| matches!(
+			message,
+			Message::Event(EventMessage::EventReply(id, Response::Accepted)) if id == event.id
+		)));
+	}
+
+	// The Meeting section leaves the answer to the banner meanwhile.
+	let form = calendar::meeting::Form::from_event(&event.details);
+	{
+		let mut ui = iced_test::Simulator::with_size(
+			iced_test::core::Settings::default(),
+			Size::new(400.0, 1000.0),
+			meeting_section(&state, &form, Some(&event), &metrics, |action| {
+				Message::EventEdit(EventEditMessage::EventEditMeeting(action))
+			}),
+		);
+		assert!(ui.find("Going?").is_err());
+	}
+
+	// A repeating one can be answered for the whole series.
+	let mut repeating = event.clone();
+	repeating.details.recurring_event_id = Some("series".into());
+	state.calendar.edit_draft = Some(calendar::EditDraft::from_event(&repeating));
+	{
+		let mut ui = iced_test::Simulator::with_size(
+			iced_test::core::Settings::default(),
+			Size::new(400.0, 400.0),
+			invitation_banner(&state, &repeating, &metrics).unwrap(),
+		);
+		assert!(ui.find("Answer for all events in the series").is_ok());
+	}
+
+	// While the answer is on its way, the banner stays with the answers
+	// locked, and the answer is not taken as given yet.
+	state.calendar.edit_draft = None;
+	state.calendar.begin_reply(calendar::meeting::PendingReply {
+		id: event.id.clone(),
+		series: None,
+		response: Response::Accepted,
+		was_waiting: true,
+	});
+	{
+		let mut ui = iced_test::Simulator::with_size(
+			iced_test::core::Settings::default(),
+			Size::new(400.0, 400.0),
+			invitation_banner(&state, &event, &metrics).expect("still an invitation"),
+		);
+		assert!(ui.find("Sending your answer to Google…").is_ok());
+		let _ = ui.click("No");
+		assert!(
+			!ui.into_messages()
+				.any(|message| matches!(message, Message::Event(EventMessage::EventReply(..))))
+		);
+	}
+
+	// Answered, it is an ordinary event again.
+	for response in [Response::Accepted, Response::Declined, Response::Tentative] {
+		let answered = invitation(&mut state, response);
+		assert!(invitation_banner(&state, &answered, &metrics).is_none());
+	}
+}
+
+#[test]
+fn an_unanswered_invitation_is_painted_in_the_theme_primary() {
+	let theme = Theme::Light;
+	let mut block = canvas_with_one_block().blocks.remove(0);
+	block.color = Color::from_rgb(0.2, 0.6, 0.2);
+	assert_eq!(block.paint(&theme), (block.color, on_color(block.color)));
+	block.invitation = true;
+	let primary = theme.extended_palette().primary;
+	assert_eq!(block.paint(&theme), (primary.weak.color, primary.weak.text));
+	// Retraced when the theme changes, but only when an invitation shows.
+	assert_ne!(
+		invitation_key(std::slice::from_ref(&block), &Theme::Light),
+		invitation_key(std::slice::from_ref(&block), &Theme::Dark),
+	);
+	block.invitation = false;
+	assert_eq!(
+		invitation_key(std::slice::from_ref(&block), &Theme::Dark),
+		0
+	);
 }
 
 #[test]

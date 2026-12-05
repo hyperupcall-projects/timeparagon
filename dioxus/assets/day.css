@@ -732,6 +732,17 @@ textarea {
     cursor: pointer;
 }
 
+/* An invitation still waiting for an answer: the soft accent with a dotted
+   accent edge, as on the desktop, in place of its calendar's color. The
+   colors are inline on every event, hence the !important. */
+.grid-event.invitation,
+.all-day-chip.invitation {
+    background: var(--accent-soft) !important;
+    color: var(--on-accent-soft) !important;
+    --ev-time: var(--on-accent-soft) !important;
+    border: 2px dotted var(--accent);
+}
+
 .event-title {
     flex: none;
     display: -webkit-box;

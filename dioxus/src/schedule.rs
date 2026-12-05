@@ -344,18 +344,21 @@ fn schedule_grid(
 								let color = day::display_color(event, settings, &model.calendars, search);
 								let title = day::display_title(event, search);
 								let completable = crate::shows_completion(event, search);
+								let (invitation, replying) = crate::calendar_data::reply_look(event);
+								let sending = event.details.sending || replying;
+								let chip_class = if invitation && !search.hides_details(event) { "all-day-chip invitation" } else { "all-day-chip" };
 								let task = event.clone();
 								let open_task = opened.clone();
 								rsx! {
 									if completable {
-										div { class: "all-day-chip has-check", "data-sending": event.details.sending, style: "{crate::event_colors(color)}",
-											button { class: "event-open", r#type: "button", disabled: event.details.sending,
+										div { class: "all-day-chip has-check", "data-sending": sending, style: "{crate::event_colors(color)}",
+											button { class: "event-open", r#type: "button", disabled: sending,
 												onclick: move |_| on_open.call(open_task.clone()), "{title}"
 											}
 											{crate::completion_control(&task)}
 										}
 									} else {
-										button { class: "all-day-chip", "data-sending": event.details.sending, disabled: event.details.sending, style: "{crate::event_colors(color)}",
+										button { class: chip_class, "data-sending": sending, disabled: sending, style: "{crate::event_colors(color)}",
 											onclick: move |_| on_open.call(opened.clone()), "{title}"
 										}
 									}
@@ -391,11 +394,22 @@ fn schedule_grid(
 									let edit_habit = timed.event.clone();
 									let marked = marks.of(&timed.event, settings, search);
 									let completable = !is_block && !is_habit && crate::shows_completion(&timed.event, search);
+									let (invitation, replying) = crate::calendar_data::reply_look(&timed.event);
+									let sending = timed.event.details.sending || replying;
+									let class = if is_block {
+										"grid-event block"
+									} else if is_habit {
+										"grid-event habit"
+									} else if invitation && !search.hides_details(&timed.event) {
+										"grid-event invitation"
+									} else {
+										"grid-event"
+									};
 									let task = timed.event.clone();
 									let open_task = opened.clone();
 									rsx! {
 										if completable {
-											div { key: "{timed.event.id}", class: "grid-event has-check", "data-sending": timed.event.details.sending,
+											div { key: "{timed.event.id}", class: "grid-event has-check", "data-sending": sending,
 												style: "{crate::event_style(timed, *joined, search)}",
 												"data-calendar-event": timed.event.id.clone(),
 												"data-event-calendar": timed.event.calendar_id.clone(),
@@ -406,14 +420,14 @@ fn schedule_grid(
 												"data-before-start": timed.event.start.timestamp(),
 												"data-before-end": timed.event.end.timestamp(),
 												title: "{day::display_title(&timed.event, search)}\n{crate::event_when(&timed.event, time_format)}",
-												button { class: "event-open", r#type: "button", disabled: timed.event.details.sending,
+												button { class: "event-open", r#type: "button", disabled: sending,
 													onclick: move |_| on_open.call(open_task.clone()),
 													{crate::event_label(timed, crate::event_height(timed, zoom), time_format, search, &marked)}
 												}
 												{crate::completion_control(&task)}
 											}
 										} else {
-											button { key: "{timed.event.id}", class: if is_block { "grid-event block" } else if is_habit { "grid-event habit" } else { "grid-event" }, "data-sending": timed.event.details.sending, disabled: timed.event.details.sending,
+											button { key: "{timed.event.id}", class, "data-sending": sending, disabled: sending,
 												style: "{crate::event_style(timed, *joined, search)}",
 												"data-calendar-event": timed.event.id.clone(),
 												"data-event-calendar": timed.event.calendar_id.clone(),

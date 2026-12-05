@@ -230,6 +230,17 @@ pub fn event(path: &Path, calendar: &str, id: &str) -> Result<Option<Event>, Str
 		.find(|event| event.calendar_id == calendar && event.id == id))
 }
 
+/// The first kept occurrence of the series `series` on `calendar`.
+pub fn occurrence(path: &Path, calendar: &str, series: &str) -> Result<Option<Event>, String> {
+	Ok(all_events(path)?
+		.into_iter()
+		.filter(|event| {
+			event.calendar_id == calendar
+				&& event.details.recurring_event_id.as_deref() == Some(series)
+		})
+		.min_by_key(|event| event.start))
+}
+
 #[cfg(test)]
 pub(super) fn seed(path: &Path, snapshot: &Snapshot, dates: &[NaiveDate], hour: u32) {
 	let mut database = Database::open(path).unwrap();
@@ -326,6 +337,31 @@ mod tests {
 		}
 		tx.commit().unwrap();
 		events
+	}
+
+	#[test]
+	fn a_series_is_found_by_its_first_kept_occurrence() {
+		let dir = tempfile::tempdir().unwrap();
+		let path = dir.path().join("calendar.sqlite3");
+		let mut snapshot = sample_snapshot();
+		snapshot.events.truncate(1);
+		let mut later = snapshot.events[0].clone();
+		snapshot.events[0].details.recurring_event_id = Some("series".into());
+		later.id = "series_later".into();
+		later.details.recurring_event_id = Some("series".into());
+		later.start += chrono::Duration::hours(2);
+		later.end += chrono::Duration::hours(2);
+		snapshot.events.push(later);
+		let calendar = snapshot.events[0].calendar_id.clone();
+		let first = snapshot.events[0].id.clone();
+		seed(&path, &snapshot, &[snapshot.day], 0);
+
+		// Only occurrences are kept, never the series' master.
+		assert!(event(&path, &calendar, "series").unwrap().is_none());
+		let found = occurrence(&path, &calendar, "series").unwrap().unwrap();
+		assert_eq!(found.id, first);
+		assert!(occurrence(&path, "elsewhere", "series").unwrap().is_none());
+		assert!(occurrence(&path, &calendar, "other").unwrap().is_none());
 	}
 
 	#[test]

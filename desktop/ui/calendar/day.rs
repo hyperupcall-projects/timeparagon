@@ -273,7 +273,9 @@ pub(super) fn day_canvas_with_gutter<'a>(
 					|| state.calendar.pending_time(&event.id).is_some()
 					|| state.task_operations.busy.contains_task(&event.id)
 					|| (event.is_task() && !state.task_operations.busy.is_empty())
-					|| state.habits.completing.contains(&event.id),
+					|| state.habits.completing.contains(&event.id)
+					|| state.calendar.reply_pending(event).is_some(),
+				invitation: !hidden && state.calendar.shows_invitation(event),
 				time_block,
 				block_minutes: (!hidden && editable)
 					.then(|| crate::timeblocking::minutes_in_block(state, event))
@@ -406,6 +408,7 @@ pub(super) fn day_canvas_with_gutter<'a>(
 			color: event.display_color(&state.config.calendar, &state.calendar.calendars),
 			editable: false,
 			pending: false,
+			invitation: false,
 			tasks: Vec::new(),
 			time_block: false,
 			block_minutes: None,

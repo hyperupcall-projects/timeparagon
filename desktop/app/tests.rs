@@ -2737,8 +2737,9 @@ fn a_saved_move_updates_the_event_only_for_the_draft_being_saved() {
 	assert_eq!(event.color, state.calendar.calendar_color(&other));
 }
 
-#[test]
-fn a_failed_reply_puts_the_previous_answer_back() {
+/// The sample calendar with its first event made an unanswered invitation,
+/// one occurrence of the series "series" along with a second occurrence.
+fn invited_state() -> (State, String, String) {
 	use calendar::meeting::{Attendance, Guest, Response};
 	let mut state = State::blank();
 	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
@@ -2748,6 +2749,7 @@ fn a_failed_reply_puts_the_previous_answer_back() {
 		.iter_mut()
 		.find(|e| !e.is_task())
 		.unwrap();
+	event.details.recurring_event_id = Some("series".into());
 	event.details.attendance = Attendance {
 		guests: vec![Guest {
 			email: "me@example.com".into(),
@@ -2758,31 +2760,128 @@ fn a_failed_reply_puts_the_previous_answer_back() {
 		own_email: Some("me@example.com".into()),
 		..Default::default()
 	};
+	let mut next = event.clone();
+	next.id = "series_next".into();
+	next.start += chrono::Duration::days(7);
+	next.end += chrono::Duration::days(7);
 	let id = event.id.clone();
-	let answer = |state: &State| {
-		state
-			.calendar
-			.event(&id)
-			.unwrap()
-			.details
-			.attendance
-			.own_response()
-	};
+	state.calendar.events.push(next);
+	(state, id, "series_next".into())
+}
+
+fn own_answer(state: &State, id: &str) -> Option<calendar::meeting::Response> {
+	state
+		.calendar
+		.event(id)
+		.unwrap()
+		.details
+		.attendance
+		.own_response()
+}
+
+#[test]
+fn a_reply_keeps_the_old_answer_until_google_refuses_it() {
+	use calendar::meeting::Response;
+	let (mut state, id, _) = invited_state();
 	let _ = update(
 		&mut state,
 		Message::Event(EventMessage::EventReply(id.clone(), Response::Accepted)),
 	);
-	assert_eq!(answer(&state), Some(Response::Accepted));
+	// On its way: still an invitation, locked, with the old answer.
+	let event = state.calendar.event(&id).unwrap();
+	assert_eq!(own_answer(&state, &id), Some(Response::NeedsAction));
+	assert!(state.calendar.shows_invitation(event));
+	assert_eq!(
+		state
+			.calendar
+			.reply_pending(event)
+			.map(|reply| reply.response),
+		Some(Response::Accepted)
+	);
+	// A second answer waits for the first.
+	let _ = update(
+		&mut state,
+		Message::Event(EventMessage::EventReply(id.clone(), Response::Declined)),
+	);
+	assert_eq!(
+		state
+			.calendar
+			.reply_pending(state.calendar.event(&id).unwrap())
+			.map(|reply| reply.response),
+		Some(Response::Accepted)
+	);
+
 	let _ = update(
 		&mut state,
 		Message::Event(EventMessage::EventReplied(
 			id.clone(),
-			Some(Response::NeedsAction),
 			Err("offline".into()),
 		)),
 	);
-	assert_eq!(answer(&state), Some(Response::NeedsAction));
+	let event = state.calendar.event(&id).unwrap();
+	assert!(state.calendar.reply_pending(event).is_none());
+	assert!(state.calendar.shows_invitation(event));
+	assert_eq!(own_answer(&state, &id), Some(Response::NeedsAction));
 	assert_eq!(state.calendar.error.as_deref(), Some("offline"));
+}
+
+#[test]
+fn a_reply_for_the_series_shows_on_every_occurrence_once_google_takes_it() {
+	use calendar::meeting::Response;
+	let (mut state, id, next) = invited_state();
+	let mut draft = calendar::EditDraft::from_event(state.calendar.event(&id).unwrap());
+	draft.meeting.reply_to_series = true;
+	state.calendar.edit_draft = Some(draft);
+	let _ = update(
+		&mut state,
+		Message::Event(EventMessage::EventReply(id.clone(), Response::Accepted)),
+	);
+	// Every occurrence waits, locked, looking as it did.
+	for occurrence in [&id, &next] {
+		let event = state.calendar.event(occurrence).unwrap();
+		assert!(
+			state.calendar.reply_pending(event).is_some(),
+			"{occurrence}"
+		);
+		assert!(state.calendar.shows_invitation(event), "{occurrence}");
+		assert_eq!(own_answer(&state, occurrence), Some(Response::NeedsAction));
+	}
+
+	let _ = update(
+		&mut state,
+		Message::Event(EventMessage::EventReplied(id.clone(), Ok(()))),
+	);
+	for occurrence in [&id, &next] {
+		let event = state.calendar.event(occurrence).unwrap();
+		assert!(
+			state.calendar.reply_pending(event).is_none(),
+			"{occurrence}"
+		);
+		assert!(!state.calendar.shows_invitation(event), "{occurrence}");
+		assert_eq!(own_answer(&state, occurrence), Some(Response::Accepted));
+	}
+}
+
+#[test]
+fn a_reply_for_one_occurrence_leaves_the_rest_of_the_series_waiting() {
+	use calendar::meeting::Response;
+	let (mut state, id, next) = invited_state();
+	let _ = update(
+		&mut state,
+		Message::Event(EventMessage::EventReply(id.clone(), Response::Tentative)),
+	);
+	assert!(
+		state
+			.calendar
+			.reply_pending(state.calendar.event(&next).unwrap())
+			.is_none()
+	);
+	let _ = update(
+		&mut state,
+		Message::Event(EventMessage::EventReplied(id.clone(), Ok(()))),
+	);
+	assert_eq!(own_answer(&state, &id), Some(Response::Tentative));
+	assert_eq!(own_answer(&state, &next), Some(Response::NeedsAction));
 }
 
 #[test]

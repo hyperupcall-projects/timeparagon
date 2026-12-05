@@ -339,6 +339,21 @@ pub(super) fn paragraph(
 
 /// Everything the cached geometry is drawn from, so a rebuilt [`Block`] with a
 /// different label or shade retraces instead of going stale.
+/// The theme's part in the cached grid: invitations are painted in its
+/// primary, so a theme change has to retrace them. Nothing when there are none.
+pub(super) fn invitation_key(blocks: &[Block], theme: &Theme) -> u64 {
+	if !blocks.iter().any(|block| block.invitation) {
+		return 0;
+	}
+	let primary = theme.extended_palette().primary;
+	[primary.weak.color, primary.strong.color]
+		.iter()
+		.flat_map(|color| [color.r, color.g, color.b, color.a])
+		.fold(1, |hash: u64, part| {
+			hash.wrapping_mul(31).wrapping_add(part.to_bits() as u64)
+		})
+}
+
 pub(super) fn cache_key(
 	blocks: &[Block],
 	hour_height: f32,
@@ -379,6 +394,9 @@ pub(super) fn cache_key(
 			.wrapping_add(block.color.a.to_bits() as u64);
 		// An unconfirmed write changes the shade, so it has to retrace too.
 		hash = hash.wrapping_mul(31).wrapping_add(u64::from(block.pending));
+		hash = hash
+			.wrapping_mul(31)
+			.wrapping_add(u64::from(block.invitation));
 		hash = hash
 			.wrapping_mul(31)
 			.wrapping_add(u64::from(block.note.is_some()))

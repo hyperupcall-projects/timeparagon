@@ -835,11 +835,8 @@ pub enum TaskMessage {
 pub enum EventMessage {
 	/// Answer the invitation to this event.
 	EventReply(String, calendar::meeting::Response),
-	EventReplied(
-		String,
-		Option<calendar::meeting::Response>,
-		Result<(), String>,
-	),
+	/// Google's answer to the reply to this event.
+	EventReplied(String, Result<(), String>),
 	DescriptionOpen(String),
 	DescriptionEdited(text_editor::Action),
 	DescriptionClose,

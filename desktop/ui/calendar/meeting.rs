@@ -26,8 +26,10 @@ pub(super) fn meeting_section<'a>(
 		for link in super::super::meetings::links(event) {
 			section = section.push(super::super::meetings::join_button(link, metrics));
 		}
-		if event.details.attendance.can_reply() {
-			section = section.push(reply_row(form, event, metrics, message));
+		// While it waits for an answer, the answer is asked for at the top of
+		// the pane, by [`invitation_banner`], rather than down here.
+		if event.details.attendance.can_reply() && !state.calendar.shows_invitation(event) {
+			section = section.push(reply_row(state, form, event, metrics, message));
 		}
 	}
 
@@ -297,22 +299,42 @@ fn guest_details(guest: &calendar::meeting::Guest) -> String {
 	parts.join(" · ")
 }
 
-/// Yes, No and Maybe, with the current answer picked out.
-pub(crate) fn reply_buttons<'a>(event: &'a Event, metrics: &Metrics) -> Element<'a, Message> {
+/// Yes, No and Maybe, with the current answer picked out. While an answer is
+/// on its way to Google, it is the one picked out, in italics, and none can be
+/// pressed until Google takes it.
+pub(crate) fn reply_buttons<'a>(
+	state: &State,
+	event: &'a Event,
+	metrics: &Metrics,
+) -> Element<'a, Message> {
 	let size = metrics.label();
-	let current = event.details.attendance.own_response();
+	let sending = state
+		.calendar
+		.reply_pending(event)
+		.map(|reply| reply.response);
+	let current = sending.or_else(|| event.details.attendance.own_response());
 	let answer = |label: &'static str, response: Response| {
-		button(text(label).size(size).center().width(Fill))
-			.width(Fill)
-			.on_press(Message::Event(EventMessage::EventReply(
-				event.id.clone(),
-				response,
-			)))
-			.style(if current == Some(response) {
-				crate::ui::controls::primary
-			} else {
-				crate::ui::controls::secondary
-			})
+		button(
+			text(label)
+				.size(size)
+				.font(crate::ui::controls::pending_font(
+					iced::Font::DEFAULT,
+					sending.is_some(),
+				))
+				.center()
+				.width(Fill),
+		)
+		.width(Fill)
+		.on_press_maybe(
+			sending
+				.is_none()
+				.then(|| Message::Event(EventMessage::EventReply(event.id.clone(), response))),
+		)
+		.style(if current == Some(response) {
+			crate::ui::controls::primary
+		} else {
+			crate::ui::controls::secondary
+		})
 	};
 	row![
 		answer("Yes", Response::Accepted),
@@ -324,7 +346,75 @@ pub(crate) fn reply_buttons<'a>(event: &'a Event, metrics: &Metrics) -> Element<
 	.into()
 }
 
+/// The top of an invitation's pane while it waits for an answer: who it is
+/// from and the answers Google takes, with the choice of answering the whole
+/// series when it repeats. Once answered it gives way to the Going? row in the
+/// Meeting section, where the answer can still be changed.
+pub(crate) fn invitation_banner<'a>(
+	state: &'a State,
+	event: &'a Event,
+	metrics: &Metrics,
+) -> Option<Element<'a, Message>> {
+	if !state.calendar.shows_invitation(event) {
+		return None;
+	}
+	let sending = state.calendar.reply_pending(event).is_some();
+	let size = metrics.label();
+	let mut banner = column![crate::ui::controls::field_label("Invitation", size),]
+		.spacing(6)
+		.width(Fill);
+	if !event.details.organizer.is_empty() {
+		banner = banner.push(
+			text(format!("From {}", event.details.organizer))
+				.size(size)
+				.style(text::secondary),
+		);
+	}
+	banner = banner
+		.push(text("Going?").size(size))
+		.push(reply_buttons(state, event, metrics));
+	if sending {
+		banner = banner.push(
+			text("Sending your answer to Google…")
+				.size(size - 1.0)
+				.font(crate::ui::controls::pending_font(iced::Font::DEFAULT, true))
+				.style(text::secondary),
+		);
+	}
+	if event.details.recurring_event_id.is_some()
+		&& let Some(draft) = state
+			.calendar
+			.edit_draft
+			.as_ref()
+			.filter(|draft| draft.id == event.id)
+	{
+		banner = banner.push(
+			crate::ui::controls::checkbox(draft.meeting.reply_to_series)
+				.label("Answer for all events in the series")
+				.on_toggle_maybe((!sending).then_some(|v| {
+					Message::EventEdit(EventEditMessage::EventEditMeeting(Action::ReplyToSeries(v)))
+				}))
+				.text_size(size),
+		);
+	}
+	Some(
+		container(banner)
+			.padding(metrics.padding)
+			.width(Fill)
+			.style(|theme: &Theme| {
+				let primary = theme.extended_palette().primary;
+				let mut style = crate::ui::controls::card_surface(theme);
+				style.border.color = primary.strong.color;
+				style.border.width = 1.5;
+				style.background = Some(primary.weak.color.scale_alpha(0.18).into());
+				style
+			})
+			.into(),
+	)
+}
+
 fn reply_row<'a>(
+	state: &State,
 	form: &'a Form,
 	event: &'a Event,
 	metrics: &Metrics,
@@ -333,7 +423,7 @@ fn reply_row<'a>(
 	let size = metrics.label();
 	let mut reply = column![
 		crate::ui::controls::field_label("Going?", size),
-		reply_buttons(event, metrics),
+		reply_buttons(state, event, metrics),
 	]
 	.spacing(6)
 	.width(Fill);

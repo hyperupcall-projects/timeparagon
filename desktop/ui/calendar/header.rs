@@ -537,13 +537,27 @@ pub(super) fn all_day_chip<'a>(
 	};
 
 	let id = event.id.clone();
+	// An invitation waiting for an answer looks as it does on the grid, in the
+	// theme's soft primary. A widget border cannot be dotted, so its edge is
+	// a solid line of the strong primary instead.
+	let invitation = !hidden && state.calendar.shows_invitation(event);
 	crate::ui::controls::locked(
 		button(event_label(state, event, title, metrics.label()))
 			.padding([4.0, 8.0])
 			.width(Fill)
 			.on_press(Message::Event(EventMessage::EventOpened(id)))
-			.style(move |_theme, status| event_chip_style(color, ink, status)),
-		event.details.sending,
+			.style(move |theme: &Theme, status| {
+				if invitation {
+					let primary = theme.extended_palette().primary;
+					let mut style = event_chip_style(primary.weak.color, primary.weak.text, status);
+					style.border.color = primary.strong.color;
+					style.border.width = style.border.width.max(1.5);
+					style
+				} else {
+					event_chip_style(color, ink, status)
+				}
+			}),
+		event.details.sending || state.calendar.reply_pending(event).is_some(),
 	)
 }
 

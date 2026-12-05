@@ -37,6 +37,8 @@ pub(super) fn use_sync_state() -> SyncState {
 	let database_sync_log = use_signal(Vec::<timeparagon_core::database_sync::LogEntry>::new);
 	let seen_log_failure = use_signal(|| 0u64);
 	use_context_provider(|| calendar_data::Changes(local_edits));
+	let replies = use_signal(Vec::new);
+	use_context_provider(|| calendar_data::Replies(replies));
 	use_context_provider(|| habits::EventNames(habit_names));
 	SyncState {
 		google_log,

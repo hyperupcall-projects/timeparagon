@@ -16,6 +16,29 @@ pub struct Loader(Arc<Mutex<Refresh>>);
 #[derive(Clone, Copy)]
 pub struct Changes(pub Signal<u64>);
 
+/// Answers to invitations on their way to Google, shared by the sheet that
+/// sends them and the views that draw the events.
+#[derive(Clone, Copy)]
+pub struct Replies(pub Signal<Vec<timeparagon_core::calendar::meeting::PendingReply>>);
+
+/// How an event is drawn given the answers on their way: whether it is an
+/// invitation waiting for an answer, and whether it is locked. An answer on its
+/// way leaves the event looking as it did, locked, until Google takes it.
+/// Not a hook, so any view can ask it while drawing.
+pub fn reply_look(event: &timeparagon_core::calendar::Event) -> (bool, bool) {
+	let pending = try_consume_context::<Replies>().and_then(|Replies(replies)| {
+		replies
+			.read()
+			.iter()
+			.find(|reply| reply.covers(event))
+			.map(|reply| reply.was_waiting)
+	});
+	match pending {
+		Some(was_waiting) => (was_waiting, true),
+		None => (event.details.attendance.awaits_reply(), false),
+	}
+}
+
 #[derive(Default)]
 struct Refresh {
 	completed: Option<(u32, CalendarSettings)>,

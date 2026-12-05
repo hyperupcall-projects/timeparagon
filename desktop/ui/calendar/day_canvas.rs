@@ -19,6 +19,9 @@ pub(super) struct Block {
 	/// The block is drawn lighter, and cannot be opened, dragged or ticked
 	/// off, until the write is confirmed.
 	pub(super) pending: bool,
+	/// An invitation the user has yet to answer: drawn in the theme's primary
+	/// color with a dotted edge, rather than its calendar's color.
+	pub(super) invitation: bool,
 	pub(super) tasks: Vec<(String, String, u32)>,
 	pub(super) time_block: bool,
 	/// The minutes it would take up in a time block, for a task or habit
@@ -55,6 +58,33 @@ impl Block {
 	/// The Record action replaces the completion checkbox on linked habits.
 	fn completion(&self) -> Option<Completion> {
 		self.completion.filter(|_| self.habit.is_none())
+	}
+
+	/// Its fill and the ink drawn on it. An invitation waiting for an answer
+	/// takes the theme's soft primary, so it stands apart from the calendar
+	/// colors around it without shouting over them.
+	pub(super) fn paint(&self, theme: &Theme) -> (Color, Color) {
+		if self.invitation {
+			let primary = theme.extended_palette().primary;
+			(primary.weak.color, primary.weak.text)
+		} else {
+			(self.color, on_color(self.color))
+		}
+	}
+}
+
+/// The dotted edge of an invitation waiting for an answer, in the theme's
+/// strong primary.
+fn invitation_edge(theme: &Theme) -> Stroke<'static> {
+	Stroke {
+		style: Style::Solid(theme.extended_palette().primary.strong.color),
+		width: 2.0,
+		line_cap: canvas::LineCap::Round,
+		line_dash: canvas::LineDash {
+			segments: &[1.0, 4.0],
+			offset: 0,
+		},
+		..Stroke::default()
 	}
 }
 
@@ -941,14 +971,16 @@ impl canvas::Program<Message> for DayCanvas {
 		.wrapping_mul(31)
 		.wrapping_add(self.time_format as u64)
 		.wrapping_mul(31)
-		.wrapping_add(corners.as_deref().map_or(0, corners_key));
+		.wrapping_add(corners.as_deref().map_or(0, corners_key))
+		.wrapping_mul(31)
+		.wrapping_add(invitation_key(&self.blocks, theme));
 		if state.key.get() != key {
 			state.grid.clear();
 			state.key.set(key);
 		}
 
 		let grid = state.grid.draw(renderer, bounds.size(), |frame| {
-			self.draw_grid(frame, dragging, corners.as_deref());
+			self.draw_grid(frame, theme, dragging, corners.as_deref());
 			self.draw_travel(
 				frame,
 				corners.as_deref().map(|all| &all[self.blocks.len()..]),
@@ -972,7 +1004,7 @@ impl canvas::Program<Message> for DayCanvas {
 			);
 			if let Some(preview) = &self.drop_preview {
 				let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
-				self.draw_block(frame, preview);
+				self.draw_block(frame, theme, preview);
 				let rect = self.block_rect(preview, bounds.width);
 				frame.stroke(
 					&Path::rounded_rectangle(
@@ -1016,7 +1048,11 @@ impl canvas::Program<Message> for DayCanvas {
 			&& dragging != Some(index)
 			&& !matches!(hover, Some(HoverTarget::Event(hovered, _)) if hovered == index)
 		{
-			self.draw_hover(&mut overlay, HoverTarget::Event(index, HoverPart::Body));
+			self.draw_hover(
+				&mut overlay,
+				theme,
+				HoverTarget::Event(index, HoverPart::Body),
+			);
 		}
 		if self.alarm_mode {
 			if let Some(point) = cursor.position_in(bounds) {
@@ -1052,10 +1088,10 @@ impl canvas::Program<Message> for DayCanvas {
 				let joined = dragging
 					.and_then(|index| corners.as_ref().map(|corners| corners[index]))
 					.unwrap_or_default();
-				self.draw_drag(frame, &drag, joined);
+				self.draw_drag(frame, theme, &drag, joined);
 			}
 		} else if let Some(target) = hover {
-			self.draw_hover(&mut overlay, target);
+			self.draw_hover(&mut overlay, theme, target);
 		}
 
 		let mut layers = vec![grid, overlay.into_geometry()];
@@ -1096,6 +1132,7 @@ impl DayCanvas {
 	fn draw_grid(
 		&self,
 		frame: &mut Frame,
+		theme: &Theme,
 		dragging: Option<usize>,
 		corners: Option<&[layout::Joined]>,
 	) {
@@ -1143,6 +1180,7 @@ impl DayCanvas {
 			}
 			self.draw_block_with_radius(
 				frame,
+				theme,
 				block,
 				joined_radius(corners.map_or(block.joined, |corners| corners[index])),
 			);
@@ -1168,13 +1206,14 @@ impl DayCanvas {
 	}
 
 	/// Draws one event block with its label, actions and planned capacity.
-	pub(super) fn draw_block(&self, frame: &mut Frame, block: &Block) {
-		self.draw_block_with_radius(frame, block, block.radius());
+	pub(super) fn draw_block(&self, frame: &mut Frame, theme: &Theme, block: &Block) {
+		self.draw_block_with_radius(frame, theme, block, block.radius());
 	}
 
 	fn draw_block_with_radius(
 		&self,
 		frame: &mut Frame,
+		theme: &Theme,
 		block: &Block,
 		radius: iced::border::Radius,
 	) {
@@ -1187,7 +1226,7 @@ impl DayCanvas {
 				radius,
 			);
 
-			let fill = block.color;
+			let (fill, ink) = block.paint(theme);
 			// Canvas fills have no shadow of their own, so two faint offset
 			// copies of the block stand in for one.
 			for (drop, alpha) in EVENT_DROPS {
@@ -1225,6 +1264,8 @@ impl DayCanvas {
 						width: 2.0,
 						..Stroke::default()
 					}
+				} else if block.invitation {
+					invitation_edge(theme)
 				} else {
 					Stroke {
 						style: Style::Solid(border.color),
@@ -1234,7 +1275,6 @@ impl DayCanvas {
 				},
 			);
 
-			let ink = on_color(fill);
 			let title_size = self.title_size();
 			let label_bounds = label_bounds(block, block_bounds);
 			if let Some(completion) = block.completion() {
@@ -1555,7 +1595,7 @@ impl DayCanvas {
 		);
 	}
 
-	pub(super) fn draw_hover(&self, frame: &mut Frame, target: HoverTarget) {
+	pub(super) fn draw_hover(&self, frame: &mut Frame, theme: &Theme, target: HoverTarget) {
 		let (bounds, radius) = match target {
 			HoverTarget::Event(index, _) => {
 				let Some(block) = self.blocks.get(index) else {
@@ -1586,7 +1626,7 @@ impl DayCanvas {
 			return;
 		};
 		let block = &self.blocks[index];
-		let ink = on_color(block.color);
+		let (_, ink) = block.paint(theme);
 		match part {
 			HoverPart::Body => {}
 			HoverPart::Action(bounds) => {
@@ -1615,7 +1655,7 @@ impl DayCanvas {
 
 	/// Draws the block being dragged at its preview position, in its own
 	/// color with a black outline.
-	fn draw_drag(&self, frame: &mut Frame, drag: &Drag, joined: layout::Joined) {
+	fn draw_drag(&self, frame: &mut Frame, theme: &Theme, drag: &Drag, joined: layout::Joined) {
 		let Some(block) = self.blocks.iter().find(|block| block.id == drag.id) else {
 			return;
 		};
@@ -1626,7 +1666,7 @@ impl DayCanvas {
 			joined_radius(joined),
 		);
 
-		let fill = block.color;
+		let (fill, ink) = block.paint(theme);
 		frame.fill(&shape, fill);
 		frame.stroke(
 			&shape,
@@ -1637,7 +1677,6 @@ impl DayCanvas {
 			},
 		);
 
-		let ink = on_color(fill);
 		let title_size = if self.compact { 11.0 } else { 12.0 };
 
 		// The label shows the time the event will land on, not the one it had.

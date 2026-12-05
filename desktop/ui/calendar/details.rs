@@ -25,6 +25,9 @@ pub fn details_pane<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Mess
 		return sleep_editor(state, event, metrics);
 	}
 	let mut body = column![].spacing(metrics.spacing).width(Fill);
+	if let Some(banner) = invitation_banner(state, event, metrics) {
+		body = body.push(banner);
+	}
 	if event.task_ref().is_some() {
 		body = body.push(super::super::timeblocking::fields(state, event, metrics));
 	} else {

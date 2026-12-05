@@ -760,19 +760,26 @@ fn all_day_chip(
 		day::display_title(event, search)
 	};
 	let completable = shows_completion(event, search);
+	let (invitation, replying) = calendar_data::reply_look(event);
+	let sending = event.details.sending || replying;
+	let chip_class = if invitation && !search.hides_details(event) {
+		"all-day-chip invitation"
+	} else {
+		"all-day-chip"
+	};
 	let task = event.clone();
 	let open_task = opened.clone();
 	rsx! {
 		if completable {
 			div {
 				class: "all-day-chip has-check",
-				"data-sending": event.details.sending,
+				"data-sending": sending,
 				style: "{style}",
 				title: "{title}",
 				button {
 					class: "event-open",
 					r#type: "button",
-					disabled: event.details.sending,
+					disabled: sending,
 					onclick: move |_| editing.set(Some(open_task.clone())),
 					"{title}"
 				}
@@ -780,9 +787,9 @@ fn all_day_chip(
 			}
 		} else {
 			button {
-				class: "all-day-chip",
-				"data-sending": event.details.sending,
-				disabled: event.details.sending,
+				class: chip_class,
+				"data-sending": sending,
+				disabled: sending,
 				style: "{style}",
 				title: "{title}",
 				onclick: move |_| editing.set(Some(opened.clone())),
@@ -1141,6 +1148,9 @@ fn timed_event_view(
 		}
 	);
 	let label = event_label(timed, height, time_format, search, &marked);
+	let (invitation, replying) = calendar_data::reply_look(&timed.event);
+	// Locked while a change to it, or an answer to it, is on its way.
+	let sending = timed.event.details.sending || replying;
 
 	if timed.time_block {
 		let mut open = open_block;
@@ -1153,7 +1163,7 @@ fn timed_event_view(
 			button {
 				key: "{id}",
 				class: "grid-event block",
-				"data-sending": timed.event.details.sending,
+				"data-sending": sending,
 				"data-calendar-event": timed.event.id.clone(),
 				"data-event-calendar": timed.event.calendar_id.clone(),
 				"data-draggable": calendar_gestures::can_drag(&timed.event).to_string(),
@@ -1162,7 +1172,7 @@ fn timed_event_view(
 				"data-duration": (timed.event.end - timed.event.start).num_minutes(),
 				"data-before-start": timed.event.start.timestamp(),
 				"data-before-end": timed.event.end.timestamp(),
-				disabled: timed.event.details.sending,
+				disabled: sending,
 				style: "{style}--filled-share:{filled:.2};",
 				title: "{tooltip}",
 				onclick: move |_| open.set(Some(id.clone())),
@@ -1177,7 +1187,7 @@ fn timed_event_view(
 			button {
 				key: "{id}",
 				class: "grid-event habit",
-				"data-sending": timed.event.details.sending,
+				"data-sending": sending,
 				"data-calendar-event": timed.event.id.clone(),
 				"data-event-calendar": timed.event.calendar_id.clone(),
 				"data-draggable": calendar_gestures::can_drag(&timed.event).to_string(),
@@ -1186,7 +1196,7 @@ fn timed_event_view(
 				"data-duration": (timed.event.end - timed.event.start).num_minutes(),
 				"data-before-start": timed.event.start.timestamp(),
 				"data-before-end": timed.event.end.timestamp(),
-				disabled: timed.event.details.sending,
+				disabled: sending,
 				style: "{style}",
 				title: "{tooltip}",
 				onclick: move |_| open.set(Some(id.clone())),
@@ -1205,7 +1215,7 @@ fn timed_event_view(
 			div {
 				key: "{id}",
 				class: "grid-event sleep",
-				"data-sending": timed.event.details.sending,
+				"data-sending": sending,
 				"data-calendar-event": timed.event.id.clone(),
 				"data-event-calendar": timed.event.calendar_id.clone(),
 				"data-draggable": calendar_gestures::can_drag(&timed.event).to_string(),
@@ -1237,7 +1247,7 @@ fn timed_event_view(
 			div {
 				key: "{id}",
 				class: "grid-event has-check",
-				"data-sending": timed.event.details.sending,
+				"data-sending": sending,
 				"data-calendar-event": timed.event.id.clone(),
 				"data-event-calendar": timed.event.calendar_id.clone(),
 				"data-draggable": calendar_gestures::can_drag(&timed.event).to_string(),
@@ -1251,7 +1261,7 @@ fn timed_event_view(
 				button {
 					class: "event-open",
 					r#type: "button",
-					disabled: timed.event.details.sending,
+					disabled: sending,
 					onclick: move |_| editing.set(Some(opened.clone())),
 					{label}
 				}
@@ -1259,11 +1269,19 @@ fn timed_event_view(
 			}
 		}
 	} else {
+		// An invitation still waiting for an answer is drawn apart, as on the
+		// desktop: the soft accent with a dotted edge. Opening it offers the
+		// answers at the top of its sheet.
+		let class = if !search.hides_details(&timed.event) && invitation {
+			"grid-event invitation"
+		} else {
+			"grid-event"
+		};
 		rsx! {
 			button {
 				key: "{id}",
-				class: "grid-event",
-				"data-sending": timed.event.details.sending,
+				class,
+				"data-sending": sending,
 				"data-calendar-event": timed.event.id.clone(),
 				"data-event-calendar": timed.event.calendar_id.clone(),
 				"data-draggable": calendar_gestures::can_drag(&timed.event).to_string(),
@@ -1272,7 +1290,7 @@ fn timed_event_view(
 				"data-duration": (timed.event.end - timed.event.start).num_minutes(),
 				"data-before-start": timed.event.start.timestamp(),
 				"data-before-end": timed.event.end.timestamp(),
-				disabled: timed.event.details.sending,
+				disabled: sending,
 				style: "{style}",
 				title: "{tooltip}",
 				onclick: move |_| editing.set(Some(opened.clone())),
@@ -2254,6 +2272,92 @@ mod sheet_tests {
 		assert_eq!(html.matches(">Record<").count(), 2, "{html}");
 		assert_eq!(html.matches(">Plan<").count(), 1, "{html}");
 		assert!(!html.contains("event-check"), "{html}");
+	}
+
+	#[test]
+	fn an_invitation_keeps_its_look_locked_while_its_answer_is_on_its_way() {
+		use calendar::meeting::{Attendance, Guest, PendingReply, Response};
+		#[derive(Props, Clone, PartialEq)]
+		struct Props {
+			/// The answer on its way, if any.
+			sending: Option<Response>,
+			/// The event's own answer.
+			response: Response,
+		}
+		#[allow(non_snake_case)]
+		fn App(props: Props) -> Element {
+			let start = Local.with_ymd_and_hms(2026, 11, 4, 9, 0, 0).unwrap();
+			let mut event = Event {
+				id: "review".into(),
+				calendar_id: "work".into(),
+				title: "Review".into(),
+				start,
+				end: start + chrono::Duration::hours(1),
+				all_day: false,
+				color: calendar::colors::DEFAULT_EVENT,
+				completed: false,
+				details: calendar::Details::default(),
+			};
+			event.details.attendance = Attendance {
+				guests: vec![Guest {
+					email: "me@example.com".into(),
+					response: props.response,
+					..Default::default()
+				}],
+				own_email: Some("me@example.com".into()),
+				..Default::default()
+			};
+			let replies = use_signal(|| {
+				props
+					.sending
+					.map(|response| PendingReply {
+						id: "review".into(),
+						series: None,
+						response,
+						was_waiting: true,
+					})
+					.into_iter()
+					.collect::<Vec<_>>()
+			});
+			use_context_provider(|| calendar_data::Replies(replies));
+			let snapshot = calendar::Snapshot {
+				revision: 0,
+				calendars: vec![],
+				events: vec![event],
+				day: today(),
+				fetched_at: start,
+				notice: None,
+			};
+			let model = day::build_model(&snapshot, &CalendarSettings::default());
+			let open = use_signal(|| None::<String>);
+			let editing = use_signal(|| None::<Event>);
+			let timer = SleepTimer {
+				busy: false,
+				press: EventHandler::new(|_| {}),
+			};
+			rsx! {
+				for timed in &model.timed {
+					{timed_event_view(timed, Default::default(), BlockMarks::default(), TimeFormat::TwelveHour, open, editing, timer, 1.0, &Search::default())}
+				}
+			}
+		}
+		let render = |sending, response| {
+			let mut dom = VirtualDom::new_with_props(App, Props { sending, response });
+			dom.rebuild_in_place();
+			dioxus_ssr::render(&dom)
+		};
+
+		let waiting = render(None, Response::NeedsAction);
+		assert!(waiting.contains("grid-event invitation"), "{waiting}");
+		assert!(waiting.contains("data-sending=false"), "{waiting}");
+
+		// Answered but not yet taken by Google: still an invitation, locked.
+		let sending = render(Some(Response::Accepted), Response::NeedsAction);
+		assert!(sending.contains("grid-event invitation"), "{sending}");
+		assert!(sending.contains("data-sending=true"), "{sending}");
+
+		let answered = render(None, Response::Accepted);
+		assert!(!answered.contains("invitation"), "{answered}");
 	}
 
 	#[test]

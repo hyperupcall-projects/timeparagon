@@ -97,9 +97,16 @@ pub enum Job {
 		event: Event,
 	},
 	Reply {
+		/// The occurrence or one-off answered, as it will show once answered.
 		event: Event,
 		email: String,
 		response: meeting::Response,
+		/// The series answered along with it: its master is what is sent,
+		/// and its occurrences are fetched again once Google takes the
+		/// answer, as the answer only holds the master. Replies queued
+		/// before series could be answered have none.
+		#[serde(default)]
+		series: Option<String>,
 	},
 	CreateHabit {
 		id: String,
@@ -343,6 +350,16 @@ impl SeriesEdit {
 			} if *scope != SaveScope::Current && original.is_recurring() => Some(Self {
 				scope: *scope,
 				original: original.clone(),
+			}),
+			// An answer for a whole series locks every occurrence, which
+			// keeps its old answer until Google's copy of the series is back.
+			Job::Reply {
+				event,
+				series: Some(_),
+				..
+			} if event.is_recurring() => Some(Self {
+				scope: SaveScope::All,
+				original: Box::new(event.clone()),
 			}),
 			_ => None,
 		}
@@ -596,6 +613,29 @@ impl Worker {
 	}
 }
 
+/// Where a caller waiting on a write is told Google's answer.
+type Answer = mpsc::Sender<Result<(), String>>;
+
+/// For an answer to a whole series, takes the caller's wait out of `write`,
+/// handing back where its answer will arrive instead: Google's reply holds
+/// only the series' master, so the caller is told only once the occurrences
+/// are fetched again and unlocked, and shows the answer on all of them at once.
+fn deferred_answer(write: &mut Write) -> Option<(Answer, mpsc::Receiver<Result<(), String>>)> {
+	if !matches!(
+		write.job,
+		Job::Reply {
+			series: Some(_),
+			..
+		}
+	) {
+		return None;
+	}
+	let done = write.done.take()?;
+	let (sender, answer) = mpsc::channel();
+	write.done = Some(sender);
+	Some((done, answer))
+}
+
 fn worker(path: &Path) -> &'static Worker {
 	static WORKER: OnceLock<Worker> = OnceLock::new();
 	WORKER.get_or_init(|| {
@@ -605,10 +645,14 @@ fn worker(path: &Path) -> &'static Worker {
 			let mut stale = false;
 			// Rows whose series edits are settled once this batch is done.
 			let mut settling: Vec<String> = Vec::new();
+			// Callers told Google's answer only once the series their write
+			// changed is back and unlocked (see `deferred_answer`).
+			let mut deferred: Vec<(Answer, Result<(), String>)> = Vec::new();
 			while let Ok(mut work) = receiver.recv() {
 				loop {
 					match work {
-						Work::Write(write) => {
+						Work::Write(mut write) => {
+							let waiting = deferred_answer(&mut write);
 							let app = crate::config::Config::load().calendar.app_calendar;
 							stale |= touches_blocks(&write.job, app.as_deref());
 							let entity = write.entity.clone();
@@ -636,6 +680,12 @@ fn worker(path: &Path) -> &'static Worker {
 							// acknowledged by now, so a fetch from here on
 							// shows it on every day.
 							super::series::refresh(&path, &entity, super::series::take_noted());
+							if let Some((done, answer)) = waiting {
+								let answer = answer.try_recv().unwrap_or_else(|_| {
+									Err("The Google worker stopped before answering".into())
+								});
+								deferred.push((done, answer));
+							}
 						}
 						Work::Reconcile => stale = true,
 					}
@@ -655,6 +705,10 @@ fn worker(path: &Path) -> &'static Worker {
 					if let Err(error) = settle_series(&path, &entity) {
 						log::warn!("could not unlock a series edit: {error}");
 					}
+				}
+				for (done, answer) in deferred.drain(..) {
+					// The caller may have stopped waiting; nothing is lost.
+					let _ = done.send(answer);
 				}
 			}
 		});
@@ -1596,7 +1650,16 @@ fn execute(
 			event,
 			email,
 			response,
-		} => send::reply(client, &event.calendar_id, &event.id, &email, response)?,
+			series,
+		} => {
+			let target = series.as_deref().unwrap_or(&event.id);
+			send::reply(client, &event.calendar_id, target, &email, response)?;
+			// Google's answer is the series' master alone, so its occurrences
+			// are fetched again before what they locked is unlocked.
+			if let Some(series) = &series {
+				super::series::note(&event.calendar_id, series, vec![event.calendar_id.clone()]);
+			}
+		}
 		Job::CreateCalendarTask { mut task } => {
 			let old = task.id.clone();
 			let token = client.access_token()?;
@@ -3655,6 +3718,88 @@ mod tests {
 		assert_eq!(sending, ids(&series));
 		assert_eq!(answered, sending);
 		assert!(settled.is_empty());
+	}
+	#[test]
+	fn answering_a_whole_series_locks_every_occurrence_until_it_is_back() {
+		// Answers the first occurrence, for its series or on its own, and
+		// returns the IDs locked while it is sent, once Google has answered
+		// but the series is not yet back, and once it is.
+		let run = |series_id: Option<&str>| {
+			let (_dir, path) = db();
+			let series = daily_occurrences("series");
+			let mut shown: Vec<Event> = series
+				.iter()
+				.cloned()
+				.chain(daily_occurrences("other"))
+				.collect();
+			let mut answered = series[0].clone();
+			answered.details.attendance.own_email = Some("me@example.com".into());
+			let job = Job::Reply {
+				event: answered.clone(),
+				email: "me@example.com".into(),
+				response: meeting::Response::Accepted,
+				series: series_id.map(str::to_owned),
+			};
+			let mut writes = record_in(
+				&path,
+				job,
+				Some(&answered),
+				&answered.calendar_id,
+				&answered.id,
+			)
+			.unwrap();
+			let locked = |shown: &mut Vec<Event>| {
+				overlay(&path, shown, None).unwrap();
+				let mut ids: Vec<String> = shown_and_locked(shown)
+					.1
+					.into_iter()
+					.map(str::to_owned)
+					.collect();
+				ids.sort();
+				ids
+			};
+			let sending = locked(&mut shown);
+			let entity = writes[0].entity.clone();
+			send_in(&path, writes.remove(0), |_| Ok(None)).unwrap();
+			let confirmed = locked(&mut shown);
+			settle_series(&path, &entity).unwrap();
+			let settled = locked(&mut shown);
+			(series, sending, confirmed, settled)
+		};
+		let ids = |events: &[Event]| events.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+
+		let (series, sending, confirmed, settled) = run(None);
+		assert_eq!(sending, [series[0].id.clone()]);
+		assert!(confirmed.is_empty());
+		assert!(settled.is_empty());
+
+		// Google's answer is the master alone: every occurrence stays locked
+		// until the series is fetched back, not only until Google answers.
+		let (series, sending, confirmed, settled) = run(Some("series"));
+		assert_eq!(sending, ids(&series));
+		assert_eq!(confirmed, sending);
+		assert!(settled.is_empty());
+	}
+	#[test]
+	fn only_a_series_answer_is_told_after_the_series_is_back() {
+		let reply = |series: Option<&str>| Write {
+			entity: "calendar/event".into(),
+			label: String::new(),
+			job: Job::Reply {
+				event: super::super::sample_snapshot().events.remove(0),
+				email: "me@example.com".into(),
+				response: meeting::Response::Accepted,
+				series: series.map(str::to_owned),
+			},
+			done: Some(mpsc::channel().0),
+		};
+		let mut one = reply(None);
+		assert!(deferred_answer(&mut one).is_none());
+		let mut whole = reply(Some("series"));
+		let (_caller, answer) = deferred_answer(&mut whole).expect("deferred");
+		// The write now answers the worker, which tells the caller later.
+		whole.done.unwrap().send(Ok(())).unwrap();
+		assert_eq!(answer.try_recv(), Ok(Ok(())));
 	}
 	#[test]
 	fn a_series_unlocks_when_its_confirmed_occurrences_are_installed() {

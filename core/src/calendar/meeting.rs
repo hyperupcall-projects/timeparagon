@@ -75,6 +75,30 @@ impl Guest {
 	}
 }
 
+/// An answer to an invitation on its way to Google.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingReply {
+	/// The event that was answered.
+	pub id: String,
+	/// The series answered with it, when it was answered for all of them.
+	pub series: Option<String>,
+	pub response: Response,
+	/// It was still unanswered, and is drawn as an invitation until Google
+	/// takes the answer.
+	pub was_waiting: bool,
+}
+
+impl PendingReply {
+	/// Whether the answer is for `event`: the event itself, or any of the
+	/// series answered with it.
+	pub fn covers(&self, event: &super::Event) -> bool {
+		event.id == self.id
+			|| self.series.as_deref().is_some_and(|series| {
+				event.id == series || event.details.recurring_event_id.as_deref() == Some(series)
+			})
+	}
+}
+
 /// What guests may do. The defaults are Google's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -129,6 +153,12 @@ impl Attendance {
 	/// An invitation is what the user can answer: someone else organizes it.
 	pub fn can_reply(&self) -> bool {
 		!self.organizer && self.own_email.is_some()
+	}
+
+	/// An invitation the user has yet to answer, drawn apart on the timeline
+	/// until they do.
+	pub fn awaits_reply(&self) -> bool {
+		self.can_reply() && self.own_response() == Some(Response::NeedsAction)
 	}
 
 	/// Records the user's own answer, returning the one it replaced.
@@ -1046,6 +1076,24 @@ mod tests {
 		let mut body = json!({});
 		form.write(&mut body, Some(&json!({})), "id");
 		assert_eq!(body, json!({}));
+	}
+
+	#[test]
+	fn only_an_unanswered_invitation_awaits_a_reply() {
+		let invited = |response, organizer| Attendance {
+			guests: vec![guest("Me@example.com", response)],
+			own_email: Some("me@example.com".into()),
+			organizer,
+			..Default::default()
+		};
+		assert!(invited(Response::NeedsAction, false).awaits_reply());
+		assert!(!invited(Response::Accepted, false).awaits_reply());
+		assert!(!invited(Response::Tentative, false).awaits_reply());
+		assert!(!invited(Response::Declined, false).awaits_reply());
+		// The organizer's own event is not an invitation.
+		assert!(!invited(Response::NeedsAction, true).awaits_reply());
+		// Nor is an event the user is not on the guest list of.
+		assert!(!Attendance::default().awaits_reply());
 	}
 
 	#[test]

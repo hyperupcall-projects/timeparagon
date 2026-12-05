@@ -13,6 +13,10 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			else {
 				return Task::none();
 			};
+			// One answer at a time: the next waits for Google to take this one.
+			if state.calendar.reply_pending(event).is_some() {
+				return Task::none();
+			}
 			let attendance = &event.details.attendance;
 			let Some(email) = attendance
 				.can_reply()
@@ -24,32 +28,58 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			if attendance.own_response() == Some(response) {
 				return Task::none();
 			}
-			let series = state
+			let to_series = state
 				.calendar
 				.edit_draft
 				.as_ref()
 				.filter(|draft| draft.id == id && draft.meeting.reply_to_series)
 				.and(event.details.recurring_event_id.clone());
-			let target = series.unwrap_or_else(|| id.clone());
+			let whole = to_series.is_some();
+			// A repeating invitation from the inbox is its series, so its
+			// answer is for every occurrence too.
+			let series =
+				to_series.or_else(|| (!event.details.recurrence.is_empty()).then(|| id.clone()));
 			let calendar_id = event.calendar_id.clone();
-			let previous = attendance.own_response();
-			set_own_response(state, &id, response);
-			// Answered, so it's no longer waiting. A failure brings it back.
-			state
-				.inbox
-				.invitations
-				.retain(|invitation| invitation.id != id && invitation.id != target);
+			// The event keeps its answer and look, locked, until Google takes
+			// the new answer: only then does it change.
+			state.calendar.begin_reply(calendar::meeting::PendingReply {
+				id: id.clone(),
+				series,
+				response,
+				was_waiting: attendance.awaits_reply(),
+			});
 			state.calendar.error = None;
-			blocking::run(move || calendar::reply_to_event(&calendar_id, &target, &email, response))
-				.map(move |result| {
-					Message::Event(EventMessage::EventReplied(id.clone(), previous, result))
-				})
+			let answered = id.clone();
+			blocking::run(move || {
+				calendar::reply_to_event(&calendar_id, &answered, whole, &email, response)
+			})
+			.map(move |result| Message::Event(EventMessage::EventReplied(id.clone(), result)))
 		}
-		EventMessage::EventReplied(_, _, Ok(())) => refresh_week_after_write(state),
-		EventMessage::EventReplied(id, previous, Err(error)) => {
-			if let Some(previous) = previous {
-				set_own_response(state, &id, previous);
+		EventMessage::EventReplied(id, Ok(())) => {
+			if let Some(reply) = state.calendar.confirm_reply(&id) {
+				let email = state
+					.calendar
+					.event(&id)
+					.and_then(|event| event.details.attendance.own_email.clone());
+				if let Some(email) = email
+					&& let Some(draft) = state
+						.calendar
+						.edit_draft
+						.as_mut()
+						.filter(|draft| draft.id == id)
+				{
+					draft.meeting.set_guest_response(&email, reply.response);
+				}
+				// Answered, so it's no longer waiting in the inbox.
+				state
+					.inbox
+					.invitations
+					.retain(|invitation| !reply.covers(invitation));
 			}
+			refresh_week_after_write(state)
+		}
+		EventMessage::EventReplied(id, Err(error)) => {
+			state.calendar.cancel_reply(&id);
 			log::warn!("could not answer the invitation: {error}");
 			state.calendar.error = Some(error);
 			crate::inbox::refresh_invitations(state)
@@ -650,21 +680,6 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			Task::none()
 		}
 	}
-}
-
-/// Shows the user's answer on the event, and on its form if that is open.
-fn set_own_response(
-	state: &mut State,
-	id: &str,
-	response: calendar::meeting::Response,
-) -> Option<calendar::meeting::Response> {
-	let event = state.calendar.event_mut(id)?;
-	let previous = event.details.attendance.set_own_response(response);
-	let email = event.details.attendance.own_email.clone()?;
-	if let Some(draft) = state.calendar.edit_draft.as_mut().filter(|d| d.id == id) {
-		draft.meeting.set_guest_response(&email, response);
-	}
-	previous
 }
 
 /// Sends a time already showing on the chip to Google.
