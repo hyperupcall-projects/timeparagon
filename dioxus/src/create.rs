@@ -1,16 +1,19 @@
 //! Adding things: a task with the quick-add keywords, an event, a time block,
 //! or a night's sleep.
 
-use chrono::{Datelike, NaiveDate, Timelike};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use dioxus::prelude::*;
-use timeparagon_core::calendar::{Calendar, Details, Event, sleep};
+use timeparagon_core::calendar::time_format::TimeFormat;
+use timeparagon_core::calendar::{self, Calendar, Details, Event, sleep};
 use timeparagon_core::config::{CalendarSettings, ProjectsSettings};
 use timeparagon_core::task_input::{self, Value};
+use timeparagon_core::timeblocking as tb;
 
 use crate::ai_input::{self, Capture, TaskDraft};
 use crate::calendar_gestures::TimeRange;
 use crate::day::{self, NewEvent};
-use crate::editor::worker;
+use crate::editor::{DescriptionField, Field, FormSection, LabelsField, ProjectsField, worker};
+use crate::time_span::{AllDay, DateChip, Length, TimeChip, TimeSpan};
 use serde_json::json;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -43,6 +46,30 @@ fn sleep_defaults(day: NaiveDate, settings: &CalendarSettings) -> (String, Strin
 		start.format("%H:%M").to_string(),
 		end.format("%H:%M").to_string(),
 	)
+}
+
+/// `date` (`YYYY-MM-DD`) at `time` (`HH:MM`), when both read.
+fn date_time(date: &str, time: &str) -> Option<NaiveDateTime> {
+	let day = NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d").ok()?;
+	let (hour, minute) = calendar::parse_clock(time)?;
+	day.and_hms_opt(hour, minute, 0)
+}
+
+/// A typed deadline's day and, when it has one, its time.
+fn deadline_parts(deadline: &str) -> (String, String) {
+	let mut parts = deadline.trim().splitn(2, char::is_whitespace);
+	let day = parts.next().unwrap_or_default().to_owned();
+	let time = parts.next().unwrap_or_default().trim().to_owned();
+	(day, time)
+}
+
+/// The deadline text for a day and an optional time. No day means none.
+fn deadline_text(day: &str, time: &str) -> String {
+	match (day.trim(), time.trim()) {
+		("", _) => String::new(),
+		(day, "") => day.to_owned(),
+		(day, time) => format!("{day} {time}"),
+	}
 }
 
 /// A task chosen for a time on the grid is due then, for that long.
@@ -116,6 +143,10 @@ pub fn CreateSheet(
 	/// Manual entry shows the type tabs. Anything else opens the multimedia menu.
 	#[props(default)]
 	capture: Capture,
+	/// What is loaded, from which label suggestions are drawn.
+	#[props(default)]
+	events: Vec<Event>,
+	#[props(default = TimeFormat::TwentyFourHour)] time_format: TimeFormat,
 	on_created: EventHandler<()>,
 	on_close: EventHandler<()>,
 ) -> Element {
@@ -137,7 +168,6 @@ pub fn CreateSheet(
 		}
 	});
 	let mut title = use_signal(String::new);
-	let mut on_day = use_signal(|| false);
 	let mut description = use_signal(String::new);
 	let mut color_input = use_signal(String::new);
 	let mut date = use_signal(|| range.map_or(day, |range| range.start.date()).to_string());
@@ -182,10 +212,7 @@ pub fn CreateSheet(
 		selected,
 		form,
 	};
-	let (context_title, mut context_task) = task_details().merge(&title(), today, &projects);
-	if context_task.due.is_empty() && on_day() {
-		context_task.due = day.to_string();
-	}
+	let (context_title, context_task) = task_details().merge(&title(), today, &projects);
 	let ai_context = json!({"title":context_title,"description":description(),"due":context_task.due,"due_time":context_task.due_time,"deadline":context_task.deadline,"metadata":context_task.metadata,"projects":projects.items,"today":today.to_string()});
 	let patch_projects = projects.clone();
 
@@ -223,6 +250,19 @@ pub fn CreateSheet(
 			.collect()
 	} else {
 		Vec::new()
+	};
+	// Whether the span has clock times, and how long it lasts when it does.
+	let timed = !(kind() == Kind::Event && all_day());
+	let span_minutes = date_time(&date(), &start())
+		.zip(date_time(&end_date(), &end()))
+		.map(|(from, to)| (to - from).num_minutes())
+		.filter(|minutes| *minutes > 0);
+	// The clocks alone have to place a night within a day.
+	let span_longest = (kind() == Kind::Sleep).then_some(24 * 60 - calendar::span::STEP_MINUTES);
+	let (start_label, end_label, start_time_label, end_time_label) = if kind() == Kind::Sleep {
+		("Bedtime", "Wake-up", "Bedtime", "Wake-up")
+	} else {
+		("Start", "End", "Start time", "End time")
 	};
 	let sleep_settings = settings.clone();
 	let tab = |label: &'static str, this: Kind| {
@@ -274,9 +314,6 @@ pub fn CreateSheet(
 		let chosen = kind();
 		let text = title();
 		let (task_title, mut task) = task_details().merge(&text, today, &projects);
-		if task.due.is_empty() && on_day() {
-			task.due = day.to_string();
-		}
 		let saving_proposal = if chosen == Kind::Event {
 			selected()
 		} else {
@@ -352,11 +389,10 @@ pub fn CreateSheet(
 							settings: models, context: ai_context, capture: capture(), disabled: busy(), active: ai_active,
 							on_patch: move |patch: timeparagon_core::ai_input::voice::Patch| {
 								let (plain_title, mut draft) = task_details().merge(&title(), today, &patch_projects);
-								if draft.due.is_empty() && on_day() { draft.due = day.to_string(); }
 								draft.apply(&patch);
 								title.set(patch.title.unwrap_or(plain_title));
 								if let Some(value) = patch.description { description.set(value); }
-								task_details.set(draft); on_day.set(false);
+								task_details.set(draft);
 							},
 							on_events: move |(found, source): (Vec<timeparagon_core::ai_input::events::Found>, &'static str)| {
 								match found.into_iter().map(|found| found_draft(found, source)).collect::<Result<Vec<_>,_>>() {
@@ -402,103 +438,120 @@ pub fn CreateSheet(
 					}
 					if awaiting {}
 					else if kind() == Kind::Task {
-						TaskDetails { draft: task_details, projects: projects.clone(), disabled: busy() }
-						textarea { class:"client-input",aria_label:"Task description",placeholder:"Description",value:"{description}",oninput:move |event|description.set(event.value()) }
 						div { class: "token-row",
 							for token in tokens {
 								span { key: "{token}", class: "meta-pill", "{token}" }
 							}
 						}
-						if range.is_none() {
-							label { class: "sheet-check",
-								input {
-									r#type: "checkbox",
-									checked: on_day(),
-									onchange: move |event: FormEvent| on_day.set(event.checked()),
-								}
-								"Due {day.format(\"%b %-d\")}, unless it names a day"
-							}
-							p { class: "hint", "Without a day, it goes to the Inbox." }
+						TaskDetails {
+							draft: task_details,
+							description,
+							projects: projects.clone(),
+							events: events.clone(),
+							time_format,
+							today,
+							disabled: busy(),
 						}
 					} else {
-						if kind() == Kind::Event {
-							select {
-								class: "client-input",
-								aria_label: "Calendar",
-								onchange: move |event: FormEvent| calendar_id.set(event.value()),
-								for target in targets {
-									option {
-										key: "{target.id}",
-										value: "{target.id}",
-										selected: target.id == calendar_id(),
-										"{target.name}"
+						FormSection { title: "Occurrence",
+							TimeSpan {
+								// Time blocks and nights are always timed.
+								all_day: (kind() == Kind::Event).then(|| rsx! {
+									AllDay { on: all_day(), disabled: busy(), on_toggle: move |on: bool| all_day.set(on) }
+								}),
+								start_label,
+								start: rsx! {
+									DateChip {
+										value: date(),
+										label: "Start date",
+										disabled: busy(),
+										on_change: move |value: String| {
+											// Keep the end from falling before the start.
+											if end_date() < value {
+												end_date.set(value.clone());
+											}
+											date.set(value);
+										},
 									}
-								}
-							}
-						}
-						if kind() == Kind::Event {
-							label { class: "sheet-check",
-								input {
-									r#type: "checkbox",
-									checked: all_day(),
-									onchange: move |event: FormEvent| all_day.set(event.checked()),
-								}
-								"All day"
-							}
-						}
-						div { class: "sheet-row",
-							input {
-								class: "client-input",
-								r#type: "date",
-								aria_label: "Start date",
-								value: "{date}",
-								oninput: move |event| {
-									let value = event.value();
-									// Keep the end from falling before the start.
-									if end_date() < value {
-										end_date.set(value.clone());
+									if timed {
+										TimeChip {
+											value: start(),
+											label: start_time_label,
+											format: time_format,
+											disabled: busy(),
+											on_change: move |value| start.set(value),
+										}
 									}
-									date.set(value);
+								},
+								length: span_minutes.filter(|_| timed).map(|minutes| rsx! {
+									Length {
+										minutes,
+										longest: span_longest,
+										disabled: busy(),
+										on_change: move |minutes: i64| {
+											if let Some(from) = date_time(&date(), &start()) {
+												let to = from + chrono::Duration::minutes(minutes);
+												end_date.set(to.date().to_string());
+												end.set(to.format("%H:%M").to_string());
+											}
+										},
+									}
+								}),
+								// An all-day end date is the last day covered.
+								end_label,
+								end: rsx! {
+									DateChip {
+										value: end_date(),
+										label: "End date",
+										disabled: busy(),
+										on_change: move |value| end_date.set(value),
+									}
+									if timed {
+										TimeChip {
+											value: end(),
+											label: end_time_label,
+											format: time_format,
+											disabled: busy(),
+											on_change: move |value| end.set(value),
+										}
+									}
 								},
 							}
-							input {
-								class: "client-input",
-								r#type: "date",
-								aria_label: "End date",
-								value: "{end_date}",
-								oninput: move |event| end_date.set(event.value()),
-							}
-						}
-						if !(kind() == Kind::Event && all_day()) {
-							div { class: "sheet-row",
-								input {
-									class: "client-input",
-									r#type: "time",
-									aria_label: if kind() == Kind::Sleep { "Bedtime" } else { "Start" },
-									value: "{start}",
-									oninput: move |event| start.set(event.value()),
-								}
-								input {
-									class: "client-input",
-									r#type: "time",
-									aria_label: if kind() == Kind::Sleep { "Wake-up" } else { "End" },
-									value: "{end}",
-									oninput: move |event| end.set(event.value()),
+							if kind() == Kind::Sleep {
+								p { class: "hint",
+									if range.is_none() { "Bedtime and wake-up, from your weekly schedule. " }
+									"A night added here is kept when the schedule changes."
 								}
 							}
 						}
-						if kind() == Kind::Sleep {
-							p { class: "hint",
-								if range.is_none() { "Bedtime and wake-up, from your weekly schedule. " }
-								"A night added here is kept when the schedule changes."
+						if kind() != Kind::Sleep {
+							FormSection { title: "Details",
+								if kind() == Kind::Event {
+									Field { label: "Calendar",
+										select {
+											class: "client-input",
+											aria_label: "Calendar",
+											disabled: busy(),
+											onchange: move |event: FormEvent| calendar_id.set(event.value()),
+											for target in targets {
+												option {
+													key: "{target.id}",
+													value: "{target.id}",
+													selected: target.id == calendar_id(),
+													"{target.name}"
+												}
+											}
+										}
+									}
+								}
+								DescriptionField {
+									value: description(),
+									busy: busy(),
+									on_input: move |value| description.set(value),
+									on_commit: move |value| description.set(value),
+								}
 							}
-						} else { textarea {
-							class: "client-input",
-							placeholder: "Description",
-							aria_label: "Description",
-							value: "{description}",
-							oninput: move |event| description.set(event.value()),
-						} }
+						}
 					}
 				}
 				div { class: "editor-footer",
@@ -699,34 +752,249 @@ fn found_draft(
 	Ok(draft)
 }
 
+/// A new task's fields, with the controls and sections of the task editor.
+/// Nothing is saved until Add.
 #[component]
 fn TaskDetails(
 	mut draft: Signal<TaskDraft>,
+	mut description: Signal<String>,
 	projects: ProjectsSettings,
+	events: Vec<Event>,
+	time_format: TimeFormat,
+	today: NaiveDate,
 	disabled: bool,
 ) -> Element {
-	let project_choices: Vec<_> = projects
-		.sorted_paths()
-		.into_iter()
-		.map(|(project, path)| (project.id, path))
-		.collect();
+	let values = draft();
+	let metadata = values.metadata.clone();
+	let dated = !values.due.trim().is_empty();
+	// Without a day, or for all of it, a task has no clock times.
+	let timed = dated && !values.due_time.trim().is_empty();
+	let start = calendar::parse_clock(&values.due_time)
+		.filter(|_| timed)
+		.map(|(hour, minute)| i64::from(hour * 60 + minute));
+	// The estimate sets how long it lasts, half an hour without one.
+	let length = i64::from(if metadata.minutes == 0 {
+		30
+	} else {
+		metadata.minutes
+	});
+	let end_text = start.map(|start| {
+		let end = (start + length).min(24 * 60 - 1);
+		format!("{:02}:{:02}", end / 60, end % 60)
+	});
+	let (deadline_day, deadline_time) = deadline_parts(&values.deadline);
+	let has_deadline = !deadline_day.is_empty();
+	// A length chosen on the span is the estimate.
+	let set_minutes = move |minutes: i64| {
+		let mut draft = draft;
+		draft.write().metadata.minutes = u32::try_from(minutes.clamp(1, 10080)).unwrap_or(30);
+	};
+
 	rsx! {
-		details { class:"ai-task-details", open: !draft().due.is_empty() || !draft().deadline.is_empty() || draft().metadata != Default::default(),
-			summary {"Task details"}
-			div {class:"sheet-row",
-				label {"Due date" input {class:"client-input",r#type:"date",value:"{draft().due}",disabled,oninput:move |event| { let mut d = draft.write(); d.due = event.value(); if d.due.is_empty() {d.due_time.clear();} }}}
-				label {"Due time" input {class:"client-input",r#type:"time",value:"{draft().due_time}",disabled,oninput:move |event|draft.write().due_time = event.value()}}
+		FormSection { title: "Occurrence",
+			Field { label: "Due Date",
+				TimeSpan {
+					all_day: dated.then(|| rsx! {
+						AllDay {
+							on: !timed,
+							disabled,
+							on_toggle: move |all_day: bool| {
+								let mut draft = draft.write();
+								if all_day {
+									draft.due_time.clear();
+								} else {
+									let due = NaiveDate::parse_from_str(&draft.due, "%Y-%m-%d").unwrap_or(today);
+									draft.due_time = default_times(due, today, timeparagon_core::clock::now().hour()).0;
+								}
+							},
+						}
+					}),
+					start_label: "Start",
+					start: rsx! {
+						DateChip {
+							value: values.due.clone(),
+							label: "Due date",
+							disabled,
+							on_change: move |value: String| {
+								let mut draft = draft.write();
+								if value.is_empty() {
+									draft.due_time.clear();
+								}
+								draft.due = value;
+							},
+						}
+						if timed {
+							TimeChip {
+								value: values.due_time.clone(),
+								label: "Start time",
+								format: time_format,
+								disabled,
+								on_change: move |value| draft.write().due_time = value,
+							}
+						}
+						if dated {
+							button {
+								class: "modal-close",
+								r#type: "button",
+								aria_label: "Clear due date",
+								title: "Clear due date",
+								disabled,
+								onclick: move |_| {
+									let mut draft = draft.write();
+									draft.due.clear();
+									draft.due_time.clear();
+								},
+								"×"
+							}
+						}
+					},
+					length: start.map(|start| rsx! {
+						Length {
+							minutes: length,
+							// A task starts and ends on its one day.
+							longest: Some(24 * 60 - 1 - start),
+							disabled,
+							on_change: set_minutes,
+						}
+					}),
+					end_label: timed.then_some("End"),
+					end: end_text.map(|end| rsx! {
+						TimeChip {
+							value: end,
+							label: "End time",
+							format: time_format,
+							disabled,
+							on_change: move |value: String| {
+								let end = calendar::parse_clock(&value).map(|(hour, minute)| i64::from(hour * 60 + minute));
+								if let Some((start, end)) = start.zip(end).filter(|(start, end)| end > start) {
+									set_minutes(end - start);
+								}
+							},
+						}
+					}),
+				}
+				if !dated {
+					p { class: "hint", "Without a day, it goes to the Inbox, unless the title names one." }
+				}
 			}
-			label {"Deadline" input {class:"client-input",r#type:"text",placeholder:"YYYY-MM-DD or YYYY-MM-DD HH:MM",value:"{draft().deadline}",disabled,oninput:move |event|draft.write().deadline = event.value()}}
-			div {class:"sheet-row",
-				label {"Priority" select {class:"client-input",disabled,value:draft().metadata.priority.map(|p|format!("{p:?}")).unwrap_or_default(),onchange:move |event|draft.write().metadata.priority = match event.value().as_str() {"P1"=>Some(timeparagon_core::timeblocking::Priority::P1),"P2"=>Some(timeparagon_core::timeblocking::Priority::P2),_=>None},
-					option {value:"","None"} option {value:"P1","P1"} option {value:"P2","P2"}
-				}}
-				label {"Estimate (minutes)" input {class:"client-input",r#type:"number",min:0,max:10080,value:"{draft().metadata.minutes}",disabled,oninput:move |event| {if let Ok(value) = event.value().parse::<u32>() {draft.write().metadata.minutes = value.min(10080);}}}}
+			Field { label: "Deadline",
+				div { class: "span-fields",
+					DateChip {
+						value: deadline_day.clone(),
+						label: "Deadline",
+						disabled,
+						on_change: move |day: String| {
+							let mut draft = draft.write();
+							let (_, time) = deadline_parts(&draft.deadline);
+							draft.deadline = deadline_text(&day, &time);
+						},
+					}
+					if has_deadline {
+						TimeChip {
+							value: deadline_time.clone(),
+							label: "Deadline time",
+							format: time_format,
+							disabled,
+							on_change: move |time: String| {
+								let mut draft = draft.write();
+								let (day, _) = deadline_parts(&draft.deadline);
+								draft.deadline = deadline_text(&day, &time);
+							},
+						}
+						button {
+							class: "modal-close",
+							r#type: "button",
+							aria_label: "Clear deadline",
+							title: "Clear deadline",
+							disabled,
+							onclick: move |_| draft.write().deadline.clear(),
+							"×"
+						}
+					}
+				}
 			}
-			label {"Labels" input {class:"client-input",r#type:"text",value:draft().metadata.labels.join(", "),disabled,onchange:move |event|draft.write().metadata.labels = event.value().split(',').map(str::trim).filter(|v|!v.is_empty()).map(str::to_owned).collect()}}
-			for (id, name) in project_choices {
-				label {class:"sheet-check",input {r#type:"checkbox",disabled,checked:draft().metadata.projects.contains(&id),onchange:move |event:FormEvent| {let mut d=draft.write();d.metadata.projects.retain(|p|*p != id);if event.checked() {d.metadata.projects.push(id);}}},"{name}"}
+		}
+		FormSection { title: "Details",
+			DescriptionField {
+				value: description(),
+				busy: disabled,
+				on_input: move |value| description.set(value),
+				on_commit: move |value| description.set(value),
+			}
+		}
+		FormSection { title: "Organization",
+			ProjectsField {
+				selected: metadata.projects.clone(),
+				projects,
+				busy: disabled,
+				on_add: move |id| {
+					let mut draft = draft.write();
+					if !draft.metadata.projects.contains(&id) {
+						draft.metadata.projects.push(id);
+						draft.metadata.projects.sort_unstable();
+					}
+				},
+				on_remove: move |id| draft.write().metadata.projects.retain(|existing| *existing != id),
+			}
+			LabelsField {
+				labels: metadata.labels.clone(),
+				events,
+				busy: disabled,
+				on_add: move |label: String| {
+					let label = label.trim().trim_start_matches('#').to_owned();
+					let mut draft = draft.write();
+					if !label.is_empty()
+						&& !draft
+							.metadata
+							.labels
+							.iter()
+							.any(|existing| existing.eq_ignore_ascii_case(&label))
+					{
+						draft.metadata.labels.push(label);
+					}
+				},
+				on_remove: move |label: String| draft.write().metadata.labels.retain(|existing| existing != &label),
+			}
+			Field { label: "Estimate (minutes)",
+				input {
+					class: "client-input",
+					r#type: "number",
+					inputmode: "numeric",
+					min: "0",
+					max: "10080",
+					disabled,
+					value: if metadata.minutes == 0 { String::new() } else { metadata.minutes.to_string() },
+					oninput: move |event| {
+						let value = event.value();
+						if value.trim().is_empty() {
+							draft.write().metadata.minutes = 0;
+						} else if let Ok(minutes) = value.trim().parse::<u32>() {
+							draft.write().metadata.minutes = minutes.min(10080);
+						}
+					},
+				}
+			}
+			Field { label: "Priority",
+				div { class: "editor-row",
+					{
+						std::iter::once((None, "None"))
+							.chain(tb::Priority::ALL.into_iter().map(|priority| (Some(priority), priority.label())))
+							.map(|(priority, label)| {
+								let selected = priority == metadata.priority;
+								rsx! {
+									button {
+										key: "{label}",
+										class: if selected { "btn primary editor-grow" } else { "btn editor-grow" },
+										r#type: "button",
+										aria_pressed: selected.to_string(),
+										disabled,
+										onclick: move |_| draft.write().metadata.priority = priority,
+										"{label}"
+									}
+								}
+							})
+					}
+				}
 			}
 		}
 	}
@@ -888,6 +1156,97 @@ mod media_tests {
 			assert!(!html.contains(gone), "{gone} shown");
 		}
 	}
+	#[test]
+	fn a_new_task_offers_the_task_editors_controls() {
+		fn app() -> Element {
+			let day = NaiveDate::from_ymd_opt(2026, 11, 17).unwrap();
+			let range = TimeRange {
+				start: day.and_hms_opt(9, 0, 0).unwrap(),
+				end: day.and_hms_opt(9, 45, 0).unwrap(),
+			};
+			rsx! {
+				CreateSheet {
+					settings: CalendarSettings::default(),
+					projects: ProjectsSettings::default(),
+					calendars: vec![],
+					default_calendar: None,
+					day,
+					range,
+					on_created: |_| {},
+					on_close: |_| {},
+				}
+			}
+		}
+		// A grid time opens on Event; a task without one opens on Task.
+		fn task_app() -> Element {
+			rsx! {CreateSheet {settings:CalendarSettings::default(),projects:ProjectsSettings::default(),calendars:vec![],default_calendar:None,day:NaiveDate::from_ymd_opt(2026,11,17).unwrap(),on_created:|_|{},on_close:|_|{}}}
+		}
+		let mut dom = VirtualDom::new(task_app);
+		dom.rebuild_in_place();
+		let html = dioxus_ssr::render(&dom);
+		for shown in [
+			"aria-label=\"Occurrence\"",
+			"aria-label=\"Details\"",
+			"aria-label=\"Organization\"",
+			"aria-label=\"Due date\"",
+			"aria-label=\"Deadline\"",
+			"Add project",
+			"Add label",
+			"Estimate (minutes)",
+			">P1<",
+			"goes to the Inbox",
+		] {
+			assert!(html.contains(shown), "{shown} missing");
+		}
+		for gone in [
+			"Task details",
+			"YYYY-MM-DD",
+			"Clear due date",
+			"Deadline time",
+		] {
+			assert!(!html.contains(gone), "{gone} shown");
+		}
+		// Every button in the sheet but Add leaves the form unsubmitted.
+		let submits = html.matches("type=\"submit\"").count();
+		assert_eq!(submits, 1);
+		assert_eq!(
+			html.matches("<button").count(),
+			html.matches("type=\"button\"").count() + submits
+		);
+
+		let mut dom = VirtualDom::new(app);
+		dom.rebuild_in_place();
+		let html = dioxus_ssr::render(&dom);
+		assert!(
+			html.contains("aria-label=\"Length\""),
+			"event length stepper"
+		);
+		assert!(html.contains("45 min"), "{html}");
+	}
+
+	#[test]
+	fn a_deadline_is_typed_as_a_day_and_an_optional_time() {
+		assert_eq!(
+			deadline_parts("2026-11-20 17:30"),
+			("2026-11-20".into(), "17:30".into())
+		);
+		assert_eq!(
+			deadline_parts("2026-11-20"),
+			("2026-11-20".into(), String::new())
+		);
+		assert_eq!(deadline_parts(""), (String::new(), String::new()));
+		assert_eq!(deadline_text("2026-11-20", "17:30"), "2026-11-20 17:30");
+		assert_eq!(deadline_text("2026-11-20", ""), "2026-11-20");
+		assert_eq!(deadline_text("", "17:30"), "");
+		assert_eq!(
+			date_time("2026-11-17", "23:30"),
+			NaiveDate::from_ymd_opt(2026, 11, 17)
+				.unwrap()
+				.and_hms_opt(23, 30, 0)
+		);
+		assert_eq!(date_time("", "23:30"), None);
+	}
+
 	#[test]
 	fn a_multimedia_sheet_names_its_way_in_without_offering_the_others() {
 		fn app() -> Element {

@@ -102,6 +102,8 @@ pub(super) fn CalendarSheets() -> Element {
 				day: selected_day,
 				range: create_range(),
 				capture: create_capture(),
+				events: snapshot.as_ref().map(|snapshot| snapshot.events.clone()).unwrap_or_default(),
+				time_format: config.read().appearance.time_format,
 				on_created: after_write,
 				on_close: move |()| {
 					show_create.set(false);

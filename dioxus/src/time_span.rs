@@ -176,6 +176,7 @@ pub fn Length(
 		div { class: "span-length", role: "group", aria_label: "Length",
 			button {
 				class: "span-step",
+				r#type: "button",
 				aria_label: "Shorter",
 				disabled: shorter.is_none(),
 				onclick: move |_| {
@@ -188,6 +189,7 @@ pub fn Length(
 			span { class: "span-length-text", "{label}" }
 			button {
 				class: "span-step",
+				r#type: "button",
 				aria_label: "Longer",
 				disabled: longer.is_none(),
 				onclick: move |_| {
@@ -207,6 +209,7 @@ pub fn AllDay(on: bool, disabled: bool, on_toggle: EventHandler<bool>) -> Elemen
 	rsx! {
 		button {
 			class: "source-row span-all-day",
+			r#type: "button",
 			role: "switch",
 			aria_checked: on.to_string(),
 			disabled,

@@ -31,7 +31,7 @@ const NO_PROJECT_COLOR: &str = "#9a9a9e";
 /// Shared visual grouping for every editor. The sections every item has are
 /// headed by the same icons as on the desktop.
 #[component]
-fn FormSection(title: &'static str, children: Element) -> Element {
+pub(crate) fn FormSection(title: &'static str, children: Element) -> Element {
 	rsx! {
 		section { class: "editor-section", aria_label: title,
 			h3 { class: "editor-section-title",
@@ -2986,7 +2986,7 @@ fn AssignedRow(
 // ---------------------------------------------------------- shared controls
 
 #[component]
-fn Field(
+pub(crate) fn Field(
 	label: String,
 	#[props(default)] help: Option<&'static str>,
 	children: Element,
@@ -3056,6 +3056,7 @@ pub(crate) fn ProjectsField(
 							span { class: "editor-item-name", "{name}" }
 							button {
 								class: "modal-close",
+								r#type: "button",
 								aria_label: "Remove {name}",
 								disabled: busy,
 								onclick: move |_| on_remove.call(id),
@@ -3067,6 +3068,7 @@ pub(crate) fn ProjectsField(
 			}
 			button {
 				class: "btn editor-wide",
+				r#type: "button",
 				aria_expanded: open().to_string(),
 				disabled: busy,
 				onclick: move |_| {
@@ -3090,6 +3092,7 @@ pub(crate) fn ProjectsField(
 					button {
 						key: "{id}",
 						class: "editor-item editor-pick",
+						r#type: "button",
 						disabled: busy,
 						onclick: move |_| {
 							query.set(String::new());
@@ -3121,7 +3124,7 @@ fn description_visual_lines(value: &str) -> usize {
 /// Auto-expanding description field: 2 to 6 lines high, with an attached
 /// "See more" button directly below the textarea when text exceeds 6 lines.
 #[component]
-fn DescriptionField(
+pub(crate) fn DescriptionField(
 	value: String,
 	busy: bool,
 	on_input: EventHandler<String>,
@@ -3229,7 +3232,7 @@ fn DescriptionField(
 /// Labels with the same add/search/remove flow as Projects, plus a
 /// "Create label" button so new labels can always be created.
 #[component]
-fn LabelsField(
+pub(crate) fn LabelsField(
 	labels: Vec<String>,
 	events: Vec<Event>,
 	busy: bool,
@@ -3278,6 +3281,8 @@ fn LabelsField(
 				form {
 					onsubmit: move |event| {
 						event.prevent_default();
+						// It may sit inside another form, such as the add sheet's.
+						event.stop_propagation();
 						let label = query();
 						query.set(String::new());
 						on_add.call(label);
