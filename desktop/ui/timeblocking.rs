@@ -521,6 +521,7 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 				task,
 				column![
 					due_fields(state, task, metrics),
+					repeat_field(state, task, metrics),
 					deadline_field(state, task, metrics),
 				]
 				.spacing(12),
@@ -538,6 +539,39 @@ pub fn fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 	.spacing(metrics.spacing)
 	.width(Fill)
 	.into()
+}
+
+/// The same repeat controls events and habits have. A task with no day yet
+/// starts repeating today. A task in a time block repeats with the block if
+/// at all, and an occurrence's series is edited as a whole, so neither shows
+/// them.
+fn repeat_field<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Element<'a, Message> {
+	static NEVER: std::sync::LazyLock<crate::recurrence::Rule> =
+		std::sync::LazyLock::new(|| crate::recurrence::Rule::never(tb::UNDATED));
+	if tb::is_assigned(task) || task.details.recurring_event_id.is_some() {
+		return iced::widget::Space::new().into();
+	}
+	let draft = state
+		.inbox
+		.draft
+		.as_ref()
+		.filter(|_| task.id == crate::inbox::DRAFT_ID);
+	let rule = match draft {
+		Some(draft) => draft.repeat.as_ref(),
+		None => state.task_editor().repeat.as_ref(),
+	}
+	.unwrap_or(&NEVER);
+	let busy =
+		state.task_operations.busy.contains_task(&task.id) || draft.is_some_and(|d| d.saving);
+	let id = task.id.clone();
+	super::recurrence::editor(
+		rule,
+		state.config.calendar.first_day_of_week,
+		metrics,
+		busy,
+		None,
+		move |action| msg(crate::task_editor::Action::Repeat(id.clone(), action)),
+	)
 }
 
 /// A task in a time block takes its schedule from the block, so its own
@@ -2259,6 +2293,50 @@ mod tests {
 				_ => false,
 			});
 		}
+	}
+
+	#[test]
+	fn a_task_offers_the_repeat_controls_unless_its_block_or_series_owns_them() {
+		let mut state = State::blank();
+		state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
+		let task = state.calendar.event_mut("deep").unwrap();
+		task.id = "task:deep".into();
+		task.calendar_id = "tasks:list".into();
+		task.details.task_data = Some(crate::task_db::TaskData {
+			id: 100,
+			metadata: Default::default(),
+		});
+		let size = Size::new(450.0, 1400.0);
+		let metrics = Metrics::of(size);
+		let render = |state: &State| {
+			let task = state.calendar.event("task:deep").unwrap();
+			let mut ui = iced_test::Simulator::with_size(
+				iced_test::core::Settings::default(),
+				size,
+				fields(state, task, &metrics),
+			);
+			let found = ui.find("Repeat").is_ok();
+			let message = ui
+				.click("Repeat")
+				.ok()
+				.and_then(|_| ui.into_messages().next());
+			(found, message)
+		};
+		let (found, message) = render(&state);
+		assert!(found);
+		assert!(matches!(
+			message,
+			Some(Message::TaskEditor(crate::task_editor::Action::Repeat(id, crate::recurrence::Action::Repeat(crate::recurrence::RepeatMode::Weekly))))
+				if id == "task:deep"
+		));
+
+		let task = state.calendar.event_mut("task:deep").unwrap();
+		task.details.task_data.as_mut().unwrap().metadata.block = Some("app/standup".into());
+		assert!(!render(&state).0);
+		let task = state.calendar.event_mut("task:deep").unwrap();
+		task.details.task_data.as_mut().unwrap().metadata.block = None;
+		task.details.recurring_event_id = Some("series".into());
+		assert!(!render(&state).0);
 	}
 
 	#[test]

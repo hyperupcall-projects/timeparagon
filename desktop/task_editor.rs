@@ -57,11 +57,28 @@ pub enum Action {
 	Priority(String, Option<Priority>),
 	/// Set where this task happens, by `config::Place::id`, or clear it.
 	Location(String, Option<u64>),
+	/// A change in this task's repeat controls. A task without a day yet
+	/// starts repeating today.
+	Repeat(String, crate::recurrence::Action),
 }
 
 pub fn update(state: &mut State, action: Action) -> Task<Message> {
 	state.inbox.error = None;
 	let (id, change) = match action {
+		Action::Repeat(id, action) => {
+			if id == crate::inbox::DRAFT_ID {
+				return repeat_draft(state, action);
+			}
+			if !state.task_operations.busy.is_empty() {
+				return Task::none();
+			}
+			let Some(task) = event(state, &id) else {
+				return Task::none();
+			};
+			let (anchor, mut rule) = repeat_rule(state, task);
+			rule.apply_action(action, anchor);
+			(id, Change::Repeat(rule))
+		}
 		Action::DueDate(id, value) => {
 			if schedule_locked(state, &id) {
 				return Task::none();
@@ -397,6 +414,15 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 
 impl Editor {
 	pub(crate) fn seed_schedule(&mut self, task: &Event) {
+		let anchor = if task.start.date_naive() == UNDATED {
+			crate::clock::now().date_naive()
+		} else {
+			task.start.date_naive()
+		};
+		self.repeat = Some(crate::recurrence::Rule::from_recurrence(
+			anchor,
+			&crate::recurrence::Recurrence::from_lines(&task.details.recurrence),
+		));
 		self.date = if task.start.date_naive() == UNDATED {
 			String::new()
 		} else {
@@ -414,6 +440,52 @@ impl Editor {
 			calendar::clock_label(task.end)
 		};
 	}
+}
+
+/// The day a task's repeat starts on, and the repeat it has. A task with no
+/// day yet would start today.
+pub(crate) fn repeat_rule(state: &State, task: &Event) -> (NaiveDate, crate::recurrence::Rule) {
+	let anchor = if task.start.date_naive() == UNDATED {
+		calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour())
+	} else {
+		task.start.date_naive()
+	};
+	let rule = crate::recurrence::Rule::from_recurrence(
+		anchor,
+		&crate::recurrence::Recurrence::from_lines(&task.details.recurrence),
+	);
+	(anchor, rule)
+}
+
+/// The repeat being chosen for the task being written. Turning it on for a
+/// task with no due date yet puts it on today, the day it starts repeating.
+fn repeat_draft(state: &mut State, action: crate::recurrence::Action) -> Task<Message> {
+	let Some(task) = state
+		.inbox
+		.draft
+		.as_ref()
+		.filter(|draft| !draft.saving)
+		.and_then(|draft| draft.event.as_ref())
+	else {
+		return Task::none();
+	};
+	let dated = task.start.date_naive() != UNDATED;
+	let (anchor, _) = repeat_rule(state, task);
+	let Some(draft) = state.inbox.draft.as_mut() else {
+		return Task::none();
+	};
+	let mut rule = draft
+		.repeat
+		.clone()
+		.unwrap_or_else(|| crate::recurrence::Rule::never(anchor));
+	rule.apply_action(action, anchor);
+	let repeats = rule.repeat != crate::recurrence::RepeatMode::Never;
+	draft.repeat = Some(rule);
+	if repeats && !dated {
+		state.task_editor_mut().date = anchor.to_string();
+		return edit_draft(state, Change::Day(anchor));
+	}
+	Task::none()
 }
 
 /// Another write holds the queue, so a change to this existing task could not
@@ -496,6 +568,8 @@ pub struct Editor {
 	pub label_error: Option<String>,
 	/// A task whose fields are being saved without closing its details pane.
 	pub keep_open: Option<String>,
+	/// How the open task repeats, as its repeat controls show it.
+	pub repeat: Option<crate::recurrence::Rule>,
 }
 
 impl Editor {
@@ -535,6 +609,8 @@ pub(crate) fn edit_draft(state: &mut State, change: Change) -> Task<Message> {
 			data.metadata.all_day_combined = false;
 		}
 		Change::ClearSchedule => {
+			// A repeat starts on the task's day, so it goes with it.
+			draft.repeat = None;
 			task.start = calendar::at_clock(UNDATED, 0, 0);
 			task.end = task.start + chrono::Duration::days(1);
 			task.all_day = true;

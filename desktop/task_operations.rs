@@ -145,6 +145,7 @@ pub fn edit(state: &mut State, id: String, change: Change, join: Option<Change>)
 			| Change::Time(_, _)
 			| Change::Timed { .. }
 			| Change::ClearSchedule
+			| Change::Repeat(_)
 	) {
 		state.task_editor.keep_open = Some(id.clone());
 	}
@@ -251,6 +252,9 @@ fn apply_result(
 	state.task_operations.revision += 1;
 	state.task_operations.busy.remove(&key);
 	let id = key.task_id();
+	// A task kept open that left Google Tasks for the calendar, such as one
+	// given a day or a repeat, is now another event: it opens as that one.
+	let mut reopen = None;
 	// Editor feedback goes only to the instance that submitted this write.
 	// The calendar update below is independent of whether that editor is open.
 	if matches!(key, BusyKey::Task(_)) && origin == Some(state.task_editor.id) {
@@ -259,6 +263,15 @@ fn apply_result(
 		let feedback = state.task_editor.saved(id, &result, previous, showing);
 		if feedback.close_details && showing && state.inbox.draft.is_none() {
 			state.calendar.open_event = None;
+		}
+		if !feedback.close_details
+			&& showing
+			&& state.inbox.draft.is_none()
+			&& let Ok(event) = &result
+			&& event.id != id
+			&& event.task_ref().is_none()
+		{
+			reopen = Some(event.id.clone());
 		}
 		if let Some(error) = feedback.error {
 			state.calendar.error = Some(error);
@@ -315,6 +328,13 @@ fn apply_result(
 		.pending_week_drop
 		.take_if(|p| p.task == id);
 	let save = crate::app::queue_save(state);
+	let save = match reopen {
+		Some(id) => Task::batch([
+			save,
+			Task::done(Message::Event(crate::app::EventMessage::EventOpened(id))),
+		]),
+		None => save,
+	};
 	if refresh_week {
 		Task::batch([save, crate::app::refresh_week_after_write(state)])
 	} else {

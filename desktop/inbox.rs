@@ -132,6 +132,8 @@ pub struct Draft {
 	pub chosen_habit: Option<String>,
 	pub deadline: String,
 	pub due: String,
+	/// How the task is to repeat once it is created, when it is to.
+	pub repeat: Option<crate::recurrence::Rule>,
 	/// Where the task came from, once a link has been recognized.
 	pub source: Option<Source>,
 	/// An integration is reading the link.
@@ -738,6 +740,7 @@ pub(crate) struct NewTask {
 	due: Option<NaiveDate>,
 	source: Option<Source>,
 	event: Option<Event>,
+	repeat: Option<crate::recurrence::Rule>,
 }
 
 pub(crate) fn validate(draft: &Draft) -> Result<NewTask, String> {
@@ -774,12 +777,21 @@ pub(crate) fn validate(draft: &Draft) -> Result<NewTask, String> {
 		event.start += shift;
 		event.end += shift;
 	}
+	// A repeat starts on the task's day, so it needs one.
+	let repeat = draft
+		.repeat
+		.clone()
+		.filter(|rule| rule.repeat != crate::recurrence::RepeatMode::Never);
+	if repeat.is_some() && due.is_none() {
+		return Err("Give a repeating task a due date to start on".into());
+	}
 	Ok(NewTask {
 		title,
 		deadline,
 		due,
 		source,
 		event,
+		repeat,
 	})
 }
 
@@ -866,6 +878,15 @@ pub(crate) fn write(
 		&& !draft.all_day
 	{
 		event = tb::schedule_created(event, settings, draft.start, draft.end)?;
+	}
+	if let Some(rule) = task.repeat {
+		let order = tb::metadata(&event).order;
+		event = timeparagon_core::task_edit::save(
+			event,
+			settings,
+			timeparagon_core::task_edit::Change::Repeat(rule),
+			order,
+		)?;
 	}
 	Ok(event)
 }
@@ -1300,6 +1321,53 @@ mod tests {
 			validate(state.inbox.draft.as_ref().unwrap()).unwrap().title,
 			"Call bank"
 		);
+	}
+
+	#[test]
+	fn a_new_task_repeats_from_its_due_date_or_from_today() {
+		use crate::recurrence::{Action as Repeat, RepeatMode};
+		let mut state = state();
+		let original = state.calendar.events.clone();
+		let _ = update(&mut state, Action::NewTask);
+		let _ = update(&mut state, Action::Title("Water the plants".into()));
+		let repeat = |state: &mut State, action| {
+			crate::task_editor::update(
+				state,
+				crate::task_editor::Action::Repeat(DRAFT_ID.into(), action),
+			)
+		};
+		// With no due date yet, repeating starts today.
+		let _ = repeat(&mut state, Repeat::Repeat(RepeatMode::Daily));
+		let today = calendar::day_at(crate::clock::now(), state.config.calendar.day_start_hour());
+		assert_eq!(state.task_editor().date, today.to_string());
+		let draft = state.inbox.draft.as_ref().unwrap();
+		assert_eq!(draft.repeat.as_ref().unwrap().repeat, RepeatMode::Daily);
+		assert_eq!(draft.event.as_ref().unwrap().start.date_naive(), today);
+		let _ = repeat(&mut state, Repeat::Interval("2".into()));
+		let mut ready = state.inbox.draft.as_ref().unwrap().clone();
+		ready.due = state.task_editor().date.clone();
+		let rule = validate(&ready).unwrap().repeat.unwrap();
+		assert_eq!(rule.interval, "2");
+		// Nothing is written before the task is added.
+		assert_eq!(state.calendar.events, original);
+
+		// Clearing the due date clears the repeat that started on it.
+		let _ = tb::update(
+			&mut state,
+			tb::Action::DueDate(DRAFT_ID.into(), String::new()),
+		);
+		let draft = state.inbox.draft.as_ref().unwrap();
+		assert!(draft.repeat.is_none());
+		let mut ready = draft.clone();
+		ready.due = state.task_editor().date.clone();
+		assert!(validate(&ready).unwrap().repeat.is_none());
+
+		// A repeat turned off is no repeat.
+		let _ = repeat(&mut state, Repeat::Repeat(RepeatMode::Weekly));
+		let _ = repeat(&mut state, Repeat::Repeat(RepeatMode::Never));
+		let mut ready = state.inbox.draft.as_ref().unwrap().clone();
+		ready.due = state.task_editor().date.clone();
+		assert!(validate(&ready).unwrap().repeat.is_none());
 	}
 
 	#[test]

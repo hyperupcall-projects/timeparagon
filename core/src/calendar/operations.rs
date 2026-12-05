@@ -1729,7 +1729,8 @@ fn task_edit_job(
 ///   (for another block, another day, a time of its own, or the task lists)
 ///   leaves its series too, and
 /// - an occurrence of a task with a repeat of its own goes into a block only
-///   as a one-off.
+///   as a one-off, and goes back to the task lists as a task of its own,
+///   leaving the rest of its series where it is.
 fn leaves_series(task: &Event, change: &task_edit::Change) -> bool {
 	use task_edit::Change;
 	if !task.is_task() || task.details.recurring_event_id.is_none() {
@@ -1751,6 +1752,10 @@ fn leaves_series(task: &Event, change: &task_edit::Change) -> bool {
 			)
 	} else {
 		block
+			|| matches!(
+				change,
+				Change::ClearSchedule | Change::Backlog(_) | Change::Inbox | Change::Triaged
+			)
 	}
 }
 

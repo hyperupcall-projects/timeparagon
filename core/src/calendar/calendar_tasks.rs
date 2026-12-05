@@ -76,6 +76,7 @@ pub fn apply(
 	change: &Change,
 	order: i64,
 ) -> Result<Event, String> {
+	let planned = tb::is_assigned(&task) || tb::repeats_with_block(&task);
 	let mut data = task
 		.details
 		.task_data
@@ -156,6 +157,33 @@ pub fn apply(
 			}
 			task.start = *start;
 			task.all_day = false;
+		}
+		Change::Repeat(rule) => {
+			if task.details.recurring_event_id.is_some() {
+				return Err(
+					"This is one occurrence of a repeating task. Change how the whole series repeats instead".into(),
+				);
+			}
+			if planned {
+				return Err("A task in a time block repeats with its block. Take it out of the block to give it a repeat of its own".into());
+			}
+			// A repeat needs a first day: a task with none starts today.
+			if task.start.date_naive() == tb::UNDATED {
+				let day = super::day_at(crate::clock::now(), settings.day_start_hour());
+				task.start = Local
+					.from_local_datetime(&day.and_hms_opt(0, 0, 0).unwrap())
+					.earliest()
+					.ok_or("Invalid local date")?;
+				task.end = task.start + Duration::days(1);
+				task.all_day = true;
+				data.metadata.all_day_combined = false;
+			}
+			let anchor = task.start.date_naive();
+			task.details.recurrence = if task.all_day {
+				rule.all_day_lines_at(anchor)?
+			} else {
+				rule.lines_at(anchor, task.start.time())?
+			};
 		}
 		Change::Reorder(block, order, day) => {
 			data.metadata.block = block.clone();
@@ -661,6 +689,59 @@ mod tests {
 			saved.details.task_data.unwrap()
 		);
 	}
+	#[test]
+	fn a_task_repeats_from_its_own_day_or_from_today_when_it_has_none() {
+		use crate::recurrence::{RepeatMode, Rule};
+		let day = chrono::NaiveDate::from_ymd_opt(2030, 11, 4).unwrap();
+		let start = super::super::at_clock(day, 9, 0);
+		let timed = apply(
+			task(),
+			&settings(),
+			&Change::Time(start, start + Duration::minutes(45)),
+			0,
+		)
+		.unwrap();
+		let repeating = apply(timed, &settings(), &Change::Repeat(Rule::weekly(day)), 0).unwrap();
+		assert_eq!(repeating.start, start);
+		assert_eq!(
+			repeating.details.recurrence,
+			["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO"]
+		);
+		assert_eq!(
+			body(&repeating).unwrap()["recurrence"][0],
+			"RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO"
+		);
+		let stopped = apply(repeating, &settings(), &Change::Repeat(Rule::never(day)), 0).unwrap();
+		assert!(stopped.details.recurrence.is_empty());
+		assert!(!stopped.is_recurring());
+
+		let _now = crate::clock::freeze(super::super::at_clock(day, 12, 0).to_utc());
+		let mut daily = Rule::never(day);
+		daily.apply_action(crate::recurrence::Action::Repeat(RepeatMode::Daily), day);
+		let undated = apply(task(), &settings(), &Change::Repeat(daily), 0).unwrap();
+		assert!(undated.is_calendar_task() && undated.all_day);
+		assert_eq!(undated.start.date_naive(), day);
+		assert_eq!(undated.details.recurrence, ["RRULE:FREQ=DAILY;INTERVAL=1"]);
+	}
+
+	#[test]
+	fn an_occurrence_or_a_task_in_a_block_takes_no_repeat_of_its_own() {
+		let day = chrono::NaiveDate::from_ymd_opt(2030, 11, 4).unwrap();
+		let rule = crate::recurrence::Rule::weekly(day);
+		let mut occurrence = apply(task(), &settings(), &Change::Day(day), 0).unwrap();
+		occurrence.details.recurring_event_id = Some("series".into());
+		assert!(apply(occurrence, &settings(), &Change::Repeat(rule.clone()), 0).is_err());
+		let start = super::super::at_clock(day, 9, 0);
+		let planned = apply(
+			task(),
+			&settings(),
+			&Change::Block("app/block".into(), start, start + Duration::hours(1)),
+			0,
+		)
+		.unwrap();
+		assert!(apply(planned, &settings(), &Change::Repeat(rule), 0).is_err());
+	}
+
 	#[test]
 	fn joining_after_midnight_anchors_the_repeat_rule_to_the_blocks_start() {
 		let day = chrono::NaiveDate::from_ymd_opt(2030, 11, 4).unwrap();

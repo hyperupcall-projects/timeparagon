@@ -134,6 +134,13 @@ pub enum Change {
 		series: String,
 		from: DateTime<Local>,
 	},
+	/// Give the task a repeat of its own, or stop it repeating with
+	/// [`RepeatMode::Never`](crate::recurrence::RepeatMode::Never). The rule
+	/// is anchored to the task's day; a task with no day yet starts on
+	/// today's. Only a task that is not an occurrence and not in a time
+	/// block can take one: an occurrence's series is edited as a whole, and a
+	/// task in a block repeats with the block if at all.
+	Repeat(crate::recurrence::Rule),
 }
 
 impl Change {

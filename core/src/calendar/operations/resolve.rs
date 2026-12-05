@@ -161,7 +161,8 @@ impl Resolver<'_> {
 			| Change::Reorder(None, ..)
 			| Change::Time(..)
 			| Change::Timed { .. }
-			| Change::Reflow(..) => {}
+			| Change::Reflow(..)
+			| Change::Repeat(_) => {}
 		}
 		Ok(())
 	}

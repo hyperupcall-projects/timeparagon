@@ -164,6 +164,9 @@ pub fn Gestures(
 	// A drag of half an All-day combined pair to another day, waiting to
 	// hear whether the other half goes too.
 	let mut pair_prompt = use_signal(|| None::<PairMove>);
+	// A drag of an occurrence of something that repeats, waiting to hear
+	// which occurrences it moves.
+	let mut scope_prompt = use_signal(|| None::<ScopedMove>);
 	let placement = try_use_context::<crate::alarms::Placement>();
 	let draft = try_use_context::<DraftRange>();
 	// Confirming, cancelling or changing day takes the range off the grid.
@@ -248,9 +251,18 @@ pub fn Gestures(
 				}));
 				continue;
 			}
+			if let Some(event) = event.as_ref().filter(|event| asks_scope(event)) {
+				scope_prompt.set(Some(ScopedMove {
+					event: event.clone(),
+					change,
+					partner: None,
+				}));
+				continue;
+			}
 			let result = if let Some(event) = event {
 				error.set(None);
-				worker(move || save_move(event, change, &context)).await
+				worker(move || save_move(event, change, calendar::SaveScope::Current, &context))
+					.await
 			} else {
 				Err("This event changed. Try again after refreshing the calendar.".into())
 			};
@@ -273,29 +285,46 @@ pub fn Gestures(
 			let _ = document::eval("window.__calendarGesture?.saved();");
 			return;
 		};
+		let PairMove {
+			event,
+			change,
+			partner,
+		} = pending;
+		let moved = ScopedMove {
+			event,
+			change,
+			partner: with_partner.then_some(partner),
+		};
+		// Something that repeats is then asked which occurrences move.
+		if asks_scope(&moved.event) {
+			scope_prompt.set(Some(moved));
+			return;
+		}
 		let context = latest.peek().clone();
 		error.set(None);
 		spawn(async move {
-			let result = worker(move || {
-				let PairMove {
-					event,
-					change,
-					partner,
-				} = pending;
-				let from = event.start;
-				let to = from + chrono::Duration::minutes(change.start_delta);
-				save_move(event, change, &context)?;
-				if with_partner
-					&& let Some((start, end)) = calendar::all_day::follow(&partner, from, to)
-				{
-					let mut draft = calendar::EditDraft::from_event(&partner);
-					draft.start = start;
-					draft.end = end;
-					day::save_event(&partner, &draft, calendar::SaveScope::Current, &context)?;
-				}
-				Ok(())
-			})
-			.await;
+			let result =
+				worker(move || save_scoped(moved, calendar::SaveScope::Current, &context)).await;
+			match result {
+				Ok(()) => on_saved.call(()),
+				Err(message) => error.set(Some(message)),
+			}
+			let _ = document::eval("window.__calendarGesture?.saved();");
+		});
+	};
+	// `None` puts the dragged occurrence back.
+	let mut answer_scope = move |scope: Option<calendar::SaveScope>| {
+		let Some(pending) = scope_prompt.take() else {
+			return;
+		};
+		let Some(scope) = scope else {
+			let _ = document::eval("window.__calendarGesture?.saved();");
+			return;
+		};
+		let context = latest.peek().clone();
+		error.set(None);
+		spawn(async move {
+			let result = worker(move || save_scoped(pending, scope, &context)).await;
 			match result {
 				Ok(()) => on_saved.call(()),
 				Err(message) => error.set(Some(message)),
@@ -321,6 +350,27 @@ pub fn Gestures(
 				}
 			}
 		}
+		if let Some(pending) = scope_prompt() {
+			div { class: "modal-backdrop", onclick: move |_| answer_scope(None),
+				div {
+					class: "modal pair-move",
+					role: "dialog",
+					aria_label: "Apply this change to",
+					onclick: move |event| event.stop_propagation(),
+					h2 { class: "modal-title", "Apply this change to…" }
+					p { class: "hint", "{pending.event.title}" }
+					for (label, scope) in scope_choices(&pending.event) {
+						button {
+							key: "{label}",
+							class: "btn editor-wide",
+							onclick: move |_| answer_scope(Some(scope)),
+							"{label}"
+						}
+					}
+					button { class: "btn editor-wide", onclick: move |_| answer_scope(None), "Cancel" }
+				}
+			}
+		}
 		if let Some(message) = error() {
 			div { class: "calendar-gesture-error", role: "alert",
 				span { "{message}" }
@@ -337,6 +387,70 @@ struct PairMove {
 	partner: Event,
 }
 
+/// A drag waiting to hear which occurrences it moves, with the other half
+/// of an All-day combined pair when that is to follow.
+#[derive(Clone, PartialEq)]
+struct ScopedMove {
+	event: Event,
+	change: Move,
+	partner: Option<Event>,
+}
+
+/// Whether moving `event` asks which occurrences move, as the desktop asks:
+/// an occurrence of anything that repeats. Nights keep their own schedule.
+fn asks_scope(event: &Event) -> bool {
+	event.is_recurring() && event.details.sleep.is_none()
+}
+
+/// The choices the scope question offers, in the desktop's words.
+fn scope_choices(event: &Event) -> [(&'static str, calendar::SaveScope); 3] {
+	if event.is_task() {
+		[
+			("This task", calendar::SaveScope::Current),
+			(
+				"This and following tasks",
+				calendar::SaveScope::CurrentAndFuture,
+			),
+			("All tasks", calendar::SaveScope::All),
+		]
+	} else {
+		[
+			("This event", calendar::SaveScope::Current),
+			(
+				"This and following events",
+				calendar::SaveScope::CurrentAndFuture,
+			),
+			("All events", calendar::SaveScope::All),
+		]
+	}
+}
+
+/// Moves the dragged occurrences in `scope`, and the other half of its pair
+/// with them when it is to follow.
+fn save_scoped(
+	moved: ScopedMove,
+	scope: calendar::SaveScope,
+	context: &day::EditContext,
+) -> Result<(), String> {
+	let ScopedMove {
+		event,
+		change,
+		partner,
+	} = moved;
+	let from = event.start;
+	let to = from + chrono::Duration::minutes(change.start_delta);
+	save_move(event, change, scope, context)?;
+	if let Some(partner) = partner
+		&& let Some((start, end)) = calendar::all_day::follow(&partner, from, to)
+	{
+		let mut draft = calendar::EditDraft::from_event(&partner);
+		draft.start = start;
+		draft.end = end;
+		day::save_event(&partner, &draft, scope, context)?;
+	}
+	Ok(())
+}
+
 /// The other half of `event`'s All-day combined pair, when `change` takes
 /// `event` to another day.
 fn pair_partner(event: &Event, change: &Move, context: &day::EditContext) -> Option<Event> {
@@ -350,7 +464,12 @@ fn pair_partner(event: &Event, change: &Move, context: &day::EditContext) -> Opt
 		.cloned()
 }
 
-fn save_move(event: Event, change: Move, context: &day::EditContext) -> Result<(), String> {
+fn save_move(
+	event: Event,
+	change: Move,
+	scope: calendar::SaveScope,
+	context: &day::EditContext,
+) -> Result<(), String> {
 	if event.start.timestamp() != change.before_start || event.end.timestamp() != change.before_end
 	{
 		return Err(
@@ -374,18 +493,25 @@ fn save_move(event: Event, change: Move, context: &day::EditContext) -> Result<(
 		night.end = end;
 		night.details.sleep.as_mut().unwrap().automatic = false;
 		calendar::sleep::save(&context.settings, night, false)?;
-	} else if event.is_task() {
+	} else if event.is_task() && scope == calendar::SaveScope::Current {
 		day::save_task(
 			event,
 			timeparagon_core::task_edit::Change::Time(start, end),
 			context,
 		)?;
+	} else if event.is_task() {
+		// The occurrences in `scope` move together, as the desktop moves
+		// them. Tasks repeating with a block series follow it once Google
+		// has the block's new time (see `timeblocking::reconcile`).
+		let mut draft = calendar::EditDraft::from_event(&event);
+		draft.start = start;
+		draft.end = end;
+		calendar::save_event_scope(&event, &draft, scope, &draft.description, None)?;
 	} else {
 		let mut draft = calendar::EditDraft::from_event(&event);
 		draft.start = start;
 		draft.end = end;
-		// A gesture edits this occurrence; series editing stays in the sheet.
-		day::save_event(&event, &draft, calendar::SaveScope::Current, context)?;
+		day::save_event(&event, &draft, scope, context)?;
 	}
 	Ok(())
 }
@@ -393,6 +519,44 @@ fn save_move(event: Event, change: Move, context: &day::EditContext) -> Result<(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_drag_of_something_that_repeats_asks_which_occurrences_move() {
+		let day = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+		let mut event = Event {
+			id: "e".into(),
+			calendar_id: "cal".into(),
+			title: "Standup".into(),
+			start: calendar::at_clock(day, 9, 0),
+			end: calendar::at_clock(day, 10, 0),
+			all_day: false,
+			color: calendar::colors::DEFAULT_EVENT,
+			completed: false,
+			details: Default::default(),
+		};
+		assert!(!asks_scope(&event));
+		event.details.recurring_event_id = Some("series".into());
+		assert!(asks_scope(&event));
+		assert_eq!(scope_choices(&event)[1].0, "This and following events");
+		let mut task = event.clone();
+		task.details.task_data = Some(timeparagon_core::task_db::TaskData {
+			id: 100,
+			metadata: Default::default(),
+		});
+		assert!(asks_scope(&task));
+		assert_eq!(
+			scope_choices(&task).map(|(label, _)| label),
+			["This task", "This and following tasks", "All tasks"]
+		);
+		let mut night = event;
+		night.details.sleep = Some(
+			serde_json::from_str(
+				r#"{"wake_date":"2026-12-04","automatic":true,"estimated_start":true,"estimated_end":true}"#,
+			)
+			.unwrap(),
+		);
+		assert!(!asks_scope(&night));
+	}
 
 	#[test]
 	fn only_a_drag_to_another_day_asks_about_the_other_half() {

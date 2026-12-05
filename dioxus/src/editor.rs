@@ -502,7 +502,10 @@ fn TaskEditor(
 		calendar::deadline::get(&event).is_some_and(|deadline| deadline.time.is_some());
 	let mut editing_deadline_time = use_signal(move || timed_deadline);
 	let mut backlog_open = use_signal(|| false);
-	let mut confirm_delete = use_signal(|| false);
+	// The occurrences being confirmed for deletion. A task that repeats
+	// first offers which ones, from `delete_menu`.
+	let mut confirm_delete = use_signal(|| None::<SaveScope>);
+	let mut delete_menu = use_signal(|| false);
 
 	let close = move |_: ()| {
 		if busy() {
@@ -576,7 +579,7 @@ fn TaskEditor(
 	});
 
 	let delete_settings = context.settings.clone();
-	let delete = use_callback(move |()| {
+	let delete = use_callback(move |scope: SaveScope| {
 		if busy() {
 			return;
 		}
@@ -585,9 +588,14 @@ fn TaskEditor(
 		let current = task();
 		let settings = delete_settings.clone();
 		spawn(async move {
-			let result =
-				worker(move || calendar::delete_task(&current, settings.app_calendar.as_deref()))
-					.await;
+			let result = worker(move || {
+				if !(current.is_calendar_task() && current.is_recurring()) {
+					calendar::delete_task(&current, settings.app_calendar.as_deref())
+				} else {
+					calendar::delete_event_scope(&current.calendar_id, &current.id, scope, false)
+				}
+			})
+			.await;
 			busy.set(false);
 			match result {
 				Ok(()) => {
@@ -596,7 +604,7 @@ fn TaskEditor(
 				}
 				Err(message) => {
 					closing.set(false);
-					confirm_delete.set(false);
+					confirm_delete.set(None);
 					error.set(Some(message));
 				}
 			}
@@ -619,6 +627,17 @@ fn TaskEditor(
 		.filter(|(start, end)| timed && end > start)
 		.map(|(start, end)| (start, end - start));
 	let status = tb::task_status(&current);
+	// An occurrence of a repeating task, or the series itself, is deleted
+	// with a choice of which occurrences go, as an event is.
+	let series = current.is_calendar_task() && current.is_recurring();
+	let repeat_anchor = if current.is_calendar_task() {
+		current.start.date_naive()
+	} else {
+		calendar::day_at(
+			timeparagon_core::clock::now(),
+			context.settings.day_start_hour(),
+		)
+	};
 	let source = day::source_label(&current, &context);
 	let untriaged = day::untriaged(&current, &context);
 	let triage_error = task_edit::triage_error(&current, &context.settings.triage);
@@ -775,13 +794,24 @@ fn TaskEditor(
 							}),
 						}
 					}
-					if current.is_calendar_task() {
+					// A task in a time block repeats with the block if at all.
+					// One with no day yet starts repeating today.
+					if !tb::is_assigned(&current) {
 						RepeatEditor {
 							rule: task_rule(),
-							anchor: current.start.date_naive(),
+							anchor: repeat_anchor,
 							first_day: context.settings.first_day_of_week,
 							busy: is_busy || repeat_loading(),
-							on_action: move |action| repeat.call(action),
+							on_action: move |action: recurrence::Action| {
+								if task.peek().is_calendar_task() {
+									repeat.call(action);
+								} else {
+									let mut rule = task_rule();
+									rule.apply_action(action, repeat_anchor);
+									task_rule.set(rule.clone());
+									apply.call(Change::Repeat(rule));
+								}
+							},
 						}
 					}
 				}
@@ -1014,22 +1044,67 @@ fn TaskEditor(
 						}
 					}
 				}
-				if confirm_delete() {
+				if let Some(scope) = confirm_delete() {
 					div { class: "editor-confirm", role: "alert",
-						p { "Are you sure you want to delete this task?" }
-						p { class: "hint", "This removes the task from Google Tasks and its planned time." }
+						if series {
+							p {
+								match scope {
+									SaveScope::Current => "Delete this task?",
+									SaveScope::CurrentAndFuture => "Delete this and future tasks?",
+									SaveScope::All => "Delete all tasks in this series?",
+								}
+							}
+							p { class: "hint",
+								match scope {
+									SaveScope::Current => "This removes the task from Google Calendar.",
+									SaveScope::CurrentAndFuture => "This removes this task and future tasks in its series from Google Calendar.",
+									SaveScope::All => "This removes every task in this series from Google Calendar.",
+								}
+							}
+						} else {
+							p { "Are you sure you want to delete this task?" }
+							p { class: "hint", "This removes the task from Google Tasks and its planned time." }
+						}
 						div { class: "editor-row",
 							button {
 								class: "btn editor-grow",
 								disabled: is_busy,
-								onclick: move |_| confirm_delete.set(false),
+								onclick: move |_| confirm_delete.set(None),
 								"Cancel"
 							}
 							button {
 								class: "btn danger editor-grow",
 								disabled: is_busy,
-								onclick: move |_| delete.call(()),
+								onclick: move |_| delete.call(scope),
 								"Delete"
+							}
+						}
+					}
+				} else if series {
+					button {
+						class: "btn editor-wide",
+						disabled: is_busy,
+						aria_expanded: delete_menu().to_string(),
+						onclick: move |_| delete_menu.toggle(),
+						"Delete task"
+					}
+					if delete_menu() {
+						div { class: "editor-choices",
+							for (label, scope) in [
+								("Delete current task", SaveScope::Current),
+								("Delete current and future tasks", SaveScope::CurrentAndFuture),
+								("Delete all tasks", SaveScope::All),
+							] {
+								button {
+									key: "{label}",
+									class: "btn editor-wide",
+									disabled: is_busy,
+									onclick: move |_| {
+										delete_menu.set(false);
+										confirm_delete.set(Some(scope));
+									},
+									"{label}"
+								}
 							}
 						}
 					}
@@ -1037,7 +1112,7 @@ fn TaskEditor(
 					button {
 						class: "btn editor-wide",
 						disabled: is_busy,
-						onclick: move |_| confirm_delete.set(true),
+						onclick: move |_| confirm_delete.set(Some(SaveScope::Current)),
 						"Delete task"
 					}
 				}
@@ -2814,10 +2889,35 @@ pub fn BlockTasks(
 		},
 	);
 
+	// A task that repeats on its own is asked about before it goes in: just
+	// this occurrence, or this one and the later ones.
+	let mut series_choice = use_signal(|| None::<Event>);
+	let series_context = context.clone();
+	let series_block = block.event.clone();
+	let move_series = use_callback(move |task: Event| {
+		if busy() {
+			return;
+		}
+		busy.set(true);
+		error.set(None);
+		series_choice.set(None);
+		let context = series_context.clone();
+		let block = series_block.clone();
+		spawn(async move {
+			let result = worker(move || move_series_into_block(task, &block, &context)).await;
+			busy.set(false);
+			match result {
+				Ok(()) => on_saved.call(()),
+				Err(message) => error.set(Some(message)),
+			}
+		});
+	});
+
 	let is_busy = busy();
 	let key = tb::block_key(&block.event);
 	let (start, end) = (block.event.start, block.event.end);
 	let assignable = day::assignable_tasks(&context.events);
+	let one_day_key = key.clone();
 
 	rsx! {
 		if let Some(message) = error() {
@@ -2841,6 +2941,48 @@ pub fn BlockTasks(
 						disabled: is_busy,
 						onclick: move |_| repeat_with_block.call((task.clone(), Some(ended.clone()))),
 						"Repeat with this block"
+					}
+				}
+			}
+		}
+		if let Some(task) = series_choice() {
+			div { class: "editor-confirm", role: "alert",
+				p { "Move repeating task “{task.title}”?" }
+				p { class: "hint",
+					if block_repeats {
+						"It repeats. Put just this day's task in the time block, or have it repeat with the time block from now on. Repeating with the block replaces this occurrence and the later ones."
+					} else {
+						"It repeats. Move just this occurrence into the time block and keep the rest, or move it and delete the later occurrences."
+					}
+				}
+				div { class: "editor-choices",
+					button {
+						class: "btn editor-wide",
+						disabled: is_busy,
+						onclick: {
+							let task = task.clone();
+							let key = one_day_key.clone();
+							move |_| {
+								series_choice.set(None);
+								apply.call((task.clone(), Change::Block(key.clone(), start, end)));
+							}
+						},
+						"Just this day"
+					}
+					button {
+						class: "btn editor-wide",
+						disabled: is_busy,
+						onclick: {
+							let task = task.clone();
+							move |_| move_series.call(task.clone())
+						},
+						if block_repeats { "Repeat with this block from now" } else { "Move this task and delete later occurrences" }
+					}
+					button {
+						class: "btn editor-wide",
+						disabled: is_busy,
+						onclick: move |_| series_choice.set(None),
+						"Cancel"
 					}
 				}
 			}
@@ -2885,7 +3027,7 @@ pub fn BlockTasks(
 			}
 			p { class: "empty-note",
 				if repeat() {
-					"Tasks added here come back every time the block does. Ones that already repeat go in this day only."
+					"Tasks added here come back every time the block does. Ones that already repeat ask first."
 				} else {
 					"Tasks added here are for this day only."
 				}
@@ -2906,7 +3048,11 @@ pub fn BlockTasks(
 								class: "btn editor-wide editor-choice",
 								disabled: is_busy,
 								onclick: move |_| {
-									apply.call((chosen.clone(), Change::Block(key.clone(), start, end)));
+									if chosen.is_recurring() {
+										series_choice.set(Some(chosen.clone()));
+									} else {
+										apply.call((chosen.clone(), Change::Block(key.clone(), start, end)));
+									}
 								},
 								"{task.title}"
 							}
@@ -2916,6 +3062,40 @@ pub fn BlockTasks(
 			}
 		}
 	}
+}
+
+/// Puts a repeating task into `block` in place of this occurrence and the
+/// later ones, which are deleted. It repeats with the block from here on when
+/// the block repeats, and is this day's one-off otherwise.
+///
+/// Blocking: callers run this on a worker thread.
+fn move_series_into_block(task: Event, block: &Event, context: &EditContext) -> Result<(), String> {
+	let mut metadata = tb::metadata(&task);
+	metadata.block = None;
+	metadata.block_series = None;
+	metadata.repeat_source = None;
+	metadata.created_at = None;
+	let created = task_edit::create_inbox_task(
+		&context.settings,
+		&task.title,
+		calendar::task_metadata::prose(&task.details.description),
+		Some(block.start.date_naive()),
+		Some(metadata),
+	)?;
+	let planned = day::save_task(
+		created,
+		Change::Block(tb::block_key(block), block.start, block.end),
+		context,
+	)?;
+	if let Some(join) = Change::join_block_series(block) {
+		day::save_task(planned, join, context)?;
+	}
+	calendar::delete_event_scope(
+		&task.calendar_id,
+		&task.id,
+		SaveScope::CurrentAndFuture,
+		false,
+	)
 }
 
 #[component]
@@ -3904,6 +4084,22 @@ mod tests {
 	}
 
 	#[test]
+	fn a_repeating_task_offers_which_occurrences_to_delete() {
+		// The backlog choices also open from a button.
+		let menus = |html: &str| html.matches("aria-expanded=\"false\"").count();
+		let html = render(task());
+		assert!(html.contains("Delete task"));
+		let plain = menus(&html);
+		let mut repeating = task();
+		repeating.id = "t_20261026T160000Z".into();
+		repeating.calendar_id = "blocks".into();
+		repeating.details.recurring_event_id = Some("t".into());
+		let html = render(repeating);
+		assert!(html.contains("Delete task"));
+		assert_eq!(menus(&html), plain + 1);
+	}
+
+	#[test]
 	fn a_scheduled_task_places_deadline_directly_after_repeat() {
 		let mut task = task();
 		task.id = "scheduled-report".into();
@@ -3913,6 +4109,21 @@ mod tests {
 		let deadline = html.find("class=\"editor-label\">Deadline").unwrap();
 		let description = html.find("class=\"editor-label\">Description").unwrap();
 		assert!(repeat < deadline && deadline < description);
+	}
+
+	#[test]
+	fn any_task_can_repeat_unless_its_time_block_owns_its_schedule() {
+		// A task on a list, with no day yet, can start repeating too.
+		let html = render(task());
+		assert!(html.contains("class=\"editor-label\">Repeat"));
+		let mut planned = task();
+		planned.id = "planned".into();
+		planned.calendar_id = "blocks".into();
+		planned.all_day = false;
+		planned.details.task_data.as_mut().unwrap().metadata.block =
+			Some("blocks/b_20261026T160000Z".into());
+		let html = render(planned);
+		assert!(!html.contains("class=\"editor-label\">Repeat"));
 	}
 
 	#[test]
