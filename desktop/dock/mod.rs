@@ -8,8 +8,9 @@
 //! beside the strip, level with the span.
 //!
 //! A small button at the start of the strip brings back the window the dock
-//! replaced (see [`launch`]). The plus at the opposite end opens the shared
-//! task editor beside the strip, saving to Inbox.
+//! replaced (see [`launch`]). The plus at the opposite end opens a list beside
+//! the strip of the ways to add, manually or from multimedia, and choosing one
+//! opens the shared task editor there. Each button is ruled off from the day.
 //!
 //! Between the two buttons the strip shows the whole day, or, with "Match the
 //! side panel's hours" on, only the hours the side panel's grid was showing at

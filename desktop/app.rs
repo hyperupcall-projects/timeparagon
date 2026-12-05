@@ -2120,11 +2120,19 @@ fn routine_key(state: &State, key: Key) -> Option<Message> {
 ///
 /// Kept apart from the task it turns into, so that what a key does can be
 /// looked at without running anything.
-fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Option<Message> {
+pub(crate) fn key_message(
+	state: &State,
+	key: Key,
+	modifiers: keyboard::Modifiers,
+) -> Option<Message> {
 	use keyboard::key::Named;
 	// Most of what can be open takes every key, and answers only to Escape.
 	let escape_pressed = key == Key::Named(Named::Escape);
 	let escape = |message: Message| escape_pressed.then_some(message);
+	// The dock's list of ways to add is all its popover shows before a form.
+	if state.task_creation_window && state.inbox.draft.is_none() {
+		return escape(Message::Navigation(NavigationMessage::PopupDismissed));
+	}
 	if state.screen == Screen::Settings && state.reminders.editor.is_some() {
 		return escape(Message::Reminders(crate::reminders::Action::Close));
 	}

@@ -367,6 +367,7 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			Task::none()
 		}
 		Action::NewTask => {
+			state.close_popup(crate::app::Popup::NewMenu);
 			open_draft(state, Capture::Manual);
 			operation::focus(Id::new(TITLE_FIELD))
 		}

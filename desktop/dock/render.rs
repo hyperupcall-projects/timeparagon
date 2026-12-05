@@ -28,8 +28,11 @@ use crate::config::DockSide;
 
 /// Shortest a segment is ever drawn, so a five-minute task is still hoverable.
 const MIN_SEGMENT_HEIGHT: f32 = 3.0;
-/// Space between the back button and the start of the day.
-const BUTTON_GAP: f32 = 2.0;
+/// Space between each button and the day, which holds a rule a pixel in from
+/// either side.
+const BUTTON_GAP: f32 = 2.0 + DIVIDER;
+/// Thickness of the rule between each button and the day.
+const DIVIDER: f32 = 1.0;
 /// Thickness of the red "now" line.
 const NOW_HEIGHT: f32 = 2.0;
 /// Past events fade to this opacity.
@@ -880,8 +883,8 @@ impl Renderer {
 
 		let card = if scene.add_hovered {
 			let card = Card {
-				title: "New inbox task".into(),
-				when: "Click to add".into(),
+				title: "Add something".into(),
+				when: "Manually or from multimedia".into(),
 				lines: Vec::new(),
 			};
 			Some(self.paint_card(
@@ -1500,6 +1503,7 @@ fn paint_frame(layout: &Layout, scene: &Scene) -> Option<Pixmap> {
 	let clip = strip_mask(layout);
 	paint_button(pixmap, layout, scene, clip.as_ref());
 	paint_add(pixmap, layout, scene, clip.as_ref());
+	paint_dividers(pixmap, layout, scene, clip.as_ref());
 	Some(image)
 }
 
@@ -1833,94 +1837,47 @@ fn clear_rect(pixmap: &mut Pixmap, patch: PixelRect) {
 	}
 }
 
-/// The task button. `clip` keeps it inside the strip's rounded outline.
-fn paint_add(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, clip: Option<&Mask>) {
-	let rect = layout.add_rect();
-	let active = scene.add_hovered;
-	let palette = scene.palette;
-	fill_rounded_in(
-		pixmap,
-		layout,
-		rect,
-		2.0,
-		if active {
-			palette.accent
-		} else {
-			palette.border
-		},
-		1.0,
-		clip,
-	);
-	let (x, y, w, h) = rect;
-	let ink = if active {
-		palette.background
+/// The colours of a button on the strip: none of its own at rest, so its
+/// picture sits on the strip like the day does, and the accent under the
+/// pointer.
+fn button_colors(palette: &Palette, hovered: bool) -> (Option<Color>, Color) {
+	if hovered {
+		(Some(palette.accent), palette.background)
 	} else {
-		palette.text
-	};
-	let line = (w / 8.0).max(1.0);
-	fill_rect_in(
-		pixmap,
-		layout,
-		(x + w * 0.25, y + h / 2.0 - line / 2.0, w * 0.5, line),
-		ink,
-		1.0,
-		clip,
-	);
-	fill_rect_in(
-		pixmap,
-		layout,
-		(x + w / 2.0 - line / 2.0, y + h * 0.25, line, h * 0.5),
-		ink,
-		1.0,
-		clip,
-	);
+		(None, palette.muted)
+	}
 }
 
-/// The back button: a rounded square with a chevron pointing into the screen.
-/// `clip` keeps it inside the strip's rounded outline.
-fn paint_button(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, clip: Option<&Mask>) {
-	let palette = &scene.palette;
-	let rect = layout.button_rect();
-	let (fill, ink) = if scene.button_hovered {
-		(palette.accent, palette.background)
-	} else {
-		(palette.border, palette.text)
-	};
-	fill_rounded_in(pixmap, layout, rect, 2.0, fill, 1.0, clip);
+/// How thick a button's picture is drawn, for a button `size` across.
+fn glyph_width(size: f32) -> f32 {
+	(size / 7.0).max(1.0)
+}
 
-	let (x, y, w, h) = rect;
-	let reach = w.min(h) * 0.22;
-	let (centre_x, centre_y) = (x + w / 2.0, y + h / 2.0);
-	let (tip, tail_a, tail_b) = match scene.side {
-		DockSide::Left => (
-			(centre_x + reach, centre_y),
-			(centre_x - reach, centre_y - reach * 1.6),
-			(centre_x - reach, centre_y + reach * 1.6),
-		),
-		DockSide::Right => (
-			(centre_x - reach, centre_y),
-			(centre_x + reach, centre_y - reach * 1.6),
-			(centre_x + reach, centre_y + reach * 1.6),
-		),
-		DockSide::Top => (
-			(centre_x, centre_y + reach),
-			(centre_x - reach * 1.6, centre_y - reach),
-			(centre_x + reach * 1.6, centre_y - reach),
-		),
-		DockSide::Bottom => (
-			(centre_x, centre_y - reach),
-			(centre_x - reach * 1.6, centre_y + reach),
-			(centre_x + reach * 1.6, centre_y + reach),
-		),
-	};
+/// Strokes the lines through `points` in `ink`, with rounded ends.
+fn stroke_glyph(
+	pixmap: &mut Pixmap,
+	layout: &Layout,
+	lines: &[&[(f32, f32)]],
+	ink: Color,
+	width: f32,
+	clip: Option<&Mask>,
+) {
 	let s = layout.scale;
 	let mut path = PathBuilder::new();
-	path.move_to(tail_a.0 * s, tail_a.1 * s);
-	path.line_to(tip.0 * s, tip.1 * s);
-	path.line_to(tail_b.0 * s, tail_b.1 * s);
+	for line in lines {
+		let Some(&(x, y)) = line.first() else {
+			continue;
+		};
+		path.move_to(x * s, y * s);
+		for &(x, y) in &line[1..] {
+			path.line_to(x * s, y * s);
+		}
+	}
 	if let Some(path) = path.finish() {
 		let stroke = Stroke {
-			width: (w / 8.0).max(1.0) * s,
+			width: width * s,
+			line_cap: tiny_skia::LineCap::Round,
+			line_join: tiny_skia::LineJoin::Round,
 			..Stroke::default()
 		};
 		pixmap.stroke_path(
@@ -1931,6 +1888,92 @@ fn paint_button(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, clip: Optio
 			clip,
 		);
 	}
+}
+
+/// The rules that set the two buttons apart from the day: one across the
+/// strip in the gap after the back button, and one in the gap before the
+/// task button.
+fn paint_dividers(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, clip: Option<&Mask>) {
+	// Each rule has a pixel of background either side of it.
+	let after_back = layout.axis_start() + layout.button_size() + 1.0;
+	let before_add =
+		layout.axis_start() + layout.day_length() - layout.button_size() - 1.0 - DIVIDER;
+	for along in [after_back, before_add] {
+		let rect = if layout.vertical() {
+			(layout.content_x, along, layout.content_width, DIVIDER)
+		} else {
+			(along, layout.content_y, DIVIDER, layout.content_height)
+		};
+		fill_rect_in(pixmap, layout, rect, scene.palette.border, 1.0, clip);
+	}
+}
+
+/// The task button: a plus, which opens the list of ways to add. `clip`
+/// keeps it inside the strip's rounded outline.
+fn paint_add(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, clip: Option<&Mask>) {
+	let rect = layout.add_rect();
+	let (fill, ink) = button_colors(&scene.palette, scene.add_hovered);
+	if let Some(fill) = fill {
+		fill_rounded_in(pixmap, layout, rect, 2.0, fill, 1.0, clip);
+	}
+	let (x, y, w, h) = rect;
+	let (centre_x, centre_y) = (x + w / 2.0, y + h / 2.0);
+	let reach = w.min(h) * 0.28;
+	stroke_glyph(
+		pixmap,
+		layout,
+		&[
+			&[(centre_x - reach, centre_y), (centre_x + reach, centre_y)],
+			&[(centre_x, centre_y - reach), (centre_x, centre_y + reach)],
+		],
+		ink,
+		glyph_width(w.min(h)),
+		clip,
+	);
+}
+
+/// The back button: a chevron pointing into the screen, toward where the
+/// side panel opens. `clip` keeps it inside the strip's rounded outline.
+fn paint_button(pixmap: &mut Pixmap, layout: &Layout, scene: &Scene, clip: Option<&Mask>) {
+	let rect = layout.button_rect();
+	let (fill, ink) = button_colors(&scene.palette, scene.button_hovered);
+	if let Some(fill) = fill {
+		fill_rounded_in(pixmap, layout, rect, 2.0, fill, 1.0, clip);
+	}
+
+	let (x, y, w, h) = rect;
+	let reach = w.min(h) * 0.18;
+	let (centre_x, centre_y) = (x + w / 2.0, y + h / 2.0);
+	let (tip, tail_a, tail_b) = match scene.side {
+		DockSide::Left => (
+			(centre_x + reach, centre_y),
+			(centre_x - reach, centre_y - reach * 2.0),
+			(centre_x - reach, centre_y + reach * 2.0),
+		),
+		DockSide::Right => (
+			(centre_x - reach, centre_y),
+			(centre_x + reach, centre_y - reach * 2.0),
+			(centre_x + reach, centre_y + reach * 2.0),
+		),
+		DockSide::Top => (
+			(centre_x, centre_y + reach),
+			(centre_x - reach * 2.0, centre_y - reach),
+			(centre_x + reach * 2.0, centre_y - reach),
+		),
+		DockSide::Bottom => (
+			(centre_x, centre_y - reach),
+			(centre_x - reach * 2.0, centre_y + reach),
+			(centre_x + reach * 2.0, centre_y + reach),
+		),
+	};
+	stroke_glyph(
+		pixmap,
+		layout,
+		&[&[tail_a, tip, tail_b]],
+		ink,
+		glyph_width(w.min(h)),
+		clip,
+	);
 }
 
 /// Paints the button that joins a pinned card's call: the accent colour,

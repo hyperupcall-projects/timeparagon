@@ -3,6 +3,7 @@
 //! boundary so its UI, IPC lifecycle, and background work remain shared.
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::time::{Duration, Instant};
 
 use iced::{Element, Subscription, Task, window};
 use iced_layershell::actions::{
@@ -55,7 +56,37 @@ struct Panel {
 			Result<crate::calendar::Event, String>,
 		>,
 	>,
+	/// When the dock's plus was last pressed.
+	pressed_at: Option<Instant>,
+	/// When the popover last closed for losing the keyboard, and what it was
+	/// showing then.
+	blurred: Option<(Instant, Showing)>,
 }
+
+/// What the dock's popover is showing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Showing {
+	Nothing,
+	/// The list of ways to add that the dock's plus opens.
+	Menu,
+	/// The form for adding something.
+	Form,
+}
+
+fn showing(app: &State) -> Showing {
+	if app.inbox.draft.is_some() {
+		Showing::Form
+	} else if app.popup == Some(app::Popup::NewMenu) {
+		Showing::Menu
+	} else {
+		Showing::Nothing
+	}
+}
+
+/// Clicking the dock's plus gives the dock the keyboard, which closes the
+/// popover. The two arrive from different connections in either order, so
+/// a press and a loss of focus this close together are taken as one click.
+const CLICK_GRACE: Duration = Duration::from_millis(400);
 
 enum PopoverCommand {
 	Toggle,
@@ -65,6 +96,8 @@ enum PopoverCommand {
 /// A warm editor runtime owned by the dock, with no child process or per-click startup.
 pub struct TaskPopover(std::sync::mpsc::Sender<PopoverCommand>);
 impl TaskPopover {
+	/// The dock's plus was pressed: the list of ways to add opens, in place
+	/// of any form that was open, or closes if it was already open.
 	pub fn toggle(&self) {
 		if self.0.send(PopoverCommand::Toggle).is_err() {
 			log::error!("dock task editor runtime is no longer running");
@@ -102,28 +135,83 @@ fn clear_input(id: window::Id) -> Task<Message> {
 	)
 }
 
-fn show_popover(panel: &mut Panel) -> Task<Message> {
+/// Answers a press of the dock's plus. Over nothing it opens the list of
+/// ways to add, over a form it goes back to that list, and over the list it
+/// puts it away.
+fn plus_pressed(panel: &mut Panel, now: Instant) -> Task<Message> {
+	panel.pressed_at = Some(now);
+	// What was showing before the click itself took it away.
+	let before = match panel.blurred.take() {
+		Some((at, before)) if now.saturating_duration_since(at) < CLICK_GRACE => before,
+		_ => showing(&panel.app),
+	};
 	log::debug!(
-		"dock task editor toggle (surface={:?}, open={})",
-		panel.id,
-		panel.app.inbox.draft.is_some()
+		"dock plus pressed (surface={:?}, showing={before:?})",
+		panel.id
 	);
-	if panel.app.inbox.draft.is_some() {
-		return update_app(panel, app::Message::Inbox(crate::inbox::Action::Cancel));
+	match before {
+		Showing::Menu => close(panel),
+		// A task being saved stays up to show whether the save worked.
+		_ if panel
+			.app
+			.inbox
+			.draft
+			.as_ref()
+			.is_some_and(|draft| draft.saving) =>
+		{
+			Task::none()
+		}
+		Showing::Form | Showing::Nothing => {
+			// Opened first, so the form closing does not hide the surface.
+			panel.app.popup = Some(app::Popup::NewMenu);
+			let cancel = if panel.app.inbox.draft.is_some() {
+				update_app(panel, app::Message::Inbox(crate::inbox::Action::Cancel))
+			} else {
+				Task::none()
+			};
+			// Layout will report the visible menu's bounds. Keep the rest of
+			// the surface click-through, including while it is opening.
+			let focus = panel
+				.id
+				.map(|id| {
+					layer(
+						id,
+						LayerAction::KeyboardInteractivityChange(KeyboardInteractivity::Exclusive),
+					)
+				})
+				.unwrap_or_else(Task::none);
+			Task::batch([cancel, focus])
+		}
 	}
-	let edit = crate::inbox::update(&mut panel.app, crate::inbox::Action::NewTask);
-	let show = panel
-		.id
-		.map(|id| {
-			// Layout will report the visible card's bounds. Keep the rest of
-			// the surface click-through, including while the card is opening.
-			layer(
-				id,
-				LayerAction::KeyboardInteractivityChange(KeyboardInteractivity::Exclusive),
-			)
-		})
-		.unwrap_or_else(Task::none);
-	Task::batch([adapt(edit), show])
+}
+
+/// Puts away whatever the popover is showing.
+fn close(panel: &mut Panel) -> Task<Message> {
+	match showing(&panel.app) {
+		Showing::Nothing => Task::none(),
+		Showing::Menu => update_app(
+			panel,
+			app::Message::Navigation(app::NavigationMessage::PopupDismissed),
+		),
+		Showing::Form => update_app(panel, app::Message::Inbox(crate::inbox::Action::Cancel)),
+	}
+}
+
+/// The popover lost the keyboard: it closes, unless that was the dock's plus
+/// being pressed, which says itself what is to happen.
+fn blurred(panel: &mut Panel, now: Instant) -> Task<Message> {
+	if panel
+		.pressed_at
+		.is_some_and(|at| now.saturating_duration_since(at) < CLICK_GRACE)
+	{
+		return Task::none();
+	}
+	let before = showing(&panel.app);
+	if before == Showing::Nothing {
+		return Task::none();
+	}
+	panel.blurred = Some((now, before));
+	close(panel)
 }
 
 fn anchor(side: Side) -> Anchor {
@@ -269,7 +357,7 @@ fn update_app(panel: &mut Panel, message: app::Message) -> Task<Message> {
 		app::Message::System(app::SystemMessage::WindowClosed(id)) => Some(*id),
 		_ => None,
 	};
-	let was_open = panel.app.inbox.draft.is_some();
+	let was_open = showing(&panel.app) != Showing::Nothing;
 	let task = if panel.commands.is_some() {
 		if let app::Message::Inbox(action) = message {
 			if let crate::inbox::Action::Created(Ok(event)) = &action
@@ -285,7 +373,7 @@ fn update_app(panel: &mut Panel, message: app::Message) -> Task<Message> {
 		app::update(&mut panel.app, message)
 	};
 	app::errors::capture(&mut panel.app);
-	let hide = if panel.commands.is_some() && was_open && panel.app.inbox.draft.is_none() {
+	let hide = if panel.commands.is_some() && was_open && showing(&panel.app) == Showing::Nothing {
 		panel
 			.id
 			.map(|id| {
@@ -344,10 +432,9 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
 			// A sensor callback may still be queued when Cancel, Escape, a
 			// save, or loss of focus hides the editor. It must not make the
 			// now-invisible surface intercept clicks again.
-			if let Some(id) = panel
-				.id
-				.filter(|_| panel.app.task_creation_window && panel.app.inbox.draft.is_some())
-			{
+			if let Some(id) = panel.id.filter(|_| {
+				panel.app.task_creation_window && showing(&panel.app) != Showing::Nothing
+			}) {
 				let x = bounds.x.floor() as i32;
 				let y = bounds.y.floor() as i32;
 				let width = bounds.width.ceil() as i32;
@@ -371,7 +458,7 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
 			let mut tasks = Vec::new();
 			for command in commands {
 				match command {
-					PopoverCommand::Toggle => tasks.push(show_popover(panel)),
+					PopoverCommand::Toggle => tasks.push(plus_pressed(panel, Instant::now())),
 					PopoverCommand::Stop => return iced::exit(),
 				}
 			}
@@ -380,7 +467,7 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
 		Message::Focused(id) => {
 			if panel.app.task_creation_window
 				&& Some(id) == panel.id
-				&& panel.app.inbox.draft.is_none()
+				&& showing(&panel.app) == Showing::Nothing
 			{
 				return layer(
 					id,
@@ -403,7 +490,7 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
 		}
 		Message::Unfocused(id) => {
 			if panel.app.task_creation_window && Some(id) == panel.id {
-				update_app(panel, app::Message::Inbox(crate::inbox::Action::Cancel))
+				blurred(panel, Instant::now())
 			} else {
 				Task::none()
 			}
@@ -430,7 +517,10 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
 			if let Some(sender) = panel.opening.remove(&id) {
 				let _ = sender.send(id);
 			}
-			if Some(id) == panel.id && panel.commands.is_some() && panel.app.inbox.draft.is_none() {
+			if Some(id) == panel.id
+				&& panel.commands.is_some()
+				&& showing(&panel.app) == Showing::Nothing
+			{
 				return clear_input(id);
 			}
 			if Some(id) == panel.id && !panel.app.task_creation_window {
@@ -509,7 +599,8 @@ fn update(panel: &mut Panel, message: Message) -> Task<Message> {
 							margin: Some(margin),
 							keyboard_interactivity: if flash {
 								KeyboardInteractivity::None
-							} else if editor_window || (popover && panel.app.inbox.draft.is_some())
+							} else if editor_window
+								|| (popover && showing(&panel.app) != Showing::Nothing)
 							{
 								KeyboardInteractivity::Exclusive
 							} else {
@@ -624,6 +715,8 @@ fn boot_surface(popover: bool) -> (Panel, Task<Message>) {
 			opening: BTreeMap::new(),
 			commands: None,
 			created: None,
+			pressed_at: None,
+			blurred: None,
 		},
 		adapt(task),
 	)
@@ -746,30 +839,56 @@ mod tests {
 			opening: BTreeMap::new(),
 			commands: None,
 			created: None,
+			pressed_at: None,
+			blurred: None,
 		}
+	}
+
+	/// A press of the dock's plus long enough ago not to be mistaken for the
+	/// click that is taking the keyboard now.
+	fn earlier() -> Instant {
+		Instant::now() - CLICK_GRACE * 2
+	}
+
+	fn resident() -> Panel {
+		let mut panel = panel();
+		panel.app.task_creation_window = true;
+		let (_tx, rx) = std::sync::mpsc::channel();
+		panel.commands = Some(rx);
+		panel
+	}
+
+	/// Presses the plus, then picks manual entry from its list.
+	fn open_form(panel: &mut Panel, at: Instant) -> Vec<Message> {
+		let mut messages = outputs(plus_pressed(panel, at));
+		assert_eq!(showing(&panel.app), Showing::Menu);
+		messages.extend(outputs(update_app(
+			panel,
+			app::Message::Inbox(crate::inbox::Action::NewTask),
+		)));
+		assert_eq!(showing(&panel.app), Showing::Form);
+		messages
+	}
+
+	fn hides(messages: &[Message], id: window::Id) -> bool {
+		messages.iter().any(|m| matches!(m,
+			Message::Layer(LayerShellCustomActionWithId(Some(target), LayerAction::SetInputRegion(_))) if *target == id))
 	}
 
 	#[test]
 	fn resident_editor_reuses_its_surface_when_shown_hidden_and_reopened() {
-		let mut panel = panel();
+		let mut panel = resident();
 		let id = panel.id.unwrap();
-		panel.app.task_creation_window = true;
-		let (_tx, rx) = std::sync::mpsc::channel();
-		panel.commands = Some(rx);
 		for _ in 0..2 {
-			let messages = outputs(show_popover(&mut panel));
-			assert!(panel.app.inbox.draft.is_some());
+			let messages = open_form(&mut panel, Instant::now());
 			assert_eq!(panel.id, Some(id));
 			assert!(messages.iter().any(|m| matches!(m,
                 Message::Layer(LayerShellCustomActionWithId(Some(target),
                     LayerAction::KeyboardInteractivityChange(KeyboardInteractivity::Exclusive))) if *target == id)));
-			assert!(!messages.iter().any(|m| matches!(
-				m,
-				Message::Layer(LayerShellCustomActionWithId(
-					_,
-					LayerAction::SetInputRegion(_)
-				))
-			)));
+			assert!(
+				!hides(&messages, id),
+				"going from the list to a form keeps the surface"
+			);
 			assert!(!messages.iter().any(|m| matches!(
 				m,
 				Message::Layer(LayerShellCustomActionWithId(
@@ -783,23 +902,116 @@ mod tests {
 			));
 			assert!(panel.app.inbox.draft.is_none());
 			assert_eq!(panel.id, Some(id));
-			assert!(messages.iter().any(|m| matches!(m,
-                Message::Layer(LayerShellCustomActionWithId(Some(target), LayerAction::SetInputRegion(_))) if *target == id)));
+			assert!(hides(&messages, id));
 		}
 	}
 
 	#[test]
+	fn the_plus_opens_its_list_first_and_closes_it_when_pressed_again() {
+		for blur_first in [false, true] {
+			let mut panel = resident();
+			let id = panel.id.unwrap();
+			let messages = outputs(plus_pressed(&mut panel, earlier()));
+			assert_eq!(showing(&panel.app), Showing::Menu);
+			assert!(!hides(&messages, id));
+
+			// The second click takes the keyboard from the popover too, and
+			// that may be heard before or after the press itself.
+			let now = Instant::now();
+			let mut messages = Vec::new();
+			if blur_first {
+				messages.extend(outputs(blurred(&mut panel, now)));
+			}
+			messages.extend(outputs(plus_pressed(&mut panel, now)));
+			if !blur_first {
+				messages.extend(outputs(blurred(&mut panel, now)));
+			}
+			assert_eq!(
+				showing(&panel.app),
+				Showing::Nothing,
+				"blur first: {blur_first}"
+			);
+			assert!(hides(&messages, id));
+		}
+	}
+
+	#[test]
+	fn the_plus_over_a_form_goes_back_to_its_list() {
+		for capture in [None, Some(crate::inbox::Capture::Voice)] {
+			for blur_first in [false, true] {
+				let mut panel = resident();
+				let id = panel.id.unwrap();
+				let _ = outputs(plus_pressed(&mut panel, earlier()));
+				let action = match capture {
+					Some(capture) => crate::inbox::Action::NewMultimedia(capture),
+					None => crate::inbox::Action::NewTask,
+				};
+				let _ = outputs(update_app(&mut panel, app::Message::Inbox(action)));
+				assert_eq!(showing(&panel.app), Showing::Form);
+				panel.pressed_at = Some(earlier());
+
+				let now = Instant::now();
+				let mut messages = Vec::new();
+				if blur_first {
+					messages.extend(outputs(blurred(&mut panel, now)));
+				}
+				messages.extend(outputs(plus_pressed(&mut panel, now)));
+				if !blur_first {
+					messages.extend(outputs(blurred(&mut panel, now)));
+				}
+				assert_eq!(
+					showing(&panel.app),
+					Showing::Menu,
+					"{capture:?}, blur first: {blur_first}"
+				);
+				assert!(panel.app.inbox.draft.is_none());
+				// Losing the keyboard first hid the surface; the press shows it
+				// again and asks for the keyboard back.
+				assert!(messages.iter().any(|m| matches!(m,
+					Message::Layer(LayerShellCustomActionWithId(Some(target),
+						LayerAction::KeyboardInteractivityChange(KeyboardInteractivity::Exclusive))) if *target == id)));
+				let bounds = iced::Rectangle::new(
+					iced::Point::new(0.0, 600.0),
+					iced::Size::new(260.0, 200.0),
+				);
+				let message = app::Message::System(app::SystemMessage::TaskPopoverBounds(bounds));
+				assert!(!outputs(update(&mut panel, Message::App(message))).is_empty());
+			}
+		}
+	}
+
+	#[test]
+	fn clicking_elsewhere_or_escape_puts_the_list_away() {
+		let mut panel = resident();
+		let id = panel.id.unwrap();
+		let _ = outputs(plus_pressed(&mut panel, earlier()));
+		let messages = outputs(update(&mut panel, Message::Unfocused(id)));
+		assert_eq!(showing(&panel.app), Showing::Nothing);
+		assert!(hides(&messages, id));
+
+		// Long enough after that for the press to be a click of its own.
+		let _ = outputs(plus_pressed(&mut panel, Instant::now() + CLICK_GRACE * 2));
+		assert_eq!(showing(&panel.app), Showing::Menu);
+		let escape = app::key_message(
+			&panel.app,
+			iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+			iced::keyboard::Modifiers::default(),
+		)
+		.expect("Escape closes the list");
+		let messages = outputs(update_app(&mut panel, escape));
+		assert_eq!(showing(&panel.app), Showing::Nothing);
+		assert!(hides(&messages, id));
+	}
+
+	#[test]
 	fn hidden_editor_ignores_late_card_and_map_bounds_after_losing_focus() {
-		let mut panel = panel();
-		panel.app.task_creation_window = true;
-		let (_tx, rx) = std::sync::mpsc::channel();
-		panel.commands = Some(rx);
+		let mut panel = resident();
 		let id = panel.id.unwrap();
 		let card =
 			iced::Rectangle::new(iced::Point::new(0.0, 180.0), iced::Size::new(440.0, 720.0));
 		let map = iced::Rectangle::with_size(iced::Size::new(440.0, 900.0));
 		for _ in 0..2 {
-			let _ = outputs(show_popover(&mut panel));
+			let _ = open_form(&mut panel, earlier());
 			for bounds in [card, map] {
 				let message = app::Message::System(app::SystemMessage::TaskPopoverBounds(bounds));
 				assert!(!outputs(update(&mut panel, Message::App(message))).is_empty());
@@ -857,8 +1069,8 @@ mod tests {
 			matches!(&messages[..], [Message::Layer(LayerShellCustomActionWithId(Some(target), LayerAction::SetInputRegion(_)))] if *target == id)
 		);
 		for _ in 0..2 {
-			let _ = outputs(show_popover(&mut panel));
-			let messages = outputs(show_popover(&mut panel));
+			let _ = outputs(plus_pressed(&mut panel, Instant::now()));
+			let messages = outputs(plus_pressed(&mut panel, Instant::now()));
 			assert!(!messages.iter().any(|m| matches!(
 				m,
 				Message::Layer(LayerShellCustomActionWithId(_, LayerAction::SizeChange(_)))

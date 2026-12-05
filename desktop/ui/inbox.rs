@@ -946,23 +946,7 @@ pub(super) fn new_menu<'a>(metrics: &Metrics, footer_width: f32) -> Element<'a, 
 	let dismiss = mouse_area(container(Space::new()).width(Fill).height(Fill)).on_press(
 		Message::Navigation(crate::app::NavigationMessage::NewMenuToggled),
 	);
-	let label = metrics.label();
-	let icon_size = label + 6.0;
-	let mut list = column![].spacing(2).width(Fill);
-	for capture in Capture::MULTIMEDIA {
-		let mut content = row![].spacing(8).align_y(Center);
-		if let Some(icon) = capture_icon(capture, icon_size) {
-			content = content.push(icon);
-		}
-		content = content.push(text(capture.label()).size(label).width(Fill));
-		list = list.push(
-			button(content)
-				.width(Fill)
-				.padding([8, 10])
-				.style(crate::ui::controls::ghost)
-				.on_press(msg(Action::NewMultimedia(capture))),
-		);
-	}
+	let list = multimedia_items(column![].spacing(2).width(Fill), metrics, 10.0);
 	let width = (footer_width - 12.0).clamp(96.0, NEW_MENU_WIDTH);
 	let card = container(list)
 		.id("new-menu")
@@ -981,6 +965,147 @@ pub(super) fn new_menu<'a>(metrics: &Metrics, footer_width: f32) -> Element<'a, 
 	.width(Fill)
 	.height(Fill);
 	stack![dismiss, aligned].into()
+}
+
+/// A row in one of the New lists: a picture, then what it does.
+fn menu_item<'a>(
+	icon: Option<Element<'a, Message>>,
+	label: &'static str,
+	size: f32,
+	indent: f32,
+	message: Message,
+) -> Element<'a, Message> {
+	let mut content = row![].spacing(8).align_y(Center);
+	if let Some(icon) = icon {
+		content = content.push(icon);
+	}
+	content = content.push(text(label).size(size).width(Fill));
+	button(content)
+		.width(Fill)
+		.padding(iced::Padding {
+			top: 8.0,
+			bottom: 8.0,
+			left: indent,
+			right: 10.0,
+		})
+		.style(crate::ui::controls::ghost)
+		.on_press(message)
+		.into()
+}
+
+/// The ways to add from multimedia, appended to `list`, each `indent` in
+/// from its left edge.
+fn multimedia_items<'a>(
+	mut list: iced::widget::Column<'a, Message>,
+	metrics: &Metrics,
+	indent: f32,
+) -> iced::widget::Column<'a, Message> {
+	let label = metrics.label();
+	for capture in Capture::MULTIMEDIA {
+		list = list.push(menu_item(
+			capture_icon(capture, label + 6.0),
+			capture.label(),
+			label,
+			indent,
+			msg(Action::NewMultimedia(capture)),
+		));
+	}
+	list
+}
+
+/// How wide the menu the dock's plus opens is.
+const DOCK_MENU_WIDTH: f32 = 260.0;
+
+/// The menu the dock's plus opens beside it, before any form: manual entry,
+/// or one of the ways to add from multimedia. Choosing one opens the form
+/// already set to it, in the menu's place.
+///
+/// It sits at the popover's edge nearest the plus, and reports where it is,
+/// so only it takes clicks.
+pub(super) fn dock_add_menu<'a>(state: &State, metrics: &Metrics) -> Element<'a, Message> {
+	use crate::config::DockSide;
+	use timeparagon_core::footer;
+
+	let label = metrics.label();
+	let icon_size = label + 6.0;
+	let manual = menu_item(
+		Some(super::footer_icon(super::FooterIcon::Manual, icon_size)),
+		footer::MANUAL_TIP,
+		label,
+		10.0,
+		msg(Action::NewTask),
+	);
+	let heading = container(
+		row![
+			super::footer_icon(super::FooterIcon::Multimedia, icon_size),
+			text(footer::MULTIMEDIA_TIP)
+				.size(label)
+				.width(Fill)
+				.style(|theme: &iced::Theme| text::Style {
+					color: Some(theme.extended_palette().background.strong.text),
+				}),
+		]
+		.spacing(8)
+		.align_y(Center),
+	)
+	.padding([8, 10]);
+	let divider = container(iced::widget::rule::horizontal(1)).padding([2, 6]);
+	// The ways to add from multimedia sit under their heading, their pictures
+	// lined up with its words.
+	let list = multimedia_items(
+		column![manual, divider, heading].spacing(2).width(Fill),
+		metrics,
+		10.0 + icon_size + 8.0,
+	);
+	let width = DOCK_MENU_WIDTH.min(metrics.size.width);
+	let card = container(list)
+		.id("dock-add-menu")
+		.width(width)
+		.padding(4)
+		.style(crate::ui::controls::surface);
+
+	// The plus is at the bottom of a dock down the side, and at the right end
+	// of one along the top or bottom of the screen. The popover is pinned
+	// beside it, on its left only for a dock on the right.
+	let side = state.config.views.dock_side;
+	let from_left = side == DockSide::Left;
+	let from_top = side == DockSide::Top;
+	let viewport = metrics.size;
+	let bounds = move |size: iced::Size| {
+		Message::System(SystemMessage::TaskPopoverBounds(iced::Rectangle {
+			x: if from_left {
+				0.0
+			} else {
+				(viewport.width - size.width).max(0.0)
+			},
+			y: if from_top {
+				0.0
+			} else {
+				(viewport.height - size.height).max(0.0)
+			},
+			width: size.width,
+			height: size.height,
+		}))
+	};
+	container(
+		iced::widget::sensor(card)
+			.key((viewport.width.to_bits(), viewport.height.to_bits()))
+			.on_show(bounds)
+			.on_resize(bounds),
+	)
+	.width(Fill)
+	.height(Fill)
+	.align_x(if from_left {
+		iced::alignment::Horizontal::Left
+	} else {
+		iced::alignment::Horizontal::Right
+	})
+	.align_y(if from_top {
+		iced::alignment::Vertical::Top
+	} else {
+		iced::alignment::Vertical::Bottom
+	})
+	.into()
 }
 
 /// Where a pasted link came from, and a way to stop treating it as one.
@@ -1588,6 +1713,47 @@ mod tests {
 		assert_eq!(state.color_menu.as_deref(), Some(crate::inbox::DRAFT_ID));
 		let mut ui = simulator(&state, 400.0);
 		assert!(ui.find("Reset to default").is_ok());
+	}
+
+	#[test]
+	fn the_docks_plus_lists_manual_and_every_multimedia_way_before_a_form() {
+		use timeparagon_core::footer;
+		let mut state = state_with_task("");
+		state.task_creation_window = true;
+		state.popup = Some(crate::app::Popup::NewMenu);
+		{
+			let mut ui = simulator_of(&state, Size::new(440.0, 800.0));
+			assert!(ui.find(footer::MANUAL_TIP).is_ok());
+			assert!(ui.find(footer::MULTIMEDIA_TIP).is_ok());
+			for capture in Capture::MULTIMEDIA {
+				assert!(ui.find(capture.label()).is_ok(), "{capture:?}");
+			}
+			assert!(ui.find("Manual entry").is_err(), "no form yet");
+		}
+		for (label, expected) in [
+			(footer::MANUAL_TIP, Capture::Manual),
+			(Capture::Voice.label(), Capture::Voice),
+		] {
+			let _ = crate::app::update(&mut state, msg(Action::Cancel));
+			state.popup = Some(crate::app::Popup::NewMenu);
+			let mut ui = simulator_of(&state, Size::new(440.0, 800.0));
+			ui.click(label).unwrap();
+			let message = ui
+				.into_messages()
+				.find(|m| {
+					matches!(
+						m,
+						Message::Inbox(Action::NewTask | Action::NewMultimedia(_))
+					)
+				})
+				.expect("choosing a way opens the form");
+			let _ = crate::app::update(&mut state, message);
+			assert_eq!(state.popup, None);
+			assert_eq!(
+				state.inbox.draft.as_ref().map(|d| d.capture),
+				Some(expected)
+			);
+		}
 	}
 
 	#[test]

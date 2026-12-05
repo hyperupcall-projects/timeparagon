@@ -349,6 +349,10 @@ pub fn view(state: &State) -> Element<'_, Message> {
 		let metrics = Metrics::of(size);
 
 		if state.task_creation_window {
+			// The dock's plus offers the ways to add before any form opens.
+			if state.inbox.draft.is_none() && state.popup == Some(Popup::NewMenu) {
+				return inbox::dock_add_menu(state, &metrics);
+			}
 			let mut layers = vec![inbox::add_something_overlay(state, &metrics)];
 			if state.task_editor().estimate_task.is_some() {
 				layers.push(timeblocking::estimate_overlay(state, &metrics));

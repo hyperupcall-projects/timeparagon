@@ -11,7 +11,7 @@ pub const NEW_LABEL: &str = "New";
 
 /// What each button says when the pointer rests on it.
 pub const LOGS_TIP: &str = "View application logs";
-pub const MULTIMEDIA_TIP: &str = "Add from voice, text, or picture";
+pub const MULTIMEDIA_TIP: &str = "Add from multimedia";
 pub const MANUAL_TIP: &str = "Add manually";
 
 /// Logs: a terminal, as on the phone's More tile.
