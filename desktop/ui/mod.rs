@@ -819,7 +819,7 @@ pub(crate) fn tabs<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 			|| plan_active(state);
 		icon_tab(
 			nav_icon::Icon::Calendar,
-			"Schedule and Plan",
+			"Calendars and tasks",
 			"nav-do-plan",
 			active,
 			Message::Navigation(NavigationMessage::DoPlanMenuToggled),

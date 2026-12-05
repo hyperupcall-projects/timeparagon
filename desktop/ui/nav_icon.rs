@@ -3,7 +3,7 @@
 use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Stroke};
 use iced::{Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use timeparagon_core::more_menu::{MASONRY_TILE_RADIUS, MASONRY_TILES};
-use timeparagon_core::theme::{life_tree, settings_sliders};
+use timeparagon_core::theme::{calendar_page, life_tree, settings_sliders};
 
 use crate::app::Message;
 
@@ -134,15 +134,30 @@ impl canvas::Program<Message> for NavIcon {
 				}
 			}
 			Icon::Calendar => {
-				let page = Path::rounded_rectangle(
-					point(3.5, 5.0),
-					Size::new(17.0 * scale, 15.5 * scale),
-					(2.5 * scale).into(),
+				// A filled page with no outline: a red header held by two
+				// rings in the icon's ink, over day tiles where today and an
+				// event stand out in color from the faint plain days.
+				let tile = |[x, y, width, height]: [f32; 4], radius: f32| {
+					Path::rounded_rectangle(
+						point(x, y),
+						Size::new(width * scale, height * scale),
+						(radius * scale).into(),
+					)
+				};
+				let [header, ..] = calendar_page::colors(palette.is_dark);
+				frame.fill(
+					&tile(calendar_page::HEADER, calendar_page::HEADER_RADIUS),
+					header,
 				);
-				frame.stroke(&page, stroke);
-				frame.stroke(&Path::line(point(3.5, 10.0), point(20.5, 10.0)), stroke);
-				for x in [8.0, 16.0] {
-					frame.stroke(&Path::line(point(x, 3.0), point(x, 7.0)), stroke);
+				for ring in calendar_page::RINGS {
+					frame.fill(&tile(ring, calendar_page::RING_RADIUS), color);
+				}
+				for (day, accent) in calendar_page::DAYS {
+					let paint = accent.map_or(
+						color.scale_alpha(calendar_page::PLAIN_DAY_ALPHA),
+						|accent| accent.color(palette.is_dark),
+					);
+					frame.fill(&tile(day, calendar_page::DAY_RADIUS), paint);
 				}
 			}
 		}
