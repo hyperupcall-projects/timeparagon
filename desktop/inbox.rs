@@ -892,6 +892,28 @@ pub fn add(
 	)
 }
 
+/// Like [`add`], but waits for Google's answer. Blocking: for a short-lived
+/// process that exits immediately afterwards, such as the browser extension's
+/// native host when no TimeParagon window is running.
+pub fn add_blocking(
+	settings: &crate::config::CalendarSettings,
+	title: &str,
+	notes: &str,
+	due: Option<NaiveDate>,
+	deadline: Option<Deadline>,
+) -> Result<Event, String> {
+	timeparagon_core::task_edit::create_inbox_task_blocking(
+		settings,
+		title,
+		notes,
+		due,
+		Some(tb::Metadata {
+			deadline,
+			..Default::default()
+		}),
+	)
+}
+
 /// Records a task and returns the local [`Event`] shown while it is sent.
 fn create_event_with_metadata(
 	settings: &crate::config::CalendarSettings,

@@ -313,6 +313,19 @@ pub fn create_inbox_task(
 	calendar::operations::create_task(settings, title, notes, due, metadata)
 }
 
+/// Like [`create_inbox_task`], but returns only after Google has answered.
+/// Blocking: for short-lived callers such as the browser extension's native
+/// host, which exits as soon as it has its reply.
+pub fn create_inbox_task_blocking(
+	settings: &CalendarSettings,
+	title: &str,
+	notes: &str,
+	due: Option<chrono::NaiveDate>,
+	metadata: Option<crate::timeblocking::Metadata>,
+) -> Result<Event, String> {
+	calendar::operations::create_task_blocking(settings, title, notes, due, metadata)
+}
+
 /// Creates an inbox task directly on Google, using the recorded task identity.
 pub(crate) fn send_inbox_task(
 	settings: &CalendarSettings,

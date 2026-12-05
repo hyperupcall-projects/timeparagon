@@ -1,26 +1,48 @@
 /*
- * The popup wears the colors of the app's chosen theme. popup.js asks the
- * native host for them on load and sets the variables below; the values here
- * are a fallback (the default Light palette) for the moment before that.
+ * The popup wears the colors and shapes of the app's chosen theme. popup.js
+ * asks the native host for them on load and sets the variables below; the
+ * values here are a fallback (the default Light palette) for the moment before
+ * that, or when no host is installed.
+ *
+ * The surfaces, edges, radii and shadows mirror the app's `controls` module so
+ * the popup looks like another one of its floating cards.
  */
 :root {
-  --ts-background: #ffffff;
-  --ts-surface: #dedede;
-  --ts-surface-strong: #cecece;
-  --ts-text: #000000;
-  --ts-text-muted: #757575;
-  --ts-primary: #5865f2;
-  --ts-primary-strong: #3b41d6;
+  --ts-background: #f7f5f0;
+  --ts-card: #ffffff;
+  --ts-surface: #ece8e0;
+  --ts-edge: #cfc9be;
+  --ts-surface-strong: #cfc9be;
+  --ts-text: #2e2c29;
+  --ts-text-muted: #76716a;
+  --ts-primary: #6f9373;
+  --ts-primary-edge: #5f7e63;
+  --ts-primary-hover: #66876a;
+  --ts-primary-pressed: #5d7b61;
+  --ts-primary-strong: #506a53;
   --ts-on-primary: #ffffff;
-  --ts-success: #12664f;
-  --ts-warning: #b77e33;
-  --ts-danger: #c3423f;
-  --ts-radius: 10px;
+  --ts-selection: #ecf1ed;
+  --ts-success: #6f9373;
+  --ts-warning: #c89a6b;
+  --ts-danger: #b85c50;
+  --ts-radius-card: 10px;
+  --ts-radius-row: 8px;
+  --ts-radius-control: 7px;
+  --ts-radius-small: 5px;
+  --ts-shadow-card: 0 10px 30px rgba(0, 0, 0, 0.26);
+  --ts-shadow-row: 0 2px 8px rgba(0, 0, 0, 0.14);
+  --ts-shadow-button: 0 1px 4px rgba(0, 0, 0, 0.14);
+  --ts-shadow-button-hover: 0 3px 9px rgba(0, 0, 0, 0.2);
   color-scheme: light;
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* Author `display` rules below would otherwise beat the `hidden` attribute. */
+[hidden] {
+  display: none !important;
 }
 
 html,
@@ -30,6 +52,7 @@ body {
 
 body {
   width: 384px;
+  padding: 8px;
   background: var(--ts-background);
   color: var(--ts-text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -38,10 +61,14 @@ body {
 }
 
 .card {
-  padding: 14px 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--ts-edge);
+  border-radius: var(--ts-radius-card);
+  background: var(--ts-card);
+  box-shadow: var(--ts-shadow-card);
 }
 
 /* Header ------------------------------------------------------------------ */
@@ -53,8 +80,8 @@ body {
 }
 
 .hero img {
-  border-radius: 8px;
   flex: none;
+  border-radius: var(--ts-radius-row);
 }
 
 .hero-text {
@@ -62,13 +89,15 @@ body {
 }
 
 .hero h1 {
-  font-size: 15px;
-  font-weight: 650;
   margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
 }
 
 .page-title {
-  margin: 1px 0 0;
+  margin: 2px 0 0;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -76,7 +105,7 @@ body {
 }
 
 .page-url {
-  margin: 0;
+  margin: 1px 0 0;
   color: var(--ts-text-muted);
   font-size: 11.5px;
   white-space: nowrap;
@@ -89,7 +118,7 @@ body {
 .form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .field {
@@ -101,51 +130,44 @@ body {
 
 .label {
   color: var(--ts-text-muted);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 input,
 textarea {
   width: 100%;
   padding: 7px 9px;
-  border: 1px solid var(--ts-surface-strong);
-  border-radius: var(--ts-radius);
-  background: var(--ts-surface);
+  border: 1px solid var(--ts-edge);
+  border-radius: var(--ts-radius-control);
+  background: var(--ts-card);
   color: var(--ts-text);
   font: inherit;
+  transition:
+    border-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 textarea {
+  min-height: 72px;
   resize: vertical;
-  min-height: 56px;
 }
 
 input::placeholder,
 textarea::placeholder {
   color: var(--ts-text-muted);
-  opacity: 0.85;
+  opacity: 0.9;
+}
+
+input:hover,
+textarea:hover {
+  border-color: var(--ts-primary);
 }
 
 input:focus,
 textarea:focus {
-  outline: 2px solid var(--ts-primary);
-  outline-offset: 1px;
+  outline: none;
   border-color: var(--ts-primary);
-}
-
-.dates {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.deadline {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 6px;
 }
 
 /* Buttons ----------------------------------------------------------------- */
@@ -153,37 +175,56 @@ textarea:focus {
 .add {
   margin-top: 2px;
   padding: 9px 12px;
-  border: none;
-  border-radius: var(--ts-radius);
+  border: 1px solid var(--ts-primary-edge);
+  border-radius: var(--ts-radius-control);
   background: var(--ts-primary);
   color: var(--ts-on-primary);
   font: inherit;
-  font-weight: 650;
+  font-weight: 700;
   cursor: pointer;
+  box-shadow: var(--ts-shadow-button);
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
 }
 
 .add:hover:not(:disabled) {
-  background: var(--ts-primary-strong);
+  background: var(--ts-primary-hover);
+  box-shadow: var(--ts-shadow-button-hover);
+}
+
+.add:active:not(:disabled) {
+  background: var(--ts-primary-pressed);
+  box-shadow: var(--ts-shadow-button);
 }
 
 .add:disabled {
-  opacity: 0.65;
+  opacity: 0.55;
   cursor: default;
+  box-shadow: none;
 }
 
 .copy {
   align-self: flex-start;
   padding: 5px 9px;
-  border: 1px solid var(--ts-surface-strong);
-  border-radius: 8px;
-  background: transparent;
+  border: 1px solid var(--ts-edge);
+  border-radius: var(--ts-radius-control);
+  background: var(--ts-card);
   color: var(--ts-text);
   font: inherit;
   cursor: pointer;
+  box-shadow: var(--ts-shadow-button);
 }
 
 .copy:hover {
   background: var(--ts-surface);
+  border-color: var(--ts-primary);
+  box-shadow: var(--ts-shadow-button-hover);
+}
+
+.copy:active {
+  background: var(--ts-selection);
+  box-shadow: var(--ts-shadow-button);
 }
 
 /* Status ------------------------------------------------------------------ */
@@ -193,9 +234,10 @@ textarea:focus {
   flex-direction: column;
   gap: 6px;
   padding: 10px;
-  border: 1px solid var(--ts-surface-strong);
-  border-radius: var(--ts-radius);
-  background: var(--ts-surface);
+  border: 1px solid var(--ts-edge);
+  border-radius: var(--ts-radius-card);
+  background: var(--ts-card);
+  box-shadow: var(--ts-shadow-row);
 }
 
 .status.busy .status-title {
@@ -227,7 +269,11 @@ textarea:focus {
 }
 
 .status-title {
-  font-weight: 650;
+  font-weight: 700;
+}
+
+.status-detail {
+  font-size: 12.5px;
 }
 
 .status-detail a {
@@ -239,7 +285,8 @@ textarea:focus {
   max-height: 160px;
   overflow: auto;
   padding: 8px;
-  border-radius: 8px;
+  border: 1px solid var(--ts-edge);
+  border-radius: var(--ts-radius-control);
   background: var(--ts-background);
   color: var(--ts-text-muted);
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -254,10 +301,12 @@ textarea:focus {
   display: flex;
   justify-content: space-between;
   gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ts-edge);
   color: var(--ts-text-muted);
   font-size: 11px;
 }
 
 .theme-name {
-  font-style: italic;
+  font-style: normal;
 }

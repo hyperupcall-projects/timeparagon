@@ -1797,6 +1797,19 @@ pub fn create_task(
 	create_task_at(settings, title, notes, due, metadata, None)
 }
 
+/// Like [`create_task`], but returns only after Google has answered. Blocking:
+/// call it from a short-lived process that exits as soon as it is done, such as
+/// the browser extension's native host.
+pub fn create_task_blocking(
+	settings: &CalendarSettings,
+	title: &str,
+	notes: &str,
+	due: Option<NaiveDate>,
+	metadata: Option<crate::timeblocking::Metadata>,
+) -> Result<Event, String> {
+	create_task_at_with(settings, title, notes, due, metadata, None, true)
+}
+
 /// Creates the complete reviewed draft in one write, including an optional clock time.
 pub fn create_task_at(
 	settings: &CalendarSettings,
@@ -1805,6 +1818,18 @@ pub fn create_task_at(
 	due: Option<NaiveDate>,
 	metadata: Option<crate::timeblocking::Metadata>,
 	schedule: Option<(DateTime<Local>, DateTime<Local>)>,
+) -> Result<Event, String> {
+	create_task_at_with(settings, title, notes, due, metadata, schedule, false)
+}
+
+fn create_task_at_with(
+	settings: &CalendarSettings,
+	title: &str,
+	notes: &str,
+	due: Option<NaiveDate>,
+	metadata: Option<crate::timeblocking::Metadata>,
+	schedule: Option<(DateTime<Local>, DateTime<Local>)>,
+	wait: bool,
 ) -> Result<Event, String> {
 	let due = if let Some((start, end)) = schedule {
 		if end <= start {
@@ -1842,12 +1867,19 @@ pub fn create_task_at(
 	}
 	data.metadata.created_at = Some(crate::clock::utc_now());
 	task.details.task_data = Some(data);
+	let submit_job = |job: Job, event: Option<&Event>, calendar: &str, id: &str| {
+		if wait {
+			submit_and_wait(job, event, calendar, id)
+		} else {
+			submit(job, event, calendar, id)
+		}
+	};
 	if let Some(day) = due {
 		let change = schedule.map_or(task_edit::Change::Day(day), |(start, end)| {
 			task_edit::Change::Time(start, end)
 		});
 		task = super::calendar_tasks::apply(task, settings, &change, 0)?;
-		submit(
+		submit_job(
 			Job::CreateCalendarTask {
 				task: Box::new(task.clone()),
 			},
@@ -1857,7 +1889,7 @@ pub fn create_task_at(
 		)?;
 		return Ok(task);
 	}
-	submit(
+	submit_job(
 		Job::CreateTask {
 			task: Box::new(task.clone()),
 			notes: notes.into(),

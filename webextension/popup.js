@@ -45,13 +45,19 @@ function applyTheme(theme) {
   const root = document.documentElement;
   const colors = {
     "--ts-background": theme.background,
+    "--ts-card": theme.card,
     "--ts-surface": theme.surface,
+    "--ts-edge": theme.edge,
     "--ts-surface-strong": theme.surface_strong,
     "--ts-text": theme.text,
     "--ts-text-muted": theme.text_muted,
     "--ts-primary": theme.primary,
+    "--ts-primary-edge": theme.primary_edge,
+    "--ts-primary-hover": theme.primary_hover,
+    "--ts-primary-pressed": theme.primary_pressed,
     "--ts-primary-strong": theme.primary_strong,
     "--ts-on-primary": theme.on_primary,
+    "--ts-selection": theme.selection,
     "--ts-success": theme.success,
     "--ts-warning": theme.warning,
     "--ts-danger": theme.danger,
@@ -141,22 +147,11 @@ function showError(message, trace) {
 
 /** The form's values, in the shape the native host expects. */
 function readForm() {
-  const description = $("description").value.trim();
-  const deadlineDate = $("deadline-date").value;
-  const deadlineTime = $("deadline-time").value;
-  const deadline = deadlineDate
-    ? deadlineTime
-      ? `${deadlineDate} ${deadlineTime}`
-      : deadlineDate
-    : "";
-
   return {
     command: "add-to-inbox",
     url: page.url,
     title: $("title").value.trim(),
-    description,
-    due: $("due").value,
-    deadline,
+    description: $("description").value.trim(),
     source: "webextension",
   };
 }

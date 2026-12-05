@@ -114,13 +114,24 @@ pub struct ThemeColors {
 	pub name: String,
 	pub is_dark: bool,
 	pub background: String,
+	/// The surface cards sit on, as in the app's `controls::card_surface`.
+	pub card: String,
+	/// A weaker fill, used for hovered rows and pressed controls.
 	pub surface: String,
+	/// The defined edge of cards and controls.
+	pub edge: String,
 	pub surface_strong: String,
 	pub text: String,
 	pub text_muted: String,
 	pub primary: String,
+	/// The accent darkened for a filled button's edge, hover and press.
+	pub primary_edge: String,
+	pub primary_hover: String,
+	pub primary_pressed: String,
 	pub primary_strong: String,
 	pub on_primary: String,
+	/// The accent tint behind selected text and focus rings.
+	pub selection: String,
 	pub success: String,
 	pub warning: String,
 	pub danger: String,
@@ -186,18 +197,34 @@ pub fn theme_colors() -> ThemeColors {
 fn theme_colors_for(catalog: &Catalog, name: &str) -> ThemeColors {
 	let theme = &catalog.resolve(name).theme;
 	let palette = theme.extended_palette();
+	let accent = palette.primary.base.color;
 
 	ThemeColors {
 		name: theme.to_string(),
 		is_dark: palette.is_dark,
 		background: hex(palette.background.base.color),
+		card: hex(palette.background.weakest.color),
 		surface: hex(palette.background.weak.color),
+		edge: hex(palette.background.strong.color),
 		surface_strong: hex(palette.background.strong.color),
 		text: hex(palette.background.base.text),
-		text_muted: muted(palette.background.base.text, palette.background.base.color),
-		primary: hex(palette.primary.base.color),
+		text_muted: hex(palette.secondary.base.color),
+		primary: hex(accent),
+		primary_edge: hex(timeparagon_core::theme::shade(
+			accent,
+			timeparagon_core::theme::FILLED_EDGE_SHADE,
+		)),
+		primary_hover: hex(timeparagon_core::theme::shade(
+			accent,
+			timeparagon_core::theme::FILLED_HOVER_SHADE,
+		)),
+		primary_pressed: hex(timeparagon_core::theme::shade(
+			accent,
+			timeparagon_core::theme::FILLED_PRESS_SHADE,
+		)),
 		primary_strong: hex(palette.primary.strong.color),
 		on_primary: hex(palette.primary.base.text),
+		selection: hex(palette.primary.weak.color),
 		success: hex(palette.success.base.color),
 		warning: hex(palette.warning.base.color),
 		danger: hex(palette.danger.base.color),
@@ -212,23 +239,6 @@ fn hex(color: iced::Color) -> String {
 		channel(color.r),
 		channel(color.g),
 		channel(color.b)
-	)
-}
-
-/// A softened text color for labels, partway to the background. iced's own
-/// "weak" background carries full-strength text, which is too loud for the
-/// popup's secondary lines.
-fn muted(text: iced::Color, background: iced::Color) -> String {
-	const TOWARD_BACKGROUND: f32 = 0.45;
-	let channel = |text: f32, background: f32| {
-		let value = text * (1.0 - TOWARD_BACKGROUND) + background * TOWARD_BACKGROUND;
-		(value.clamp(0.0, 1.0) * 255.0).round() as u8
-	};
-	format!(
-		"#{:02x}{:02x}{:02x}",
-		channel(text.r, background.r),
-		channel(text.g, background.g),
-		channel(text.b, background.b)
 	)
 }
 
@@ -342,9 +352,22 @@ pub fn handle_request(request: Request) -> Reply {
 		}
 	};
 
-	// A running panel or dock owns the Google session and the local
-	// task database, so ask it first. Only one can be listening on each socket.
-	for socket in [ipc::SIDEBAR, ipc::DOCK] {
+	// A running panel or dock owns the Google session and the local task
+	// database, so ask it first. Only one can be listening on each socket, but
+	// both can be running at once (the panel stays alive while hidden), so ask
+	// whichever one is on screen first: it is the one the person will look at
+	// for the new task. A hidden shape catches up when it is shown.
+	let sidebar_visible = ipc::is_visible(ipc::SIDEBAR);
+	let dock_visible = !sidebar_visible && ipc::is_visible(ipc::DOCK);
+	trace.step(format!(
+		"visible: sidebar={sidebar_visible}, dock={dock_visible}"
+	));
+	let sockets = if dock_visible {
+		[ipc::DOCK, ipc::SIDEBAR]
+	} else {
+		[ipc::SIDEBAR, ipc::DOCK]
+	};
+	for socket in sockets {
 		trace.step(format!("asking {socket}"));
 		match ipc::request_with_timeout(socket, &payload, IPC_TIMEOUT) {
 			Ok(reply) if reply.starts_with('{') => match serde_json::from_str::<Reply>(&reply) {
@@ -363,7 +386,9 @@ pub fn handle_request(request: Request) -> Reply {
 	}
 
 	trace.step("no running TimeParagon answered; writing to Google Tasks directly");
-	match write_task(&settings, &prepared) {
+	// Nothing is left running to finish an asynchronous write, so wait for
+	// Google's answer before answering the browser and exiting.
+	match write_task(&settings, &prepared, true) {
 		Ok(event) => Reply::success(&event, "direct"),
 		Err(error) => Reply::failure(error.clone(), trace.finish(&error)),
 	}
@@ -400,7 +425,7 @@ pub fn handle_ipc(command: &str) -> Handled {
 
 	trace.step(format!("writing {:?} to the inbox", prepared.title));
 	let settings = Config::load().calendar;
-	match write_task(&settings, &prepared) {
+	match write_task(&settings, &prepared, false) {
 		Ok(event) => {
 			let reply = Reply::success(&event, "ipc");
 			Handled {
@@ -422,9 +447,15 @@ pub fn handle_ipc(command: &str) -> Handled {
 
 /// Writes a prepared task. The due day and the deadline were already validated
 /// by [`prepare`], so a failure here is Google's, not a parse error.
+///
+/// `wait` is for the native host: it exits as soon as it has answered the
+/// browser, so it must not hand the write to a worker thread and leave before
+/// Google receives it. A running TimeParagon process keeps its worker alive and
+/// answers at once, showing the task locally while it is on its way.
 fn write_task(
 	settings: &crate::config::CalendarSettings,
 	prepared: &Prepared,
+	wait: bool,
 ) -> Result<Event, String> {
 	let due = match prepared.due.as_deref() {
 		Some(text) => Some(deadline::parse_date(text)?),
@@ -434,13 +465,23 @@ fn write_task(
 		Some(text) => Some(deadline::parse_input(text)?),
 		None => None,
 	};
-	inbox::add(
-		settings,
-		prepared.title.trim(),
-		&prepared.notes,
-		due,
-		deadline,
-	)
+	if wait {
+		inbox::add_blocking(
+			settings,
+			prepared.title.trim(),
+			&prepared.notes,
+			due,
+			deadline,
+		)
+	} else {
+		inbox::add(
+			settings,
+			prepared.title.trim(),
+			&prepared.notes,
+			due,
+			deadline,
+		)
+	}
 }
 
 fn failure_json(error: &str, trace: String) -> String {
@@ -825,13 +866,19 @@ mod tests {
 		let colors = theme_colors_for(&Catalog::built_in(), "Light");
 		for color in [
 			&colors.background,
+			&colors.card,
 			&colors.surface,
+			&colors.edge,
 			&colors.surface_strong,
 			&colors.text,
 			&colors.text_muted,
 			&colors.primary,
+			&colors.primary_edge,
+			&colors.primary_hover,
+			&colors.primary_pressed,
 			&colors.primary_strong,
 			&colors.on_primary,
+			&colors.selection,
 			&colors.success,
 			&colors.warning,
 			&colors.danger,
