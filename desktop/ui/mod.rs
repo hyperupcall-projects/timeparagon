@@ -276,6 +276,9 @@ fn push_dialogs<'a>(layers: &mut Vec<Element<'a, Message>>, state: &'a State, me
 	if state.timeblocking.pending_join.is_some() {
 		layers.push(timeblocking::join_confirmation(state, metrics));
 	}
+	if state.timeblocking.pending_into.is_some() {
+		layers.push(timeblocking::into_confirmation(state, metrics));
+	}
 	if state.work_tracking.session_edit.is_some() {
 		layers.push(timeblocking::session_editor(state, metrics));
 	}

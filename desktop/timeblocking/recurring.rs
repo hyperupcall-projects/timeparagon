@@ -1,7 +1,7 @@
 //! Desktop recurring task and habit membership in time blocks.
 use super::{
-	PendingJoin, PendingRecurring, RecurringItem, add_block_item, block_repeats, day_start_hour,
-	event, save,
+	PendingInto, PendingJoin, PendingRecurring, RecurringItem, add_block_item, block_repeats,
+	day_start_hour, event, save,
 };
 use crate::app::{Message, State};
 use crate::calendar::{self, Event};
@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 use iced::Task;
 use timeparagon_core::task_edit::Change;
 use timeparagon_core::timeblocking::{
-	Metadata, can_repeat_with, is_block, is_follower, membership, metadata,
+	Metadata, block_key, can_repeat_with, is_block, is_follower, membership, metadata,
 };
 
 #[derive(Debug, Clone)]
@@ -31,6 +31,13 @@ pub enum Action {
 	/// Go ahead with the habit waiting in [`Workspace::pending_join`].
 	ConfirmRepeatWithBlock,
 	CancelRepeatWithBlock,
+	/// Put a task or habit dragged on the calendar grid (first) into a time
+	/// block (second). One that repeats asks which occurrences go in first.
+	IntoBlock(String, String),
+	/// Put these occurrences of the item waiting in
+	/// [`Workspace::pending_into`] into its block.
+	IntoBlockScoped(calendar::SaveScope),
+	CancelIntoBlock,
 }
 
 pub fn update(state: &mut State, action: Action) -> Task<Message> {
@@ -56,7 +63,151 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			Task::none()
 		}
 		Action::MoveRecurring(future) => move_recurring(state, future),
+		Action::IntoBlock(item, block) => into_block(state, &item, &block),
+		Action::IntoBlockScoped(scope) => into_block_scoped(state, scope),
+		Action::CancelIntoBlock => {
+			state.timeblocking.pending_into = None;
+			Task::none()
+		}
 	}
+}
+
+/// How many minutes `event` would take up in a time block if it were dragged
+/// into one on the calendar grid. `None` for what cannot go into a block:
+/// only open tasks on the app's calendar and open occurrences of a habit's
+/// own event can. Time blocks, nights, meetings and finished items are moved
+/// in time instead.
+pub fn minutes_in_block(state: &State, event: &Event) -> Option<u32> {
+	if event.all_day
+		|| event.completed
+		|| event.details.sleep.is_some()
+		|| is_block(event, &state.config.calendar)
+	{
+		return None;
+	}
+	if event.is_calendar_task() {
+		return u32::try_from(membership::task_minutes(event)).ok();
+	}
+	(!event.is_task() && event.details.habit && state.habits.habit_of(event).is_some())
+		.then(|| habit_minutes(event))
+}
+
+/// A habit event's length, which the habit keeps once it is planned in a
+/// block.
+fn habit_minutes(event: &Event) -> u32 {
+	match (event.end - event.start).num_minutes() {
+		minutes @ 1..=1440 => minutes as u32,
+		_ => 30,
+	}
+}
+
+/// Puts a task or habit dragged on the calendar grid into a time block, as
+/// that one occurrence, even when the block repeats. A task is assigned to
+/// the block; a habit's own event is replaced by the habit planned in the
+/// block. One that repeats waits in [`super::Workspace::pending_into`] for
+/// which of its occurrences go in.
+pub(super) fn into_block(state: &mut State, item_id: &str, block_id: &str) -> Task<Message> {
+	// The grid drag that sent this has ended.
+	state.calendar_dragging = false;
+	if !state.task_operations.busy.is_empty() {
+		return Task::none();
+	}
+	let Some((item, block)) = into_parts(state, item_id, block_id) else {
+		return Task::none();
+	};
+	if membership::in_block(&item, &block, day_start_hour(state)) {
+		return Task::none();
+	}
+	if item.is_recurring() {
+		state.timeblocking.pending_into = Some(PendingInto {
+			item: item.id,
+			block: block.id,
+		});
+		return Task::none();
+	}
+	if item.is_task() {
+		return crate::task_operations::edit(
+			state,
+			item.id,
+			Change::Block(block_key(&block), block.start, block.end),
+			None,
+		);
+	}
+	move_into(state, &item, &block, calendar::SaveScope::Current)
+}
+
+/// Puts the occurrences in `scope` of the repeating item waiting in
+/// [`super::Workspace::pending_into`] into its block.
+pub(super) fn into_block_scoped(state: &mut State, scope: calendar::SaveScope) -> Task<Message> {
+	if !state.task_operations.busy.is_empty() {
+		return Task::none();
+	}
+	let Some(PendingInto { item, block }) = state.timeblocking.pending_into.take() else {
+		return Task::none();
+	};
+	let Some((item, block)) = into_parts(state, &item, &block) else {
+		return Task::none();
+	};
+	move_into(state, &item, &block, scope)
+}
+
+/// The item and the block it is going into, while both still can.
+fn into_parts(state: &State, item_id: &str, block_id: &str) -> Option<(Event, Event)> {
+	let block = event(state, block_id).filter(|block| is_block(block, &state.config.calendar))?;
+	let item = event(state, item_id).filter(|item| minutes_in_block(state, item).is_some())?;
+	Some((item.clone(), block.clone()))
+}
+
+/// Plans `item` in `block` in place of its occurrences in `scope`, which are
+/// deleted. Taking the later occurrences too (`CurrentAndFuture` or `All`)
+/// has it repeat with the block from here on, when the block repeats;
+/// otherwise it is a one-off in this occurrence of the block.
+fn move_into(
+	state: &mut State,
+	item: &Event,
+	block: &Event,
+	scope: calendar::SaveScope,
+) -> Task<Message> {
+	let repeat = scope != calendar::SaveScope::Current && block_repeats(block);
+	let (title, notes, planned) = if item.is_task() {
+		let mut copy = metadata(item);
+		copy.block = None;
+		copy.block_series = None;
+		copy.repeat_source = None;
+		copy.created_at = None;
+		(
+			item.title.clone(),
+			calendar::task_metadata::prose(&item.details.description).to_owned(),
+			copy,
+		)
+	} else {
+		let Some(habit) = state
+			.habits
+			.habit_of(item)
+			.and_then(|id| state.habits.library.habit(id))
+			.cloned()
+		else {
+			return Task::none();
+		};
+		(
+			habit.name,
+			habit.notes,
+			Metadata {
+				habit_id: Some(habit.id),
+				minutes: habit_minutes(item),
+				..Default::default()
+			},
+		)
+	};
+	add_block_item(
+		state,
+		&block.id,
+		title,
+		notes,
+		Some(planned),
+		vec![(item.calendar_id.clone(), item.id.clone(), scope)],
+		repeat,
+	)
 }
 
 /// Moves the recurring task or habit awaiting confirmation into its block.
@@ -272,7 +423,8 @@ fn habit_occurrences<'a>(
 }
 
 /// Drops a deleted occurrence, and with "this and following" the later ones
-/// of its series, from view. The next sync reconciles the cache.
+/// of its series (with "all", every one), from view. The next sync
+/// reconciles the cache.
 pub(super) fn forget_occurrences(
 	state: &mut State,
 	calendar_id: &str,
@@ -294,11 +446,11 @@ pub(super) fn forget_occurrences(
 		.iter()
 		.filter(|event| {
 			event.id == id
-				|| (scope == calendar::SaveScope::CurrentAndFuture
+				|| (scope != calendar::SaveScope::Current
 					&& event.calendar_id == calendar_id
 					&& event.details.recurring_event_id.is_some()
 					&& event.details.recurring_event_id == occurrence.details.recurring_event_id
-					&& event.start >= occurrence.start)
+					&& (scope == calendar::SaveScope::All || event.start >= occurrence.start))
 		})
 		.map(|event| event.id.clone())
 		.collect();

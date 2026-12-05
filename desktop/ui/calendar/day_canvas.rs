@@ -21,6 +21,9 @@ pub(super) struct Block {
 	pub(super) pending: bool,
 	pub(super) tasks: Vec<(String, String, u32)>,
 	pub(super) time_block: bool,
+	/// The minutes it would take up in a time block, for a task or habit
+	/// that can be dragged into one. `None` for anything else.
+	pub(super) block_minutes: Option<u32>,
 	/// The habit this event counts towards and the day it would be recorded
 	/// on, for its Record button.
 	pub(super) habit: Option<(String, NaiveDate)>,
@@ -292,6 +295,10 @@ pub(super) struct Drag {
 	/// The times the block is drawn at while the drag is in progress.
 	pub(super) preview_start: i32,
 	pub(super) preview_end: i32,
+	/// The time block a task or habit dragged over one would go into if let
+	/// go now. It then goes in the block instead of taking the preview's
+	/// times.
+	pub(super) into: Option<String>,
 }
 
 /// A drag that moves or resizes the uncommitted draft block on the grid.
@@ -525,14 +532,23 @@ impl canvas::Program<Message> for DayCanvas {
 					// the app is only told about a drag once the pointer moves.
 					let announce = !state.drag_announced.replace(true);
 					let mut moved = false;
-					if let Some(point) = cursor.position_in(bounds) {
-						let preview = self.preview(&drag, point.y);
-						if preview.preview_start != drag.preview_start
-							|| preview.preview_end != drag.preview_end
-						{
-							state.set_drag(Some(preview));
-							moved = true;
-						}
+					let next = match cursor.position_in(bounds) {
+						Some(point) => Drag {
+							into: self.block_to_join(&drag, point, bounds.width),
+							..self.preview(&drag, point.y)
+						},
+						// Off the grid, it is over no time block.
+						None => Drag {
+							into: None,
+							..drag.clone()
+						},
+					};
+					if next.preview_start != drag.preview_start
+						|| next.preview_end != drag.preview_end
+						|| next.into != drag.into
+					{
+						state.set_drag(Some(next));
+						moved = true;
 					}
 					if announce {
 						return Some(
@@ -687,6 +703,7 @@ impl canvas::Program<Message> for DayCanvas {
 						end_min: block.end_min,
 						preview_start: block.start_min,
 						preview_end: block.end_min,
+						into: None,
 					});
 					return Some(canvas::Action::request_redraw().and_capture());
 				}
@@ -751,6 +768,17 @@ impl canvas::Program<Message> for DayCanvas {
 				}
 
 				let drag = state.drag.take()?;
+
+				// Let go over a time block, a task or habit goes into it and
+				// keeps out of the time it was dragged to.
+				if let Some(block) = drag.into {
+					return Some(
+						canvas::Action::publish(Message::TimeBlocking(
+							crate::timeblocking::Action::IntoBlock(drag.id, block),
+						))
+						.and_capture(),
+					);
+				}
 
 				// A press that never moved is a click, not a drag.
 				let action =
@@ -933,11 +961,6 @@ impl canvas::Program<Message> for DayCanvas {
 					.color
 					.scale_alpha(0.10),
 			);
-			if let Some(id) = &self.drop_block
-				&& let Some(block) = self.blocks.iter().find(|block| &block.id == id)
-			{
-				self.draw_block_drop(&mut overlay, theme, block);
-			}
 			if let Some(preview) = &self.drop_preview {
 				let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
 				self.draw_block(frame, preview);
@@ -955,6 +978,14 @@ impl canvas::Program<Message> for DayCanvas {
 					},
 				);
 			}
+		}
+		// The block a task is about to go into, or waiting to while its
+		// repeat is asked about, stays outlined.
+		if !self.alarm_mode
+			&& let Some(id) = &self.drop_block
+			&& let Some(block) = self.blocks.iter().find(|block| &block.id == id)
+		{
+			self.draw_block_drop(&mut overlay, theme, block);
 		}
 		self.draw_needle(&mut overlay);
 		self.draw_alarms(&mut overlay, cursor.position_in(bounds));
@@ -1005,11 +1036,15 @@ impl canvas::Program<Message> for DayCanvas {
 			let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
 			self.draw_create(frame, theme, start, end, false);
 		} else if let Some(drag) = drag {
-			let joined = dragging
-				.and_then(|index| corners.as_ref().map(|corners| corners[index]))
-				.unwrap_or_default();
 			let frame = top.get_or_insert_with(|| Frame::new(renderer, bounds.size()));
-			self.draw_drag(frame, &drag, joined);
+			if let Some(block) = &drag.into {
+				self.draw_into(frame, theme, &drag, block);
+			} else {
+				let joined = dragging
+					.and_then(|index| corners.as_ref().map(|corners| corners[index]))
+					.unwrap_or_default();
+				self.draw_drag(frame, &drag, joined);
+			}
 		} else if let Some(target) = hover {
 			self.draw_hover(&mut overlay, target);
 		}
@@ -1030,7 +1065,13 @@ impl DayCanvas {
 			.iter()
 			.map(|block| {
 				let (start, end) = if block.id == drag.id {
-					(drag.preview_start, drag.preview_end)
+					// Held over a time block, it is out of the grid, so
+					// nothing joins it.
+					if drag.into.is_some() {
+						(0, 0)
+					} else {
+						(drag.preview_start, drag.preview_end)
+					}
 				} else {
 					(block.start_min, block.end_min)
 				};
@@ -1609,6 +1650,108 @@ impl DayCanvas {
 		);
 	}
 
+	/// Draws a task or habit dragged over a time block as letting go would
+	/// leave it: the block lit up, and the item as a card inside it, after
+	/// the block's planned tasks where it would be planned, in place of the
+	/// time it was dragged to.
+	pub(super) fn draw_into(&self, frame: &mut Frame, theme: &Theme, drag: &Drag, block: &str) {
+		let (Some(item), Some(block)) = (
+			self.blocks.iter().find(|item| item.id == drag.id),
+			self.blocks.iter().find(|other| other.id == block),
+		) else {
+			return;
+		};
+		let accent = theme.extended_palette().primary.strong.color;
+		let bounds = self.block_rect(block, frame.width());
+		frame.fill(
+			&Path::rounded_rectangle(bounds.position(), bounds.size(), block.radius()),
+			accent.scale_alpha(0.18),
+		);
+		self.draw_block_drop(frame, theme, block);
+
+		let card = self.card_in_block(item, block, frame.width());
+		let shape = Path::rounded_rectangle(card.position(), card.size(), EVENT_RADIUS.into());
+		frame.fill(&shape, item.color);
+		frame.stroke(
+			&shape,
+			Stroke {
+				style: Style::Solid(accent),
+				width: 2.0,
+				..Stroke::default()
+			},
+		);
+		let ink = on_color(item.color);
+		let size = if self.compact { 10.0 } else { 11.0 };
+		draw_block_label(
+			frame,
+			card,
+			&item.title,
+			&format!("Into {}", block.title),
+			ink,
+			size,
+			false,
+		);
+	}
+
+	/// Where the card for `item` sits in `block` while it is dragged over it:
+	/// in the block's label column, below the planned tasks, as tall as the
+	/// time it would take up. It stays inside the block, and below the
+	/// block's title and time where there is room for them all.
+	pub(super) fn card_in_block(&self, item: &Block, block: &Block, width: f32) -> Rectangle {
+		const INSET: f32 = 3.0;
+		let bounds = self.block_rect(block, width);
+		let label = block_actions(bounds).0;
+		let minute_height = self.hour_height / 60.0;
+		let planned: u32 = block.tasks.iter().map(|task| task.2).sum();
+		let after = (block.start_min + planned as i32)
+			.clamp(block.start_min.max(0), block.end_min.min(DAY_MINUTES));
+		let title_size = if self.compact { 11.0 } else { 12.0 };
+		let below_label = bounds.y
+			+ BLOCK_TOP
+			+ line_height(title_size)
+			+ BLOCK_GAP
+			+ line_height(title_size - 1.0);
+		let room = (bounds.height - 2.0 * INSET).max(0.0);
+		let one_line = line_height(if self.compact { 10.0 } else { 11.0 }) + 4.0;
+		let height = (item.block_minutes.unwrap_or(30) as f32 * minute_height)
+			.max(one_line)
+			.min(room);
+		let lowest = bounds.y + bounds.height - INSET - height;
+		Rectangle {
+			x: label.x + INSET,
+			y: self
+				.y_of(after)
+				.max(below_label)
+				.min(lowest)
+				.max(bounds.y + INSET),
+			width: (label.width - 2.0 * INSET).max(8.0),
+			height,
+		}
+	}
+
+	/// The time block a task or habit dragged to `point` would go into: the
+	/// one under the pointer. Only a move takes one, so resizing still only
+	/// changes the time.
+	pub(super) fn block_to_join(&self, drag: &Drag, point: Point, width: f32) -> Option<String> {
+		if drag.mode != DragMode::Move {
+			return None;
+		}
+		self.blocks
+			.iter()
+			.find(|block| block.id == drag.id)?
+			.block_minutes?;
+		self.blocks
+			.iter()
+			.rev()
+			.find(|block| {
+				block.time_block
+					&& !block.pending
+					&& block.id != drag.id
+					&& self.block_rect(block, width).contains(point)
+			})
+			.map(|block| block.id.clone())
+	}
+
 	/// Which block is under the pointer, and which part of it was grabbed.
 	///
 	/// The top and bottom edges resize; the middle moves. The edge zone is
@@ -1700,13 +1843,9 @@ impl DayCanvas {
 		};
 
 		Drag {
-			id: drag.id.clone(),
-			mode: drag.mode,
-			origin_y: drag.origin_y,
-			start_min: drag.start_min,
-			end_min: drag.end_min,
 			preview_start: start,
 			preview_end: end,
+			..drag.clone()
 		}
 	}
 

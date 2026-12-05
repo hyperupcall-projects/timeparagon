@@ -2248,6 +2248,28 @@ fn escape_closes_the_distraction_choice_before_the_time_block_view() {
 }
 
 #[test]
+fn escape_puts_away_the_question_of_which_occurrences_go_into_a_block() {
+	let mut state = State::blank();
+	state.timeblocking.pending_into = Some(crate::timeblocking::PendingInto {
+		item: "deep".into(),
+		block: "standup".into(),
+	});
+	let escape = key_message(
+		&state,
+		Key::Named(keyboard::key::Named::Escape),
+		keyboard::Modifiers::default(),
+	);
+	assert!(matches!(
+		escape,
+		Some(Message::TimeBlocking(
+			crate::timeblocking::Action::CancelIntoBlock
+		))
+	));
+	let _ = update(&mut state, escape.unwrap());
+	assert!(state.timeblocking.pending_into.is_none());
+}
+
+#[test]
 fn dragging_a_task_can_be_cancelled_with_escape() {
 	let mut state = State::blank();
 	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());

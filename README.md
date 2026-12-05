@@ -51,8 +51,9 @@ Of course, there's also week, 2-week, and month views:
 		- Show join buttons for Google Meet and Zoom meetings.
 		- Send replies to [event invitations](https://support.google.com/calendar/answer/37135?hl=en&co=GENIE.Platform%3DDesktop).
 	- **Time blocks:**
-		- Like an event, but has UI for planning, then focusing on tasks. Great for deep work.
-		- Easily add/remove tasks and habits to the time block.
+		- Like a regular event, but has special interface for planning and focusing for many tasks or deep work.
+		- Easily add/remove tasks to the time block.
+		- Drag a task or habit on the calendar onto a time block to put it in. One that repeats asks whether this one, this and following, or all of them go in.
 		- Has special focus mode:
 			- Area to brain dump.
 			- Automatic pomodoro timer.

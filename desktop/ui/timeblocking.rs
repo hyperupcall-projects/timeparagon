@@ -1930,6 +1930,66 @@ pub fn join_confirmation<'a>(state: &'a State, metrics: &Metrics) -> Element<'a,
 	modal(body, msg(Action::CancelRepeatWithBlock))
 }
 
+/// Asks which occurrences of a repeating task or habit dragged onto a time
+/// block on the calendar go into it: this one, this and the following ones,
+/// or all of them.
+pub fn into_confirmation<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+	use crate::calendar::SaveScope;
+	let Some(pending) = state.timeblocking.pending_into.as_ref() else {
+		return column![].into();
+	};
+	// A sync can take the item away while this is open. The question stays
+	// up so it can still be answered or put away.
+	let item = state.calendar.event(&pending.item);
+	let kind = if item.is_none_or(|item| item.is_task()) {
+		"task"
+	} else {
+		"habit"
+	};
+	let name = item.map_or_else(
+		|| format!("This {kind}"),
+		|item| format!("“{}”", item.title),
+	);
+	let block = state.calendar.event(&pending.block);
+	let block_name = block
+		.map(|block| block.title.trim())
+		.filter(|title| !title.is_empty())
+		.unwrap_or("the time block");
+	let detail = if block.is_some_and(tb::block_repeats) {
+		format!(
+			"{name} repeats. This one goes into “{block_name}”. Choosing the following ones or all of them takes those off the calendar too, and it repeats with the time block from this day on instead."
+		)
+	} else {
+		format!(
+			"{name} repeats. This one goes into “{block_name}”. Choosing the following ones or all of them deletes those too."
+		)
+	};
+	let busy = !state.task_operations.busy.is_empty();
+	let size = metrics.label();
+	let choice = |label: String, scope: SaveScope| {
+		button(text(label).size(size).center().width(Fill))
+			.width(Fill)
+			.style(super::controls::secondary)
+			.on_press_maybe((!busy).then_some(msg(Action::IntoBlockScoped(scope))))
+	};
+	let body = column![
+		text(format!("Move repeating {kind} into the time block?")).size(20),
+		text(detail).size(size),
+		choice(format!("This {kind}"), SaveScope::Current),
+		choice(
+			format!("This and following {kind}s"),
+			SaveScope::CurrentAndFuture
+		),
+		choice(format!("All {kind}s"), SaveScope::All),
+		button(text("Cancel").size(size).center().width(Fill))
+			.width(Fill)
+			.style(super::controls::ghost)
+			.on_press(msg(Action::CancelIntoBlock)),
+	]
+	.spacing(12);
+	modal(body, msg(Action::CancelIntoBlock))
+}
+
 /// A dialog over a dimmed backdrop; clicking the backdrop sends `cancel`.
 fn modal<'a>(body: impl Into<Element<'a, Message>>, cancel: Message) -> Element<'a, Message> {
 	use iced::widget::{Space, stack};
@@ -2033,6 +2093,66 @@ mod tests {
 				)),
 			}
 		}
+	}
+
+	#[test]
+	fn the_drag_into_block_prompt_offers_this_following_all_and_cancel() {
+		use calendar::SaveScope;
+		let mut state = State::blank();
+		state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
+		let habit = state.calendar.event_mut("lunch").unwrap();
+		habit.details.habit = true;
+		habit.details.recurring_event_id = Some("lunch-series".into());
+		state.timeblocking.pending_into = Some(tb::PendingInto {
+			item: "lunch".into(),
+			block: "standup".into(),
+		});
+		for (label, expected) in [
+			("This habit", Some(SaveScope::Current)),
+			(
+				"This and following habits",
+				Some(SaveScope::CurrentAndFuture),
+			),
+			("All habits", Some(SaveScope::All)),
+			("Cancel", None),
+		] {
+			let size = Size::new(360.0, 900.0);
+			let metrics = Metrics::of(size);
+			let mut ui = iced_test::Simulator::with_size(
+				iced_test::core::Settings::default(),
+				size,
+				into_confirmation(&state, &metrics),
+			);
+			assert!(ui.find("Move repeating habit into the time block?").is_ok());
+			let _ = ui.click(label).unwrap();
+			let message = ui.into_messages().next();
+			match expected {
+				Some(scope) => assert!(
+					matches!(
+						message,
+						Some(Message::TimeBlocking(Action::IntoBlockScoped(s))) if s == scope
+					),
+					"{label}: {message:?}"
+				),
+				None => assert!(matches!(
+					message,
+					Some(Message::TimeBlocking(Action::CancelIntoBlock))
+				)),
+			}
+		}
+		// Taken away by a sync meanwhile, it can still be put away.
+		state.calendar.events.retain(|event| event.id != "lunch");
+		let size = Size::new(360.0, 900.0);
+		let mut ui = iced_test::Simulator::with_size(
+			iced_test::core::Settings::default(),
+			size,
+			into_confirmation(&state, &Metrics::of(size)),
+		);
+		let _ = ui.click("Cancel").unwrap();
+		assert!(matches!(
+			ui.into_messages().next(),
+			Some(Message::TimeBlocking(Action::CancelIntoBlock))
+		));
 	}
 
 	#[test]

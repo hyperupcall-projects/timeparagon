@@ -188,6 +188,7 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 							| crate::timeblocking::Action::DropTask(_)
 							| crate::timeblocking::Action::DropCalendarTask(_)
 							| crate::timeblocking::Action::DropBlock(_)
+							| crate::timeblocking::Action::IntoBlock(..)
 					)
 			);
 			if selects_day && day != state.calendar.day {

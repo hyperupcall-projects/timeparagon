@@ -1407,6 +1407,255 @@ fn a_task_released_over_a_time_block_assigns_it_instead_of_creating_an_event() {
 	)));
 }
 
+/// A 9:00–9:30 task in the left half of a 600px grid, beside a 9:00–11:00
+/// time block in the right half, for the drag-into-a-block tests. The zoom is
+/// 60, so a minute is a pixel.
+fn canvas_with_a_task_beside_a_block() -> DayCanvas {
+	let mut canvas = canvas_with_one_block();
+	let task = &mut canvas.blocks[0];
+	task.id = "task".into();
+	task.title = "Read".into();
+	task.columns = 2;
+	task.block_minutes = Some(30);
+	let block = Block {
+		id: "block".into(),
+		title: "Deep work".into(),
+		start_min: 9 * 60,
+		end_min: 11 * 60,
+		column: 1,
+		time_block: true,
+		block_minutes: None,
+		..canvas.blocks[0].clone()
+	};
+	canvas.blocks.push(block);
+	canvas
+}
+
+/// The middle of the task, and a point on the block, in the grid above.
+fn task_and_block_points(canvas: &DayCanvas) -> (Point, Point) {
+	let task = canvas.block_rect(&canvas.blocks[0], 600.0);
+	let block = canvas.block_rect(&canvas.blocks[1], 600.0);
+	(task.center(), Point::new(block.x + 20.0, 600.0))
+}
+
+/// Presses at `from`, moves through `path`, and lets go at its last point.
+fn drag_through(canvas: DayCanvas, from: Point, path: &[Point]) -> Vec<Message> {
+	let element: Element<'_, Message> = canvas_widget(canvas).width(600).height(1440).into();
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(600.0, 1440.0),
+		element,
+	);
+	ui.point_at(from);
+	ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+		mouse::Button::Left,
+	))]);
+	for &position in path {
+		ui.point_at(position);
+		ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved { position })]);
+	}
+	ui.simulate([iced::Event::Mouse(mouse::Event::ButtonReleased(
+		mouse::Button::Left,
+	))]);
+	ui.into_messages().collect()
+}
+
+fn moved_in_time(messages: &[Message]) -> bool {
+	messages
+		.iter()
+		.any(|m| matches!(m, Message::Event(EventMessage::EventTimeChanged { .. })))
+}
+
+#[test]
+fn a_task_let_go_over_a_time_block_goes_into_it_rather_than_moving() {
+	let canvas = canvas_with_a_task_beside_a_block();
+	let (task, block) = task_and_block_points(&canvas);
+	let messages = drag_through(canvas, task, &[block]);
+	assert!(
+		messages.iter().any(|m| matches!(
+			m,
+			Message::TimeBlocking(crate::timeblocking::Action::IntoBlock(item, block))
+				if item == "task" && block == "block"
+		)),
+		"{messages:?}"
+	);
+	assert!(!moved_in_time(&messages), "{messages:?}");
+	assert!(
+		!messages
+			.iter()
+			.any(|m| matches!(m, Message::Event(EventMessage::EventOpened(_))))
+	);
+}
+
+#[test]
+fn a_task_dragged_over_a_time_block_and_off_again_only_moves() {
+	let canvas = canvas_with_a_task_beside_a_block();
+	let (task, block) = task_and_block_points(&canvas);
+	// Back in the task's own column, an hour further down.
+	let away = Point::new(task.x, task.y + 60.0);
+	let messages = drag_through(canvas, task, &[block, away]);
+	assert!(
+		messages.iter().any(|m| matches!(
+			m,
+			Message::Event(EventMessage::EventTimeChanged { id, start, .. })
+				if id == "task" && start.hour() == 10
+		)),
+		"{messages:?}"
+	);
+	assert!(!messages.iter().any(|m| matches!(
+		m,
+		Message::TimeBlocking(crate::timeblocking::Action::IntoBlock(..))
+	)));
+}
+
+#[test]
+fn only_tasks_and_habits_go_into_a_time_block() {
+	// An event, a night or a block of its own moves in time as before.
+	let mut canvas = canvas_with_a_task_beside_a_block();
+	canvas.blocks[0].block_minutes = None;
+	let (task, block) = task_and_block_points(&canvas);
+	let messages = drag_through(canvas, task, &[block]);
+	assert!(moved_in_time(&messages), "{messages:?}");
+	assert!(!messages.iter().any(|m| matches!(
+		m,
+		Message::TimeBlocking(crate::timeblocking::Action::IntoBlock(..))
+	)));
+
+	// A block whose change is still being sent takes nothing in.
+	let mut canvas = canvas_with_a_task_beside_a_block();
+	canvas.blocks[1].pending = true;
+	let messages = drag_through(canvas, task, &[block]);
+	assert!(moved_in_time(&messages), "{messages:?}");
+}
+
+#[test]
+fn resizing_over_a_time_block_only_changes_the_time() {
+	let canvas = canvas_with_a_task_beside_a_block();
+	let (_, block) = task_and_block_points(&canvas);
+	let drag = |mode| Drag {
+		id: "task".into(),
+		mode,
+		origin_y: 0.0,
+		start_min: 9 * 60,
+		end_min: 9 * 60 + 30,
+		preview_start: 9 * 60,
+		preview_end: 9 * 60 + 30,
+		into: None,
+	};
+	assert_eq!(
+		canvas.block_to_join(&drag(DragMode::Move), block, 600.0),
+		Some("block".into())
+	);
+	for mode in [DragMode::ResizeStart, DragMode::ResizeEnd] {
+		assert_eq!(canvas.block_to_join(&drag(mode), block, 600.0), None);
+	}
+	// Empty time, or the task's own column, is not a block.
+	assert_eq!(
+		canvas.block_to_join(&drag(DragMode::Move), Point::new(block.x, 800.0), 600.0),
+		None
+	);
+}
+
+#[test]
+fn the_card_inside_the_block_follows_its_planned_tasks() {
+	let mut canvas = canvas_with_a_task_beside_a_block();
+	let bounds = canvas.block_rect(&canvas.blocks[1], 600.0);
+	let label = block_actions(bounds).0;
+	let inside = |card: Rectangle| {
+		card.x >= label.x
+			&& card.x + card.width <= label.x + label.width
+			&& card.y >= bounds.y
+			&& card.y + card.height <= bounds.y + bounds.height
+	};
+
+	// An empty block takes it at the top, under the block's own title.
+	let card = canvas.card_in_block(&canvas.blocks[0], &canvas.blocks[1], 600.0);
+	assert!(inside(card), "{card:?} in {bounds:?}");
+	assert!(card.y > bounds.y + 10.0, "{card:?}");
+	assert_eq!(card.height, 30.0);
+
+	// With 45 minutes planned, it goes after them, as the block lays it out.
+	canvas.blocks[1].tasks = vec![("other".into(), "Other".into(), 45)];
+	let card = canvas.card_in_block(&canvas.blocks[0], &canvas.blocks[1], 600.0);
+	assert!(inside(card), "{card:?} in {bounds:?}");
+	assert_eq!(card.y, canvas.y_of(9 * 60 + 45));
+
+	// A full block still shows it, at its foot.
+	canvas.blocks[1].tasks = vec![("other".into(), "Other".into(), 180)];
+	let card = canvas.card_in_block(&canvas.blocks[0], &canvas.blocks[1], 600.0);
+	assert!(inside(card), "{card:?} in {bounds:?}");
+	assert!(card.y + card.height > bounds.y + bounds.height - 5.0);
+}
+
+#[test]
+fn a_task_held_over_a_time_block_leaves_its_neighbours_unjoined() {
+	let mut canvas = canvas_with_one_block();
+	canvas.blocks.push(Block {
+		id: "before".into(),
+		start_min: 480,
+		end_min: 540,
+		..canvas.blocks[0].clone()
+	});
+	let drag = Drag {
+		id: "standup".into(),
+		mode: DragMode::Move,
+		origin_y: 0.0,
+		start_min: 540,
+		end_min: 570,
+		preview_start: 540,
+		preview_end: 570,
+		into: None,
+	};
+	let corners = canvas.preview_corners(&drag);
+	assert!(corners[1].bottom_left && corners[1].bottom_right);
+	let lifted = Drag {
+		into: Some("block".into()),
+		..drag
+	};
+	assert!(
+		canvas
+			.preview_corners(&lifted)
+			.iter()
+			.all(|joined| *joined == layout::Joined::default())
+	);
+}
+
+/// Draws a task held over a time block, for looking at by eye. The image is
+/// written to the temporary directory.
+#[test]
+fn a_task_held_over_a_time_block_is_drawn_inside_it() {
+	let mut canvas = canvas_with_a_task_beside_a_block();
+	canvas.blocks[0].color = Color::from_rgb8(0x8e, 0x24, 0xaa);
+	canvas.blocks[1].color = Color::from_rgb8(0x03, 0x9b, 0xe5);
+	canvas.blocks[0].block_minutes = Some(60);
+	canvas.blocks[1].tasks = vec![("other".into(), "Other".into(), 30)];
+	let (task, block) = task_and_block_points(&canvas);
+	let element: Element<'_, Message> = canvas_widget(canvas).width(600).height(720).into();
+	let mut ui = iced_test::Simulator::with_size(
+		iced_test::core::Settings::default(),
+		Size::new(600.0, 720.0),
+		element,
+	);
+	ui.point_at(task);
+	ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(
+		mouse::Button::Left,
+	))]);
+	ui.point_at(block);
+	ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+		position: block,
+	})]);
+	let snapshots =
+		std::env::temp_dir().join(format!("timeparagon-into-block-{}", std::process::id()));
+	std::fs::create_dir_all(&snapshots).unwrap();
+	let image = snapshots.join("into-block.png");
+	assert!(
+		ui.snapshot(&Theme::Light)
+			.unwrap()
+			.matches_image(&image)
+			.unwrap()
+	);
+}
+
 #[test]
 fn hour_lines_match_google_calendar() {
 	assert_eq!(calendar::hour_label(0), "12 AM");
@@ -1495,6 +1744,7 @@ fn canvas_with_one_block() -> DayCanvas {
 			pending: false,
 			tasks: Vec::new(),
 			time_block: false,
+			block_minutes: None,
 			habit: None,
 			completion: None,
 			sleep_timer: None,
@@ -1700,6 +1950,7 @@ fn the_trips_of_a_day_become_boxes_on_the_events_they_lead_to() {
 		pending: false,
 		tasks: Vec::new(),
 		time_block: false,
+		block_minutes: None,
 		habit: None,
 		completion: None,
 		sleep_timer: None,
@@ -1790,6 +2041,7 @@ fn a_trip_to_a_task_in_a_time_block_ends_where_the_task_starts_in_the_block() {
 			("run".into(), "run".into(), 30),
 		],
 		time_block: true,
+		block_minutes: None,
 		habit: None,
 		completion: None,
 		sleep_timer: None,
@@ -1983,6 +2235,7 @@ fn the_cache_key_holds_until_a_traced_detail_changes() {
 		pending: false,
 		tasks: Vec::new(),
 		time_block: false,
+		block_minutes: None,
 		habit: None,
 		completion: None,
 		sleep_timer: None,
@@ -2169,6 +2422,7 @@ fn dragging_updates_corners_on_the_preview_and_both_neighbours() {
 		end_min: 570,
 		preview_start: 540,
 		preview_end: 570,
+		into: None,
 	};
 	let initial = canvas.preview_corners(&drag);
 	assert_eq!(
@@ -2223,6 +2477,7 @@ fn resizing_updates_partial_corners_and_travel_joins_before_release() {
 		end_min: 570,
 		preview_start: 540,
 		preview_end: 570,
+		into: None,
 	};
 	let corners = canvas.preview_corners(&canvas.preview(&drag, 30.0));
 	assert_eq!(
@@ -2256,6 +2511,7 @@ fn moving_keeps_the_length_and_snaps_to_the_quarter_hour() {
 		end_min: 9 * 60 + 30,
 		preview_start: 9 * 60,
 		preview_end: 9 * 60 + 30,
+		into: None,
 	};
 
 	// One hour down the grid is 60px at 60px/hour, so the event lands an
@@ -2282,6 +2538,7 @@ fn resizing_the_top_keeps_the_end_and_the_bottom_keeps_the_start() {
 		end_min: 9 * 60 + 30,
 		preview_start: 9 * 60,
 		preview_end: 9 * 60 + 30,
+		into: None,
 	};
 
 	// Pulling the top up by 30 minutes moves the start and leaves the end.
@@ -2307,6 +2564,7 @@ fn a_cancelled_drag_is_dropped_before_its_release() {
 		end_min: 9 * 60 + 30,
 		preview_start: 9 * 60 + 30,
 		preview_end: 10 * 60,
+		into: None,
 	}));
 
 	// The next token drops the preview, and only reports a drag the first
@@ -2410,6 +2668,7 @@ fn only_real_event_edges_resize_at_a_day_boundary() {
 			end_min: end,
 			preview_start: start,
 			preview_end: end,
+			into: None,
 		};
 		let preview = canvas.preview(&drag, 0.0);
 		assert_eq!((preview.preview_start, preview.preview_end), (start, end));
@@ -2441,6 +2700,7 @@ fn a_resize_cannot_invert_the_event() {
 		end_min: 9 * 60 + 30,
 		preview_start: 9 * 60,
 		preview_end: 9 * 60 + 30,
+		into: None,
 	};
 
 	// Dragging the top far past the bottom stops a snap step short of it.

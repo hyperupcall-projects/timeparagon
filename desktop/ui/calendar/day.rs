@@ -98,6 +98,9 @@ pub(super) fn day_canvas<'a>(
 			let hidden = state.calendar.search.hides_details(event);
 			let time_block =
 				crate::timeblocking::is_block(event, &state.config.calendar) && !hidden;
+			let editable = !calendar::deadline::is_marker(event)
+				&& !hidden
+				&& (!event.is_task() || event.is_calendar_task());
 			Block {
 				id: event.id.clone(),
 				title: if hidden {
@@ -127,15 +130,16 @@ pub(super) fn day_canvas<'a>(
 				} else {
 					event.display_color(&state.config.calendar, &state.calendar.calendars)
 				},
-				editable: !calendar::deadline::is_marker(event)
-					&& !hidden
-					&& (!event.is_task() || event.is_calendar_task()),
+				editable,
 				pending: event.details.sending
 					|| state.calendar.pending_time(&event.id).is_some()
 					|| state.task_operations.busy.contains_task(&event.id)
 					|| (event.is_task() && !state.task_operations.busy.is_empty())
 					|| state.habits.completing.contains(&event.id),
 				time_block,
+				block_minutes: (!hidden && editable)
+					.then(|| crate::timeblocking::minutes_in_block(state, event))
+					.flatten(),
 				habit: (event.is_habit() && !hidden)
 					.then(|| state.habits.habit_of(event))
 					.flatten()
@@ -265,6 +269,7 @@ pub(super) fn day_canvas<'a>(
 			pending: false,
 			tasks: Vec::new(),
 			time_block: false,
+			block_minutes: None,
 			habit: None,
 			completion: event_completion(state, &event),
 			sleep_timer: None,
@@ -273,14 +278,24 @@ pub(super) fn day_canvas<'a>(
 			joined: layout::Joined::default(),
 		})
 	});
-	let drop_block = crate::ui::drop_preview::block_or_row(state).and_then(|target| {
-		dragged.filter(|task| task.id != target)?;
-		let block = blocks.iter().find(|block| {
-			block.time_block
-				&& (block.id == target || block.tasks.iter().any(|row| row.0 == target))
-		})?;
-		Some(block.id.clone())
-	});
+	let drop_block = crate::ui::drop_preview::block_or_row(state)
+		.and_then(|target| {
+			dragged.filter(|task| task.id != target)?;
+			let block = blocks.iter().find(|block| {
+				block.time_block
+					&& (block.id == target || block.tasks.iter().any(|row| row.0 == target))
+			})?;
+			Some(block.id.clone())
+		})
+		// A repeating task or habit dragged onto a block is asked about
+		// before it goes in, and the block stays marked meanwhile.
+		.or_else(|| {
+			let pending = state.timeblocking.pending_into.as_ref()?;
+			blocks
+				.iter()
+				.any(|block| block.id == pending.block)
+				.then(|| pending.block.clone())
+		});
 
 	layered_canvas(DayCanvas {
 		time_format: state.config.appearance.time_format,

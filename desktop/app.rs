@@ -2104,6 +2104,11 @@ fn key_message(state: &State, key: Key, modifiers: keyboard::Modifiers) -> Optio
 	if state.calendar.pending_move.is_some() {
 		return escape(Message::Event(EventMessage::EventMoveCancelled));
 	}
+	if state.timeblocking.pending_into.is_some() {
+		return escape(Message::TimeBlocking(
+			crate::timeblocking::Action::CancelIntoBlock,
+		));
+	}
 	if state.calendar.draft.is_some() {
 		return match key.as_ref() {
 			Key::Named(Named::Escape) => {

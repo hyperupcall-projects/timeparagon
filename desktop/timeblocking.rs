@@ -23,8 +23,8 @@ pub use crate::focus::current_task;
 use crate::task_editor::end_keeping_length;
 pub(crate) use drag::place_week_card;
 pub(crate) use drag::week_drop_times;
-pub use recurring::repeats_on_its_own;
 use recurring::*;
+pub use recurring::{minutes_in_block, repeats_on_its_own};
 
 pub const PANEL_WIDTH: f32 = 400.0;
 pub use crate::task_operations::{Busy, BusyKey};
@@ -53,12 +53,23 @@ pub struct PendingJoin {
 	pub block: String,
 }
 
+/// A repeating task or habit dragged onto a time block on the calendar grid,
+/// waiting on which of its occurrences go into the block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingInto {
+	/// The occurrence that was dragged, by event id.
+	pub item: String,
+	pub block: String,
+}
+
 pub use crate::focus::DistractionCause;
 
 #[derive(Default)]
 pub struct Workspace {
 	/// The recurring item whose move into a block is being confirmed.
 	pub pending_recurring: Option<PendingRecurring>,
+	/// The repeating item dragged onto a block whose scope is being chosen.
+	pub pending_into: Option<PendingInto>,
 	/// The one-off habit whose repeating with its block is being confirmed.
 	pub pending_join: Option<PendingJoin>,
 	/// What is added to a repeating block goes in this occurrence only,
@@ -134,6 +145,13 @@ pub enum Action {
 	/// Go ahead with the habit waiting in [`Workspace::pending_join`].
 	ConfirmRepeatWithBlock,
 	CancelRepeatWithBlock,
+	/// Put a task or habit dragged on the calendar grid (first) into a time
+	/// block (second). One that repeats asks which occurrences go in first.
+	IntoBlock(String, String),
+	/// Put these occurrences of the item waiting in
+	/// [`Workspace::pending_into`] into its block.
+	IntoBlockScoped(calendar::SaveScope),
+	CancelIntoBlock,
 	View(String),
 	Plan(String),
 	CloseView,
@@ -768,6 +786,15 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 		}
 		Action::CancelRepeatWithBlock => {
 			return recurring::update(state, recurring::Action::CancelRepeatWithBlock);
+		}
+		Action::IntoBlock(item, block) => {
+			return recurring::update(state, recurring::Action::IntoBlock(item, block));
+		}
+		Action::IntoBlockScoped(scope) => {
+			return recurring::update(state, recurring::Action::IntoBlockScoped(scope));
+		}
+		Action::CancelIntoBlock => {
+			return recurring::update(state, recurring::Action::CancelIntoBlock);
 		}
 		Action::MoveRecurring(future) => {
 			return recurring::update(state, recurring::Action::MoveRecurring(future));
@@ -1908,6 +1935,180 @@ mod tests {
 			Action::AddHabit("read".into(), "standup".into()),
 		);
 		assert!(state.timeblocking.pending_recurring.is_none());
+		assert!(state.task_operations.busy.adding_habit());
+	}
+
+	#[test]
+	fn only_open_tasks_and_habits_can_be_dragged_into_a_block() {
+		let state = habit_state();
+		let event = |id: &str| state.calendar.event(id).unwrap().clone();
+		assert_eq!(minutes_in_block(&state, &event("deep")), Some(35));
+		// A habit's own event keeps its length in the block.
+		assert_eq!(minutes_in_block(&state, &event("read_today")), Some(30));
+		// The block itself, finished items and plain events move in time.
+		assert_eq!(minutes_in_block(&state, &event("standup")), None);
+		let mut done = event("deep");
+		done.completed = true;
+		assert_eq!(minutes_in_block(&state, &done), None);
+		let mut done = event("read_today");
+		done.completed = true;
+		assert_eq!(minutes_in_block(&state, &done), None);
+		let mut plain = event("standup");
+		plain.calendar_id = "someone-else".into();
+		assert_eq!(minutes_in_block(&state, &plain), None);
+		// A habit event the library does not know is not a habit to plan.
+		let mut unknown = event("read_today");
+		unknown.details.habit_id = Some("gone".into());
+		assert_eq!(minutes_in_block(&state, &unknown), None);
+	}
+
+	#[test]
+	fn a_task_dragged_into_a_repeating_block_goes_into_that_occurrence_without_asking() {
+		let mut state = following_state();
+		for id in ["deep", "deep_next"] {
+			let task = state.calendar.event_mut(id).unwrap();
+			task.details.recurring_event_id = None;
+			task.details
+				.task_data
+				.as_mut()
+				.unwrap()
+				.metadata
+				.block_series = None;
+		}
+		state.calendar_dragging = true;
+		let _ = update(
+			&mut state,
+			Action::IntoBlock("deep".into(), "standup".into()),
+		);
+		// The grid's drag is over, and nothing is asked.
+		assert!(!state.calendar_dragging);
+		assert!(state.timeblocking.pending_into.is_none());
+		assert!(state.task_operations.busy.contains_task("deep"));
+		assert!(state.calendar.event("deep_next").is_some());
+	}
+
+	#[test]
+	fn dragging_into_what_is_not_a_block_or_what_cannot_go_in_does_nothing() {
+		let mut state = recurring_state();
+		state
+			.calendar
+			.event_mut("deep")
+			.unwrap()
+			.details
+			.recurring_event_id = None;
+		let _ = update(&mut state, Action::IntoBlock("deep".into(), "lunch".into()));
+		let _ = update(
+			&mut state,
+			Action::IntoBlock("lunch".into(), "standup".into()),
+		);
+		assert!(state.timeblocking.pending_into.is_none());
+		assert!(state.task_operations.busy.is_empty());
+	}
+
+	/// `recurring_state`, with an occurrence of "deep" the day before too.
+	fn three_day_state() -> State {
+		let mut state = recurring_state();
+		let mut earlier = state.calendar.event("deep").unwrap().clone();
+		earlier.id = "deep_earlier".into();
+		earlier.start -= chrono::Duration::days(1);
+		earlier.end -= chrono::Duration::days(1);
+		state.calendar.events.push(earlier);
+		state
+	}
+
+	#[test]
+	fn a_repeating_task_dragged_into_a_block_asks_and_cancel_keeps_it() {
+		let mut state = three_day_state();
+		let _ = update(
+			&mut state,
+			Action::IntoBlock("deep".into(), "standup".into()),
+		);
+		assert_eq!(
+			state.timeblocking.pending_into,
+			Some(PendingInto {
+				item: "deep".into(),
+				block: "standup".into(),
+			})
+		);
+		// The panel's own question is not asked as well.
+		assert!(state.timeblocking.pending_recurring.is_none());
+		assert!(state.task_operations.busy.is_empty());
+		let _ = update(&mut state, Action::CancelIntoBlock);
+		assert!(state.timeblocking.pending_into.is_none());
+		for id in ["deep_earlier", "deep", "deep_next"] {
+			assert!(state.calendar.event(id).is_some(), "{id}");
+		}
+		assert!(state.task_operations.busy.is_empty());
+	}
+
+	#[test]
+	fn a_repeating_task_goes_into_a_block_for_this_the_following_or_all_occurrences() {
+		use calendar::SaveScope;
+		for (scope, earlier, later) in [
+			(SaveScope::Current, true, true),
+			(SaveScope::CurrentAndFuture, true, false),
+			(SaveScope::All, false, false),
+		] {
+			let mut state = three_day_state();
+			let _ = update(
+				&mut state,
+				Action::IntoBlock("deep".into(), "standup".into()),
+			);
+			let _ = update(&mut state, Action::IntoBlockScoped(scope));
+			assert!(state.timeblocking.pending_into.is_none());
+			assert!(state.calendar.event("deep").is_none(), "{scope:?}");
+			assert_eq!(
+				state.calendar.event("deep_earlier").is_some(),
+				earlier,
+				"{scope:?}"
+			);
+			assert_eq!(
+				state.calendar.event("deep_next").is_some(),
+				later,
+				"{scope:?}"
+			);
+			// A copy of the task is made in the block.
+			assert!(state.task_operations.busy.adding_todo(), "{scope:?}");
+		}
+	}
+
+	#[test]
+	fn a_habit_dragged_into_a_block_is_planned_there_in_place_of_its_event() {
+		// A single habit event goes straight in.
+		let mut state = habit_state();
+		let mut once = habit_occurrence(&state, "read_once", 0);
+		once.details.recurring_event_id = None;
+		state.calendar.events.push(once);
+		let _ = update(
+			&mut state,
+			Action::IntoBlock("read_once".into(), "standup".into()),
+		);
+		assert!(state.timeblocking.pending_into.is_none());
+		assert!(state.calendar.event("read_once").is_none());
+		assert!(state.calendar.event("read_today").is_some());
+		assert!(state.task_operations.busy.adding_habit());
+
+		// A repeating one asks, then takes the occurrences chosen.
+		let mut state = habit_state();
+		let _ = update(
+			&mut state,
+			Action::IntoBlock("read_today".into(), "standup".into()),
+		);
+		assert_eq!(
+			state.timeblocking.pending_into,
+			Some(PendingInto {
+				item: "read_today".into(),
+				block: "standup".into(),
+			})
+		);
+		assert!(state.task_operations.busy.is_empty());
+		let _ = update(
+			&mut state,
+			Action::IntoBlockScoped(calendar::SaveScope::CurrentAndFuture),
+		);
+		assert!(state.calendar.event("read_earlier").is_some());
+		assert!(state.calendar.event("read_today").is_none());
+		assert!(state.calendar.event("read_later").is_none());
 		assert!(state.task_operations.busy.adding_habit());
 	}
 
