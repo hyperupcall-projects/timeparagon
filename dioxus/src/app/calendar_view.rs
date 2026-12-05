@@ -541,7 +541,7 @@ pub(super) fn PanelFooter() -> Element {
 				title: footer::LOGS_TIP,
 				aria_label: "{label}. {footer::LOGS_TIP}",
 				onclick: move |_| show_log.set(true),
-				{logs_icon()}
+				{footer_picture("logs", footer::LOGS)}
 				span { "{label}" }
 			}
 			button {
@@ -552,7 +552,7 @@ pub(super) fn PanelFooter() -> Element {
 				aria_expanded: menu_open.to_string(),
 				disabled: !can_create,
 				onclick: move |_| new_menu.set(!new_menu()),
-				{footer_picture(footer::MULTIMEDIA)}
+				{footer_picture("multimedia", footer::MULTIMEDIA)}
 				span { {footer::NEW_LABEL} }
 			}
 			button {
@@ -564,7 +564,7 @@ pub(super) fn PanelFooter() -> Element {
 					manual_capture.set(crate::ai_input::Capture::Manual);
 					manual_create.set(true);
 				},
-				{footer_picture(footer::MANUAL)}
+				{footer_picture("manual", footer::MANUAL)}
 				span { {footer::NEW_LABEL} }
 			}
 			if menu_open {
@@ -606,31 +606,29 @@ fn NewMenu(
 	}
 }
 
-/// One of the New buttons' pictures, drawn in the button's own ink.
-fn footer_picture(picture: &'static [Shape]) -> Element {
+/// One of the footer's pictures, in the ink its `kind` picks out in the
+/// stylesheet. The hand is filled in, the way an emoji's is.
+fn footer_picture(kind: &'static str, picture: &'static [Shape]) -> Element {
+	let palm = (kind == "manual").then(|| {
+		let points = footer::outline(footer::MANUAL_PALM).into_iter().enumerate();
+		let mut d: String = points
+			.map(|(index, (x, y))| format!("{}{x} {y} ", if index == 0 { "M" } else { "L" }))
+			.collect();
+		d.push('Z');
+		d
+	});
 	rsx! {
 		svg {
-			class: "panel-footer-icon", width: "13", height: "13", view_box: "0 0 24 24",
+			class: "panel-footer-icon {kind}", width: "20", height: "20", view_box: "0 0 24 24",
 			fill: "none", stroke: "currentColor", stroke_width: "2",
 			stroke_linecap: "round", stroke_linejoin: "round",
 			"aria-hidden": "true", "focusable": "false",
+			if let Some(d) = palm {
+				path { class: "panel-footer-fill", d, stroke: "none" }
+			}
 			for shape in picture {
 				path { d: crate::more::svg_path(*shape) }
 			}
-		}
-	}
-}
-
-/// The Logs picture: a terminal with a prompt and log lines.
-fn logs_icon() -> Element {
-	rsx! {
-		svg {
-			class: "panel-footer-icon", width: "13", height: "13", view_box: "0 0 24 24",
-			fill: "none", stroke: "currentColor", stroke_width: "2",
-			stroke_linecap: "round", stroke_linejoin: "round",
-			"aria-hidden": "true", "focusable": "false",
-			rect { x: "3", y: "4", width: "18", height: "16", rx: "2.5" }
-			path { d: "M7 9.5 10 12 7 14.5M12.5 10h5M12.5 14H16" }
 		}
 	}
 }

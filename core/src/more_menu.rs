@@ -296,18 +296,18 @@ const ALARMS: &[Shape] = &[
 	Shape::Lines(&[(17.5, 19.5), (19.0, 21.5)]),
 ];
 
-/// A terminal box with a prompt and log lines.
-const LOGS: &[Shape] = &[
+/// A terminal: a prompt and a cursor in a box the size of the footer's
+/// other pictures.
+pub(crate) const LOGS: &[Shape] = &[
 	Shape::RoundedRect {
 		x: 3.0,
-		y: 4.0,
+		y: 3.0,
 		width: 18.0,
-		height: 16.0,
+		height: 18.0,
 		radius: 2.5,
 	},
-	Shape::Lines(&[(7.0, 9.5), (10.0, 12.0), (7.0, 14.5)]),
-	Shape::Lines(&[(12.5, 10.0), (17.5, 10.0)]),
-	Shape::Lines(&[(12.5, 14.0), (16.0, 14.0)]),
+	Shape::Lines(&[(7.5, 9.0), (10.5, 12.0), (7.5, 15.0)]),
+	Shape::Lines(&[(13.0, 15.0), (16.5, 15.0)]),
 ];
 
 /// A lowercase i in a circle.

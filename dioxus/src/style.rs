@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 use timeparagon_core::Color;
 use timeparagon_core::calendar::colors;
+use timeparagon_core::footer;
 use timeparagon_core::more_menu::PHONE_ROWS;
 use timeparagon_core::theme::{self as look, Elevation, Scheme};
 
@@ -117,6 +118,14 @@ fn scheme_variables(scheme: Scheme) -> String {
 	}
 	css.push_str(&habit_variables(dark));
 	css.push_str(&more_variables(dark));
+	let _ = write!(
+		css,
+		"--footer-logs:{};--footer-multimedia:{};--footer-manual:{};--footer-manual-fill:{};",
+		css_color(footer::logs_color(dark)),
+		css_color(footer::multimedia_color(dark)),
+		css_color(footer::manual_color(dark)),
+		css_color(footer::MANUAL_FILL),
+	);
 	css
 }
 

@@ -1224,13 +1224,13 @@ fn below_nav<'a>(top: f32, left: f32, card: Element<'a, Message>) -> Element<'a,
 	.into()
 }
 
+/// The footer's pictures, each in its own ink. The hand is filled in, the
+/// way an emoji's is.
 #[derive(Clone, Copy)]
 enum FooterIcon {
-	Logs {
-		busy: bool,
-	},
-	/// One of the New buttons' pictures, in the accent ink.
-	Entry(&'static [timeparagon_core::more_menu::Shape]),
+	Logs,
+	Multimedia,
+	Manual,
 }
 
 impl iced::widget::canvas::Program<Message> for FooterIcon {
@@ -1244,40 +1244,39 @@ impl iced::widget::canvas::Program<Message> for FooterIcon {
 		bounds: iced::Rectangle,
 		_cursor: iced::mouse::Cursor,
 	) -> Vec<iced::widget::canvas::Geometry> {
-		use iced::widget::canvas::{self, Frame, LineCap, LineJoin, Stroke};
+		use iced::widget::canvas::{self, Frame, LineCap, LineJoin, Path, Stroke};
 		let mut frame = Frame::new(renderer, bounds.size());
 		let scale = bounds.width.min(bounds.height) / 24.0;
-		let palette = theme.extended_palette();
-		match *self {
-			FooterIcon::Logs { busy } => {
-				let color = if busy {
-					palette.background.weakest.text
-				} else {
-					palette.secondary.base.color
-				};
-				let stroke = Stroke {
-					style: canvas::Style::Solid(color),
-					width: 2.0 * scale,
-					line_cap: LineCap::Round,
-					line_join: LineJoin::Round,
-					..Default::default()
-				};
-				for shape in timeparagon_core::more_menu::Item::Logs.picture() {
-					frame.stroke(&more_menu::path(*shape, scale), stroke);
+		let dark = theme.extended_palette().is_dark;
+		let (picture, color) = match self {
+			FooterIcon::Logs => (footer::LOGS, footer::logs_color(dark)),
+			FooterIcon::Multimedia => (footer::MULTIMEDIA, footer::multimedia_color(dark)),
+			FooterIcon::Manual => (footer::MANUAL, footer::manual_color(dark)),
+		};
+		if let FooterIcon::Manual = self {
+			let palm = Path::new(|builder| {
+				for (index, (x, y)) in footer::outline(footer::MANUAL_PALM).into_iter().enumerate()
+				{
+					let point = iced::Point::new(x * scale, y * scale);
+					if index == 0 {
+						builder.move_to(point);
+					} else {
+						builder.line_to(point);
+					}
 				}
-			}
-			FooterIcon::Entry(picture) => {
-				let stroke = Stroke {
-					style: canvas::Style::Solid(palette.primary.weak.text),
-					width: 2.0 * scale,
-					line_cap: LineCap::Round,
-					line_join: LineJoin::Round,
-					..Default::default()
-				};
-				for shape in picture {
-					frame.stroke(&more_menu::path(*shape, scale), stroke);
-				}
-			}
+				builder.close();
+			});
+			frame.fill(&palm, footer::MANUAL_FILL);
+		}
+		let stroke = Stroke {
+			style: canvas::Style::Solid(color),
+			width: 2.0 * scale,
+			line_cap: LineCap::Round,
+			line_join: LineJoin::Round,
+			..Default::default()
+		};
+		for shape in picture {
+			frame.stroke(&more_menu::path(*shape, scale), stroke);
 		}
 		vec![frame.into_geometry()]
 	}
@@ -1299,16 +1298,18 @@ fn footer_divider(theme: &iced::Theme) -> iced::widget::rule::Style {
 /// The bottom action bar: background activity / Logs on the left, beside
 /// the two New buttons, a picture for multimedia entry and a hand for manual
 /// entry. The picture opens a list of the ways to add, rising from the footer.
+/// Its words are the size of the navigation's, and its pictures nearly fill
+/// the bar's height.
 fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Element<'a, Message> {
 	let compact = available_width < 320.0;
-	let font_size = if compact { 11.0 } else { 12.0 };
-	let icon_size = if compact { 12.0 } else { 13.0 };
-	let gap = if compact { 3.0 } else { 5.0 };
+	let font_size = NAV_LABEL;
+	let icon_size = if compact { 16.0 } else { 18.0 };
+	let gap = if compact { 4.0 } else { 6.0 };
 	let pad = if compact { [0, 4] } else { [0, 6] };
 
-	let entry_button = |id: &'static str, picture, tip: &'static str, message| {
+	let entry_button = |id: &'static str, icon, tip: &'static str, message| {
 		let content = row![
-			footer_icon(FooterIcon::Entry(picture), icon_size),
+			footer_icon(icon, icon_size),
 			text(footer::NEW_LABEL)
 				.size(font_size)
 				.wrapping(text::Wrapping::None),
@@ -1328,7 +1329,7 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 				.width(Fill)
 				.height(Fill)
 				.padding(pad)
-				.style(crate::ui::controls::footer_entry)
+				.style(crate::ui::controls::footer_neutral)
 				.on_press(message),
 				text(tip).size(12),
 				tooltip::Position::Top,
@@ -1345,14 +1346,14 @@ fn panel_footer<'a>(state: &State, width: Length, available_width: f32) -> Eleme
 		Space::new().width(1),
 		entry_button(
 			"panel-add-multimedia",
-			footer::MULTIMEDIA,
+			FooterIcon::Multimedia,
 			footer::MULTIMEDIA_TIP,
 			Message::Navigation(NavigationMessage::NewMenuToggled),
 		),
 		Space::new().width(1),
 		entry_button(
 			"panel-add-task",
-			footer::MANUAL,
+			FooterIcon::Manual,
 			footer::MANUAL_TIP,
 			Message::Inbox(crate::inbox::Action::NewTask),
 		),
@@ -1395,17 +1396,11 @@ fn activity_button<'a>(
 	gap: f32,
 	pad: [u16; 2],
 ) -> Element<'a, Message> {
-	let busy = state.activity.busy();
 	let unseen = state.activity.unseen_failure;
 	let label = text(state.activity.label().to_owned())
 		.size(font_size)
 		.wrapping(text::Wrapping::None);
-	let label = if busy {
-		label
-	} else {
-		label.style(text::secondary)
-	};
-	let content = row![footer_icon(FooterIcon::Logs { busy }, icon_size), label]
+	let content = row![footer_icon(FooterIcon::Logs, icon_size), label]
 		.spacing(gap)
 		.align_y(Alignment::Center);
 	let button = button(

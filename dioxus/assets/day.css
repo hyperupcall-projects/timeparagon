@@ -3047,7 +3047,7 @@ textarea {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 6px;
     flex: 1;
     min-width: 0;
     height: 100%;
@@ -3058,8 +3058,7 @@ textarea {
     border-radius: 0;
     background: var(--card);
     color: var(--on-card);
-    font-size: 12px;
-    font-weight: 400;
+    font: inherit;
     white-space: nowrap;
     text-overflow: ellipsis;
     cursor: pointer;
@@ -3070,25 +3069,31 @@ textarea {
     border-left: 1px solid var(--edge);
 }
 
-.panel-activity {
-    color: var(--muted);
-}
-
-.panel-activity.busy {
-    color: var(--on-card);
-}
-
 .panel-activity.attention {
     background: var(--warning-soft);
     color: var(--on-warning-soft);
 }
 
-.panel-add {
-    color: var(--on-accent-soft);
-}
-
+/* The pictures nearly fill the bar, each in its own ink; the hand is
+   filled in an emoji's yellow. */
 .panel-footer-icon {
     flex: none;
+}
+
+.panel-footer-icon.logs {
+    color: var(--footer-logs);
+}
+
+.panel-footer-icon.multimedia {
+    color: var(--footer-multimedia);
+}
+
+.panel-footer-icon.manual {
+    color: var(--footer-manual);
+}
+
+.panel-footer-fill {
+    fill: var(--footer-manual-fill);
 }
 
 .panel-activity:active {
@@ -3112,6 +3117,11 @@ textarea {
     background: var(--card);
     color: var(--muted);
     cursor: default;
+}
+
+.panel-add:disabled .panel-footer-icon {
+    filter: grayscale(1);
+    opacity: 0.6;
 }
 
 /* While the New list is up the footer rises above the calendar's own
