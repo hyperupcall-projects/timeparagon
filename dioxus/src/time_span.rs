@@ -8,7 +8,7 @@
 
 use chrono::{Datelike, NaiveDate, NaiveTime, Timelike};
 use dioxus::prelude::*;
-use timeparagon_core::calendar::{self, span, time_format::TimeFormat};
+use timeparagon_core::calendar::{self, all_day::Mode, span, time_format::TimeFormat};
 
 /// "Nov 30", with the year only when it is not this one.
 pub fn day_caption(day: NaiveDate) -> String {
@@ -203,19 +203,42 @@ pub fn Length(
 	}
 }
 
-/// The "All day" switch.
+/// The All-day control: one icon per mode in `modes`, side by side in a
+/// track, the chosen one raised, and its name beside them.
 #[component]
-pub fn AllDay(on: bool, disabled: bool, on_toggle: EventHandler<bool>) -> Element {
+pub fn AllDay(
+	mode: Mode,
+	/// Which modes can be picked. A task is one item, so it offers only
+	/// Intraday and All-day only.
+	#[props(default = Mode::ALL.to_vec())]
+	modes: Vec<Mode>,
+	disabled: bool,
+	on_select: EventHandler<Mode>,
+) -> Element {
+	let label = mode.label();
 	rsx! {
-		button {
-			class: "source-row span-all-day",
-			r#type: "button",
-			role: "switch",
-			aria_checked: on.to_string(),
-			disabled,
-			onclick: move |_| on_toggle.call(!on),
-			span { class: "source-switch", aria_hidden: "true", span { class: "source-knob" } }
-			span { class: "source-name", "All day" }
+		div { class: "all-day",
+			div { class: "all-day-track", role: "radiogroup", aria_label: "All-day",
+				for choice in modes {
+					button {
+						key: "{choice.label()}",
+						class: "all-day-segment",
+						r#type: "button",
+						role: "radio",
+						aria_checked: (choice == mode).to_string(),
+						aria_label: choice.label(),
+						title: choice.label(),
+						disabled,
+						onclick: move |_| on_select.call(choice),
+						span {
+							class: "all-day-icon",
+							aria_hidden: "true",
+							dangerous_inner_html: choice.icon(),
+						}
+					}
+				}
+			}
+			span { class: "all-day-label", "{label}" }
 		}
 	}
 }

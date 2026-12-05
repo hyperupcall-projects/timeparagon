@@ -1321,7 +1321,7 @@ mod tests {
 			T::Priority(DRAFT_ID.into(), Some(tb::Priority::P1)),
 			T::Location(DRAFT_ID.into(), Some(7)),
 			T::DueDate(DRAFT_ID.into(), "2026-11-03".into()),
-			T::DueAllDay(DRAFT_ID.into(), false),
+			T::DueAllDay(DRAFT_ID.into(), calendar::all_day::Mode::Intraday),
 			T::DueStart(DRAFT_ID.into(), "10:00".into()),
 			T::DueEnd(DRAFT_ID.into(), "11:00".into()),
 			T::Deadline(DRAFT_ID.into(), "2026-11-04 14:00".into()),

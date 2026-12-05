@@ -143,6 +143,7 @@ pub fn edit(state: &mut State, id: String, change: Change, join: Option<Change>)
 			| Change::Deadline(_)
 			| Change::Day(_)
 			| Change::Time(_, _)
+			| Change::Timed { .. }
 			| Change::ClearSchedule
 	) {
 		state.task_editor.keep_open = Some(id.clone());

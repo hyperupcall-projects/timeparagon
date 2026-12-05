@@ -2393,15 +2393,84 @@ textarea {
     min-width: 0;
 }
 
-.span-all-day {
-    width: auto;
-    min-height: 32px;
-    padding: 0;
+/* Asked when half of an All-day combined pair is dragged to another day. */
+.pair-move {
+    gap: 8px;
+    padding: 16px;
 }
 
-.span-all-day:disabled {
-    color: var(--muted);
+/* The All-day control: Intraday, All-day combined and All-day only as
+   icons in one track, the chosen one raised on the card color. */
+.all-day {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.all-day-track {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: calc(var(--radius-control) + 2px);
+    background: var(--pressed);
+}
+
+.all-day-segment {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    cursor: pointer;
+    transition: background 0.2s cubic-bezier(0.25, 0.1, 0.25, 1), box-shadow 0.2s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.all-day-segment:hover:not([aria-checked="true"]):not(:disabled) {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.all-day-segment[aria-checked="true"] {
+    background: var(--card);
+    box-shadow: var(--shadow-button);
+}
+
+.all-day-segment:disabled {
     cursor: default;
+}
+
+.all-day-segment:disabled:not([aria-checked="true"]) .all-day-icon {
+    opacity: 0.45;
+}
+
+.all-day-icon {
+    display: flex;
+    width: 20px;
+    height: 20px;
+    filter: drop-shadow(0 1.5px 2px rgba(0, 0, 0, 0.15));
+    transition: transform 0.2s ease;
+}
+
+.all-day-icon svg {
+    width: 100%;
+    height: 100%;
+}
+
+.all-day-segment:active:not(:disabled) .all-day-icon {
+    transform: scale(0.92);
+}
+
+.all-day-label {
+    font-weight: 500;
+    white-space: nowrap;
+}
+
+.all-day-track:has(:disabled) + .all-day-label {
+    color: var(--muted);
 }
 
 .span-day {

@@ -260,13 +260,17 @@ pub(crate) fn move_confirmation<'a>(state: &'a State, metrics: &Metrics) -> Elem
 			.width(Fill)
 			.on_press(Message::Event(message))
 	};
-	let scope_needed = state
-		.calendar
-		.pending_move
-		.as_ref()
-		.is_some_and(|p| p.scope.is_none());
+	let pending = state.calendar.pending_move.as_ref();
+	let pair_needed = pending.is_some_and(|p| p.asks_pair());
+	let scope_needed = !pair_needed && pending.is_some_and(|p| p.scope.is_none());
 	let mut body = column![
-		text(if scope_needed {
+		text(if pair_needed {
+			if event.all_day {
+				"Move its timed event too?"
+			} else {
+				"Move its all-day event too?"
+			}
+		} else if scope_needed {
 			"Apply this change to…"
 		} else {
 			"Email guests about the new time?"
@@ -277,7 +281,25 @@ pub(crate) fn move_confirmation<'a>(state: &'a State, metrics: &Metrics) -> Elem
 			.style(text::secondary),
 	]
 	.spacing(metrics.spacing);
-	if scope_needed {
+	if pair_needed {
+		body = body.push(
+			text("This event is All-day combined. Its other half can move to the new day with it.")
+				.size(metrics.label() - 1.0)
+				.style(text::secondary),
+		);
+		body = body.push(
+			choice("Move both".into(), EventMessage::EventMovePaired(true))
+				.style(crate::ui::controls::primary),
+		);
+		body = body.push(
+			choice("Only this one".into(), EventMessage::EventMovePaired(false))
+				.style(crate::ui::controls::secondary),
+		);
+		body = body.push(
+			choice("Cancel".into(), EventMessage::EventMoveCancelled)
+				.style(crate::ui::controls::secondary),
+		);
+	} else if scope_needed {
 		let choices = if let Some(record) = event.details.sleep.as_ref() {
 			let day = calendar::sleep::weekday_label(record.wake_date);
 			vec![
@@ -364,7 +386,7 @@ pub(super) fn detail_line<'a>(
 pub(crate) fn schedule_line(event: &Event, time_format: TimeFormat) -> String {
 	let date = event.start.format("%A, %B %d, %Y");
 	if event.all_day {
-		format!("{date} · All day")
+		format!("{date} · All-day")
 	} else if event.start.date_naive() != event.end.date_naive() {
 		format!(
 			"{date} · {} – {}",

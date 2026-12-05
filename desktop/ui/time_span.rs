@@ -7,8 +7,9 @@
 
 use super::layout::Metrics;
 use crate::app::Message;
+use crate::calendar::all_day::Mode;
 use crate::calendar::span;
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, svg, text};
 use iced::{Alignment, Element, Fill, Font, Length, Theme, font::Weight};
 
 /// One end of the span.
@@ -111,38 +112,111 @@ pub fn view<'a>(
 	.into()
 }
 
-/// The "All day" switch. Without `on_toggle` it cannot be changed.
+/// The All-day control: one icon per [`Mode`] in `modes`, side by side in a
+/// track, the chosen one raised, and its name beside them. Without
+/// `on_select` it cannot be changed.
+///
+/// Each icon sits in a container whose ID is [`mode_id`], so it can be found
+/// and pressed without its name showing.
 pub fn all_day<'a>(
-	on: bool,
+	mode: Mode,
+	modes: &[Mode],
 	size: f32,
-	on_toggle: Option<impl Fn(bool) -> Message + 'a>,
+	on_select: Option<impl Fn(Mode) -> Message + 'a>,
 ) -> Element<'a, Message> {
-	// The label is its own text, so the whole control can be found and
-	// pressed by it. The switch only shows the state.
-	let enabled = on_toggle.is_some();
-	button(
-		row![
-			super::controls::toggler(on).size(size + 5.0),
-			text("All day").size(size),
-		]
-		.spacing(8)
-		.align_y(Alignment::Center),
-	)
-	.padding(0)
-	.style(move |theme: &Theme, _| {
-		let palette = theme.extended_palette();
-		button::Style {
-			background: None,
-			text_color: if enabled {
-				palette.background.base.text
-			} else {
-				palette.secondary.base.color
+	let enabled = on_select.is_some();
+	let icon_size = (size * 1.3).round();
+	let segments = modes.iter().map(|&choice| {
+		let chosen = choice == mode;
+		let icon = svg(svg::Handle::from_memory(choice.icon().as_bytes()))
+			.width(icon_size)
+			.height(icon_size)
+			.opacity(if enabled || chosen { 1.0_f32 } else { 0.45 });
+		let segment = button(container(icon).center(Fill))
+			.padding(0)
+			.width((size * 2.15).round())
+			.height((size * 1.8).round())
+			.style(move |theme: &Theme, status| segment_style(theme, status, chosen))
+			.on_press_maybe(on_select.as_ref().map(|select| select(choice)));
+		let segment = container(segment).id(mode_id(choice));
+		iced::widget::tooltip(
+			segment,
+			container(text(choice.label()).size(12)).padding([2, 6]),
+			iced::widget::tooltip::Position::Top,
+		)
+		.gap(4)
+		.style(super::controls::surface)
+		.into()
+	});
+	let track = container(row(segments).spacing(2))
+		.padding(2)
+		.style(|theme: &Theme| container::Style {
+			background: Some(theme.extended_palette().background.weak.color.into()),
+			border: iced::Border {
+				radius: (super::controls::RADIUS_CONTROL + 2.0).into(),
+				..Default::default()
 			},
 			..Default::default()
-		}
-	})
-	.on_press_maybe(on_toggle.map(|toggle| toggle(!on)))
+		});
+	row![
+		track,
+		text(mode.label())
+			.size(size)
+			.font(Font {
+				weight: Weight::Medium,
+				..Font::DEFAULT
+			})
+			.style(move |theme: &Theme| text::Style {
+				color: Some(if enabled {
+					theme.extended_palette().background.base.text
+				} else {
+					theme.extended_palette().secondary.base.color
+				}),
+			}),
+	]
+	.spacing(8)
+	.align_y(Alignment::Center)
 	.into()
+}
+
+/// The ID of the All-day control's segment for `mode`.
+pub fn mode_id(mode: Mode) -> iced::widget::Id {
+	iced::widget::Id::new(match mode {
+		Mode::Intraday => "all-day-intraday",
+		Mode::Combined => "all-day-combined",
+		Mode::Only => "all-day-only",
+	})
+}
+
+/// A segment of the All-day track: raised on the card color when chosen,
+/// faintly shaded under the pointer otherwise.
+fn segment_style(theme: &Theme, status: button::Status, chosen: bool) -> button::Style {
+	let palette = theme.extended_palette();
+	let radius = super::controls::RADIUS_CONTROL.into();
+	if chosen {
+		return button::Style {
+			background: Some(super::controls::card_color(theme).color.into()),
+			border: iced::Border {
+				radius,
+				..Default::default()
+			},
+			shadow: super::controls::shadow(theme, 0.12, 1.0, 3.0),
+			..Default::default()
+		};
+	}
+	let shade = match status {
+		button::Status::Hovered => 0.05,
+		button::Status::Pressed => 0.09,
+		_ => 0.0,
+	};
+	button::Style {
+		background: (shade > 0.0).then(|| palette.background.base.text.scale_alpha(shade).into()),
+		border: iced::Border {
+			radius,
+			..Default::default()
+		},
+		..Default::default()
+	}
 }
 
 /// The `− 40 min +` stepper. `on_change` gets the new length in minutes,

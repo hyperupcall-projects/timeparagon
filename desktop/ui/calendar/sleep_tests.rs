@@ -152,6 +152,8 @@ fn sleep_scope_prompt_offers_one_night_matching_weekdays_and_all_days() {
 			id: event.id,
 			start: event.start,
 			end: event.end,
+			partner: None,
+			with_partner: None,
 		});
 		let metrics = Metrics::of(Size::new(360.0, 640.0));
 		let mut ui = iced_test::Simulator::with_size(

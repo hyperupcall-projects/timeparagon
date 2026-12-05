@@ -279,7 +279,8 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			let mut close_block = None;
 			if let Some(event) = state.calendar.event(&id).cloned() {
 				let is_task = event.task_ref().is_some();
-				let mut draft = calendar::EditDraft::from_event(&event);
+				let mut draft = calendar::EditDraft::from_event(&event)
+					.paired_in(&event, &state.calendar.events);
 				draft.loading = (event.details.habit || event.is_calendar_task())
 					&& event.details.recurring_event_id.is_some();
 				// Every task opens beside Plan, including tasks stored as
@@ -401,17 +402,24 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 			}
 			let ask = event.details.attendance.can_manage()
 				&& !event.details.attendance.guests.is_empty();
+			// Moved to another day, the other half of an All-day combined
+			// pair may go with it.
+			let partner = calendar::all_day::partner(&event, &state.calendar.events)
+				.filter(|partner| calendar::all_day::follow(partner, event.start, start).is_some())
+				.cloned();
 			if !state.calendar.begin_time_change(&id, start, end) {
 				return Task::none();
 			}
 			let recurring = event.is_recurring() || event.details.sleep.is_some();
-			if ask || recurring {
+			if ask || recurring || partner.is_some() {
 				state.calendar.pending_move = Some(calendar::PendingMove {
 					original: event,
 					scope: (!recurring).then_some(calendar::SaveScope::Current),
 					id,
 					start,
 					end,
+					partner,
+					with_partner: None,
 				});
 				return Task::none();
 			}
@@ -424,13 +432,27 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 				false,
 			)
 		}
+		EventMessage::EventMovePaired(with_partner) => {
+			let Some(pending) = state
+				.calendar
+				.pending_move
+				.as_mut()
+				.filter(|pending| pending.asks_pair())
+			else {
+				return Task::none();
+			};
+			pending.with_partner = Some(with_partner);
+			if pending.scope.is_none() || pending.tells_guests() {
+				return Task::none();
+			}
+			update(state, EventMessage::EventMoveConfirmed(false))
+		}
 		EventMessage::EventMoveScoped(scope) => {
 			let Some(pending) = state.calendar.pending_move.as_mut() else {
 				return Task::none();
 			};
 			pending.scope = Some(scope);
-			let attendance = &pending.original.details.attendance;
-			if attendance.can_manage() && !attendance.guests.is_empty() {
+			if pending.asks_pair() || pending.tells_guests() {
 				return Task::none();
 			}
 			update(state, EventMessage::EventMoveConfirmed(false))
@@ -440,19 +462,27 @@ pub(super) fn update(state: &mut State, message: EventMessage) -> Task<Message> 
 				.calendar
 				.pending_move
 				.as_ref()
-				.is_none_or(|p| p.scope.is_none())
+				.is_none_or(|p| p.scope.is_none() || p.asks_pair())
 			{
 				return Task::none();
 			}
 			let pending = state.calendar.pending_move.take().unwrap();
-			write_event_time(
+			let scope = pending.scope.unwrap();
+			let partner = pending.moved_partner().and_then(|(partner, start, end)| {
+				state
+					.calendar
+					.begin_time_change(&partner.id, start, end)
+					.then(|| write_event_time(state, partner, start, end, scope, notify))
+			});
+			let moved = write_event_time(
 				state,
 				pending.original,
 				pending.start,
 				pending.end,
-				pending.scope.unwrap(),
+				scope,
 				notify,
-			)
+			);
+			Task::batch([moved].into_iter().chain(partner))
 		}
 		EventMessage::EventMoveCancelled => {
 			if let Some(pending) = state.calendar.pending_move.take() {

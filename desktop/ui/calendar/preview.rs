@@ -609,9 +609,9 @@ fn proposal_row<'a>(
 			let mut detail = if when.all_day {
 				let last = (when.end - chrono::Duration::days(1)).date_naive();
 				if last > when.start.date_naive() {
-					format!("{day} – {} · All day", last.format("%a, %b %-d"))
+					format!("{day} – {} · All-day", last.format("%a, %b %-d"))
 				} else {
-					format!("{day} · All day")
+					format!("{day} · All-day")
 				}
 			} else {
 				format!(

@@ -1587,6 +1587,15 @@ pub fn save_event_scope(
 	if draft.options.notification_settings == original.details.options.notification_settings {
 		private.remove(super::event_options::NOTIFICATIONS_PROPERTY);
 	}
+	if draft.all_day_pair != original.details.all_day_pair {
+		private.insert(
+			super::all_day::PROPERTY.into(),
+			draft
+				.all_day_pair
+				.clone()
+				.map_or(serde_json::Value::Null, Into::into),
+		);
+	}
 	if draft.habit_changed {
 		let habit = draft.habit_id.clone();
 		if series_id.is_some() && scope == SaveScope::Current {
@@ -2021,6 +2030,7 @@ pub fn insert_event(
 	projects: &[u64],
 	labels: &[String],
 	all_day: bool,
+	pair: Option<&str>,
 	options: Option<&super::event_options::EventOptions>,
 	meeting: Option<&super::meeting::Form>,
 ) -> Result<Inserted, GoogleError> {
@@ -2039,6 +2049,9 @@ pub fn insert_event(
 		body["extendedProperties"]["private"]["ttLabels"] = serde_json::to_string(labels)
 			.map_err(|error| format!("Could not save the labels: {error}"))?
 			.into();
+	}
+	if let Some(pair) = pair {
+		body["extendedProperties"]["private"][super::all_day::PROPERTY] = pair.into();
 	}
 	// Display defaults belong to TimeParagon. Omitting colorId also preserves
 	// any explicit Google color when editing an existing event.
@@ -2509,6 +2522,9 @@ fn details_of(entry: &EventEntry) -> crate::calendar::Details {
 			.map(str::to_owned),
 		habit_override: entry.extended_properties["private"]
 			[crate::habits::OCCURRENCE_LINK_PROPERTY]
+			.as_str()
+			.map(str::to_owned),
+		all_day_pair: entry.extended_properties["private"][super::all_day::PROPERTY]
 			.as_str()
 			.map(str::to_owned),
 		recurring_event_id: entry.recurring_event_id.clone(),
@@ -3931,6 +3947,7 @@ mod tests {
 				&[],
 				&[],
 				false,
+				None,
 				None,
 				None,
 			)

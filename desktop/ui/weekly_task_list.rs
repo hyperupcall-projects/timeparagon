@@ -497,7 +497,7 @@ fn card<'a>(state: &'a State, event: &CalendarEvent, preview: bool) -> Element<'
 		footer = footer.push(super::source_icon::link(&source, 12.0));
 	}
 	if event.all_day {
-		footer = footer.push(text("All day").size(10));
+		footer = footer.push(text("All-day").size(10));
 	}
 	footer = footer.push(Space::new().width(Fill));
 	let labels = if task {

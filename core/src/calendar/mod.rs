@@ -1,6 +1,7 @@
 //! Google Calendar: calendars, today's events, and the bits of OAuth the UI
 //! should not have to know about.
 
+pub mod all_day;
 pub mod api;
 pub mod calendar_tasks;
 pub mod client;
@@ -188,6 +189,23 @@ impl Event {
 		self.details.task_data.is_some()
 			|| self.id.starts_with(ids::TASK)
 			|| self.calendar_id.starts_with(ids::TASK_LIST)
+	}
+
+	/// A timed task on "All-day combined", which also shows among its day's
+	/// all-day items.
+	pub fn all_day_combined(&self) -> bool {
+		!self.all_day
+			&& self
+				.details
+				.task_data
+				.as_ref()
+				.is_some_and(|data| data.metadata.all_day_combined)
+	}
+
+	/// Whether this shows among a day's all-day items: it covers whole days,
+	/// or it is a task on "All-day combined".
+	pub fn in_all_day_row(&self) -> bool {
+		self.all_day || self.all_day_combined()
 	}
 
 	/// The library habit represented by an event or a planned task.
@@ -566,6 +584,14 @@ pub struct EditDraft {
 	/// The habit picked, when `habit_changed`. `None` is no habit.
 	#[serde(default)]
 	pub habit_id: Option<String>,
+	/// The key shared with the other half of an All-day combined pair; see
+	/// [`all_day`].
+	#[serde(default)]
+	pub all_day_pair: Option<String>,
+	/// The All-day control is on "All-day combined": `all_day` is false and
+	/// the times are the timed half's.
+	#[serde(default)]
+	pub combined: bool,
 }
 
 /// A place picked for an event in its editor.
@@ -614,6 +640,7 @@ impl EditDraft {
 			|| self.start != saved.start
 			|| self.end != saved.end
 			|| self.all_day != saved.all_day
+			|| self.all_day_pair != saved.all_day_pair
 			|| self.calendar_id != saved.calendar_id
 			|| self.projects.ids != saved.projects.ids
 			|| self.labels != saved.labels
@@ -715,6 +742,8 @@ impl EditDraft {
 			place: None,
 			habit_changed: false,
 			habit_id: None,
+			all_day_pair: event.details.all_day_pair.clone(),
+			combined: false,
 		}
 	}
 
@@ -1098,6 +1127,10 @@ pub struct Details {
 	/// Set by [`operations::Overlay::apply`]; never stored.
 	#[serde(skip)]
 	pub sending: bool,
+	/// The key an All-day combined pair's two events share, from their
+	/// [`all_day::PROPERTY`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub all_day_pair: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1351,6 +1384,40 @@ pub struct PendingMove {
 	pub id: String,
 	pub start: DateTime<Local>,
 	pub end: DateTime<Local>,
+	/// The other half of the event's All-day combined pair, when the move
+	/// takes the event to another day.
+	pub partner: Option<Event>,
+	/// Whether `partner` moves too; `None` until the user has said.
+	pub with_partner: Option<bool>,
+}
+
+impl PendingMove {
+	/// Still to ask whether the pair's other half moves too.
+	pub fn asks_pair(&self) -> bool {
+		self.partner.is_some() && self.with_partner.is_none()
+	}
+
+	/// The other half and where it goes, when it moves too.
+	pub fn moved_partner(&self) -> Option<(Event, DateTime<Local>, DateTime<Local>)> {
+		if self.with_partner != Some(true) {
+			return None;
+		}
+		let partner = self.partner.as_ref()?;
+		let (start, end) = all_day::follow(partner, self.original.start, self.start)?;
+		Some((partner.clone(), start, end))
+	}
+
+	/// Whether an event this move changes has guests the user can tell.
+	pub fn tells_guests(&self) -> bool {
+		let tells = |event: &Event| {
+			let attendance = &event.details.attendance;
+			attendance.can_manage() && !attendance.guests.is_empty()
+		};
+		tells(&self.original)
+			|| self
+				.moved_partner()
+				.is_some_and(|(partner, ..)| tells(&partner))
+	}
 }
 
 impl Store {
@@ -1736,7 +1803,7 @@ impl Store {
 		// The cheap tests go first: most events are timed, and most tasks
 		// belong to another day. A range view asks this for every day.
 		self.events.iter().filter(move |event| {
-			event.all_day
+			event.in_all_day_row()
 				&& event_on_day(event, day, settings.day_start_hour())
 				&& (!event.is_task()
 					|| (event.start.date_naive() != crate::timeblocking::UNDATED
@@ -1939,7 +2006,7 @@ impl Store {
 		let Some(event) = self.event(id) else {
 			return;
 		};
-		self.edit_draft = Some(EditDraft::from_event(event));
+		self.edit_draft = Some(EditDraft::from_event(event).paired_in(event, &self.events));
 		self.open_event = None;
 		self.draft = None;
 		self.month_open = false;
@@ -1978,7 +2045,7 @@ impl Store {
 	) -> impl Iterator<Item = &'a Event> {
 		let blocks = self.blocks_on(self.day, settings);
 		self.visible_events(settings).filter(move |event| {
-			event.all_day
+			event.in_all_day_row()
 				&& (!event.is_task()
 					|| (event.start.date_naive() != crate::timeblocking::UNDATED
 						&& event.start.date_naive() == self.day)
@@ -2259,7 +2326,7 @@ pub fn event_time_label(event: &Event) -> String {
 		return clock_label(event.start);
 	}
 	if event.all_day {
-		"All day".to_owned()
+		"All-day".to_owned()
 	} else {
 		format!("{} – {}", clock_label(event.start), clock_label(event.end))
 	}
@@ -2655,6 +2722,7 @@ pub fn create_event(
 		projects,
 		&[],
 		all_day,
+		None,
 		options,
 		meeting,
 	)
@@ -2672,6 +2740,7 @@ fn submit_new_event(
 	projects: &[u64],
 	labels: &[String],
 	all_day: bool,
+	pair: Option<&str>,
 	options: Option<&event_options::EventOptions>,
 	meeting: Option<&meeting::Form>,
 ) -> Result<api::Inserted, String> {
@@ -2692,6 +2761,7 @@ fn submit_new_event(
 			projects: projects.to_vec(),
 			labels: labels.to_vec(),
 			options: options.cloned().unwrap_or_default(),
+			all_day_pair: pair.map(str::to_owned),
 			..Default::default()
 		},
 	};
@@ -2708,6 +2778,7 @@ fn submit_new_event(
 			projects: projects.to_vec(),
 			labels: labels.to_vec(),
 			all_day,
+			pair: pair.map(str::to_owned),
 			options: options.cloned(),
 			meeting: meeting.cloned(),
 		},
@@ -2771,6 +2842,7 @@ pub fn create_event_from(
 		&draft.projects.ids,
 		&draft.labels,
 		draft.all_day,
+		draft.all_day_pair.as_deref(),
 		Some(&draft.options),
 		meeting,
 	)
@@ -2862,6 +2934,7 @@ pub fn save_event_scope(
 	event.details.options = draft.options.clone();
 	event.details.projects = draft.projects.ids.clone();
 	event.details.labels = draft.labels.clone();
+	event.details.all_day_pair = draft.all_day_pair.clone();
 	if let Some(data) = &mut event.details.task_data {
 		data.metadata.color = colors::selection(&draft.color_input)?;
 		data.metadata.deadline = draft.deadline()?;
@@ -3203,6 +3276,7 @@ pub(crate) mod send {
 		projects: &[u64],
 		labels: &[String],
 		all_day: bool,
+		pair: Option<&str>,
 		options: Option<&event_options::EventOptions>,
 		meeting: Option<&meeting::Form>,
 	) -> Result<api::Inserted, GoogleError> {
@@ -3220,6 +3294,7 @@ pub(crate) mod send {
 			projects,
 			labels,
 			all_day,
+			pair,
 			options,
 			meeting,
 		)

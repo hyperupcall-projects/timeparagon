@@ -83,6 +83,9 @@ pub enum Job {
 		#[serde(default)]
 		labels: Vec<String>,
 		all_day: bool,
+		/// The key shared with the other half of an All-day combined pair.
+		#[serde(default)]
+		pair: Option<String>,
 		options: Option<event_options::EventOptions>,
 		meeting: Option<meeting::Form>,
 	},
@@ -1551,6 +1554,7 @@ fn execute(
 			projects,
 			labels,
 			all_day,
+			pair,
 			options,
 			meeting,
 		} => {
@@ -1567,6 +1571,7 @@ fn execute(
 				&projects,
 				&labels,
 				all_day,
+				pair.as_deref(),
 				options.as_ref(),
 				meeting.as_ref(),
 			);
@@ -1738,6 +1743,7 @@ fn leaves_series(task: &Event, change: &task_edit::Change) -> bool {
 				Change::Unassign
 					| Change::Day(_)
 					| Change::Time(..)
+					| Change::Timed { .. }
 					| Change::ClearSchedule
 					| Change::Backlog(_)
 					| Change::Inbox
@@ -2850,6 +2856,7 @@ mod tests {
 			projects: vec![],
 			labels: vec![],
 			all_day: true,
+			pair: None,
 			options: None,
 			meeting: None,
 		};

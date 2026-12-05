@@ -182,8 +182,8 @@ pub enum Action {
 	HideOverdue(bool),
 	/// This task's due date field changed. Empty clears it.
 	DueDate(String, String),
-	/// This task's "All day" box changed.
-	DueAllDay(String, bool),
+	/// This task's All-day control moved.
+	DueAllDay(String, crate::calendar::all_day::Mode),
 	/// This task's start time field changed.
 	DueStart(String, String),
 	/// This task's end time field changed.
@@ -567,10 +567,10 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				crate::task_editor::Action::DueDate(id, value),
 			);
 		}
-		Action::DueAllDay(id, all_day) => {
+		Action::DueAllDay(id, mode) => {
 			return crate::task_editor::update(
 				state,
-				crate::task_editor::Action::DueAllDay(id, all_day),
+				crate::task_editor::Action::DueAllDay(id, mode),
 			);
 		}
 		Action::DueStart(id, value) => {
@@ -1544,7 +1544,10 @@ mod tests {
 		let mut state = estimate_state();
 		state.task_editor_mut().date = "2026-10-29".into();
 		state.task_editor_mut().start_time = String::new();
-		let _ = update(&mut state, Action::DueAllDay("task:deep".into(), false));
+		let _ = update(
+			&mut state,
+			Action::DueAllDay("task:deep".into(), crate::calendar::all_day::Mode::Intraday),
+		);
 		assert_eq!(state.task_editor().start_time, "09:00");
 		assert_eq!(state.task_editor().end_time, "09:30");
 		assert!(state.task_operations.busy.contains_task("task:deep"));

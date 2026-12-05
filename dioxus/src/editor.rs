@@ -9,6 +9,7 @@
 //! somewhere to land. Closing during one waits for it to finish.
 
 use dioxus::prelude::*;
+use timeparagon_core::calendar::all_day::Mode;
 use timeparagon_core::calendar::event_options::{
 	Action as OptionAction, Availability, EventOptions, Method, Unit, Visibility,
 };
@@ -686,12 +687,25 @@ fn TaskEditor(
 						TimeSpan {
 							all_day: dated.then(|| rsx! {
 								AllDay {
-									on: current.all_day,
+									mode: if current.all_day {
+										Mode::Only
+									} else if current.all_day_combined() {
+										Mode::Combined
+									} else {
+										Mode::Intraday
+									},
 									disabled: is_busy,
-									on_toggle: move |all_day: bool| {
+									on_select: move |mode: Mode| {
 										let estimate = tb::metadata(&task.peek()).minutes;
+										let was = task.peek().all_day_combined();
 										let fields = fields.peek();
-										submit(if all_day { fields.day_change() } else { fields.time_change(estimate) });
+										submit(if mode == Mode::Only {
+											fields.day_change()
+										} else {
+											fields
+												.time_change(estimate)
+												.map(|change| change.with_all_day_combined(mode == Mode::Combined, was))
+										});
 									},
 								}
 							}),
@@ -1049,8 +1063,9 @@ fn EventEditor(
 	let mut original = use_signal(move || initial);
 	let recurring = event.details.recurring_event_id.is_some();
 	let seed = event.clone();
+	let pair_events = context.events.clone();
 	let mut draft = use_signal(move || {
-		let mut draft = EditDraft::from_event(&seed);
+		let mut draft = EditDraft::from_event(&seed).paired_in(&seed, &pair_events);
 		// A series' occurrence does not carry its repeat rule; that comes from
 		// the master, which is loaded below.
 		draft.loading = recurring;
@@ -1069,9 +1084,11 @@ fn EventEditor(
 	let mut completing = use_signal(|| false);
 
 	let load_settings = context.settings.clone();
+	let load_events = context.events.clone();
 	let _load = use_resource(move || {
 		let _ = attempt();
 		let settings = load_settings.clone();
+		let events = load_events.clone();
 		let event = original.peek().clone();
 		async move {
 			if !recurring {
@@ -1090,6 +1107,7 @@ fn EventEditor(
 					if occurrence.linked_habit_id().is_some() {
 						loaded.title.clone_from(&occurrence.title);
 					}
+					let loaded = loaded.paired_in(&occurrence, &events);
 					original.set(occurrence);
 					draft.set(loaded);
 					error.set(None);
@@ -1118,6 +1136,12 @@ fn EventEditor(
 		delete_menu.set(false);
 		let mut current = draft();
 		current.meeting.add_typed_address();
+		// Kept in the editor, so saving again finds the same pair.
+		if let Err(message) = current.ensure_pair_key() {
+			error.set(Some(message));
+			return;
+		}
+		draft.write().all_day_pair.clone_from(&current.all_day_pair);
 		let mut source = original();
 		crate::habits::name_events(std::slice::from_mut(&mut source));
 		if source.linked_habit_id().is_some() {
@@ -1552,9 +1576,9 @@ fn EventEditor(
 					// event can be switched to whole days.
 					all_day: (!habit && !block).then(|| rsx! {
 						AllDay {
-							on: values.all_day,
+							mode: values.all_day_mode(),
 							disabled: is_busy || assigned,
-							on_toggle: move |all_day| draft.write().set_all_day(all_day),
+							on_select: move |mode| draft.write().set_all_day_mode(mode),
 						}
 					}),
 					start_label: "Start",
@@ -3893,18 +3917,39 @@ mod tests {
 
 	#[test]
 	fn a_tasks_due_date_uses_the_same_rail_as_an_event() {
-		// A task due on a day has its day and the all-day switch, no times.
+		// A task due on a day has its day and the All-day control, no times.
 		let html = render(task());
 		assert_offers(
 			&html,
 			&[
-				"role=\"switch\" aria-checked=\"true\"",
+				"aria-checked=\"true\" aria-label=\"All-day only\"",
+				"aria-label=\"All-day combined\"",
 				"aria-label=\"Due date\"",
 			],
 		);
 		for gone in ["aria-label=\"Start time\"", ">End<", "Save time"] {
 			assert!(!html.contains(gone), "{gone}");
 		}
+
+		// One on "All-day combined" is timed, with the middle chosen.
+		let mut combined = task();
+		combined.all_day = false;
+		combined.end = combined.start + Duration::minutes(45);
+		combined
+			.details
+			.task_data
+			.as_mut()
+			.unwrap()
+			.metadata
+			.all_day_combined = true;
+		let html = render(combined);
+		assert_offers(
+			&html,
+			&[
+				"aria-checked=\"true\" aria-label=\"All-day combined\"",
+				"aria-label=\"Start time\"",
+			],
+		);
 
 		// A timed one with an estimate lasts as long as its estimate.
 		let mut timed = task();
@@ -3937,7 +3982,7 @@ mod tests {
 		undated.end = undated.start + Duration::days(1);
 		let html = render(undated);
 		assert_offers(&html, &[">Choose date<"]);
-		assert!(!html.contains(">All day<"));
+		assert!(!html.contains("class=\"all-day\""));
 	}
 
 	#[test]
@@ -3983,7 +4028,7 @@ mod tests {
 			.unwrap();
 		let fields: Vec<_> = [
 			"section-icon",
-			">All day<",
+			">Intraday<",
 			"span-rail span-start span-joined",
 			">Start<",
 			">Oct 26<",
@@ -4188,8 +4233,8 @@ mod tests {
 		assert_offers(
 			&html,
 			&[
-				"role=\"switch\" aria-checked=\"true\"",
-				">All day<",
+				"aria-checked=\"true\" aria-label=\"All-day only\"",
+				">All-day only<",
 				"aria-label=\"Start date\"",
 				// The last day covered, not Google's exclusive end.
 				"aria-label=\"End date\" value=\"2026-10-27\"",
@@ -4306,7 +4351,7 @@ mod tests {
 		};
 		assert_eq!(scheduling(&html), scheduling(&event_html));
 		// A habit is always timed.
-		assert!(!html.contains(">All day<"));
+		assert!(!html.contains("class=\"all-day\""));
 	}
 
 	#[test]
@@ -4353,7 +4398,7 @@ mod tests {
 			],
 		);
 		// A time block is always timed.
-		assert!(!html.contains(">All day<"));
+		assert!(!html.contains("class=\"all-day\""));
 	}
 
 	#[test]

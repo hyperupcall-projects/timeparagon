@@ -394,7 +394,7 @@ pub(crate) fn write_entry(
 			event.calendar_id = calendar;
 		}
 		DraftKind::Event => {
-			let saved = calendar::create_event_from(
+			let saved = calendar::all_day::create(
 				&draft.calendar_id,
 				&draft,
 				&description,

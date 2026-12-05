@@ -3,6 +3,7 @@
 
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use dioxus::prelude::*;
+use timeparagon_core::calendar::all_day::Mode;
 use timeparagon_core::calendar::time_format::TimeFormat;
 use timeparagon_core::calendar::{self, Calendar, Details, Event, sleep};
 use timeparagon_core::config::{CalendarSettings, ProjectsSettings};
@@ -173,6 +174,7 @@ pub fn CreateSheet(
 	let mut date = use_signal(|| range.map_or(day, |range| range.start.date()).to_string());
 	let mut end_date = use_signal(|| range.map_or(day, |range| range.end.date()).to_string());
 	let mut all_day = use_signal(|| false);
+	let mut combined = use_signal(|| false);
 	let mut start = use_signal(move || start);
 	let mut end = use_signal(move || end);
 	let event_default = default_calendar
@@ -205,6 +207,7 @@ pub fn CreateSheet(
 		start,
 		end,
 		all_day,
+		combined,
 		color_input,
 	};
 	let mut review = Review {
@@ -309,6 +312,7 @@ pub fn CreateSheet(
 			start: start(),
 			end: end(),
 			all_day: chosen_all_day,
+			combined: kind() == Kind::Event && combined(),
 		};
 		let target = calendar_id();
 		let chosen = kind();
@@ -457,7 +461,20 @@ pub fn CreateSheet(
 							TimeSpan {
 								// Time blocks and nights are always timed.
 								all_day: (kind() == Kind::Event).then(|| rsx! {
-									AllDay { on: all_day(), disabled: busy(), on_toggle: move |on: bool| all_day.set(on) }
+									AllDay {
+										mode: if combined() {
+											Mode::Combined
+										} else if all_day() {
+											Mode::Only
+										} else {
+											Mode::Intraday
+										},
+										disabled: busy(),
+										on_select: move |mode: Mode| {
+											all_day.set(mode == Mode::Only);
+											combined.set(mode == Mode::Combined);
+										},
+									}
 								}),
 								start_label,
 								start: rsx! {
@@ -597,6 +614,7 @@ struct EventForm {
 	start: Signal<String>,
 	end: Signal<String>,
 	all_day: Signal<bool>,
+	combined: Signal<bool>,
 	color_input: Signal<String>,
 }
 impl EventForm {
@@ -609,6 +627,7 @@ impl EventForm {
 			start: (self.start)(),
 			end: (self.end)(),
 			all_day: (self.all_day)(),
+			combined: (self.combined)(),
 			color_input: (self.color_input)(),
 		}
 	}
@@ -620,6 +639,7 @@ impl EventForm {
 		self.start.set(value.start);
 		self.end.set(value.end);
 		self.all_day.set(value.all_day);
+		self.combined.set(value.combined);
 		self.color_input.set(value.color_input);
 	}
 }
@@ -732,6 +752,7 @@ fn found_draft(
 			.map(|v| v.format("%H:%M").to_string())
 			.unwrap_or_default(),
 		all_day: start.is_none(),
+		combined: false,
 		color_input: String::new(),
 	};
 	if let Some(start) = start
@@ -796,13 +817,21 @@ fn TaskDetails(
 				TimeSpan {
 					all_day: dated.then(|| rsx! {
 						AllDay {
-							on: !timed,
+							mode: if !timed {
+								Mode::Only
+							} else if metadata.all_day_combined {
+								Mode::Combined
+							} else {
+								Mode::Intraday
+							},
 							disabled,
-							on_toggle: move |all_day: bool| {
+							on_select: move |mode: Mode| {
 								let mut draft = draft.write();
-								if all_day {
+								// One task, shown at its time and among the all-day items.
+								draft.metadata.all_day_combined = mode == Mode::Combined;
+								if mode == Mode::Only {
 									draft.due_time.clear();
-								} else {
+								} else if draft.due_time.trim().is_empty() {
 									let due = NaiveDate::parse_from_str(&draft.due, "%Y-%m-%d").unwrap_or(today);
 									draft.due_time = default_times(due, today, timeparagon_core::clock::now().hour()).0;
 								}
@@ -1051,6 +1080,7 @@ mod media_tests {
 			let start = use_signal(String::new);
 			let end = use_signal(String::new);
 			let all_day = use_signal(|| false);
+			let combined = use_signal(|| false);
 			let color_input = use_signal(String::new);
 			let form = EventForm {
 				title,
@@ -1060,6 +1090,7 @@ mod media_tests {
 				start,
 				end,
 				all_day,
+				combined,
 				color_input,
 			};
 			let proposals = use_signal(|| {

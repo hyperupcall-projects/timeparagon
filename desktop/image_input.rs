@@ -355,7 +355,7 @@ pub fn review(state: &State) -> Element<'_, Message> {
 						"{} · {} {}",
 						d.title,
 						d.date_text,
-						if d.all_day { "All day" } else { &d.start_text }
+						if d.all_day { "All-day" } else { &d.start_text }
 					))
 					.size(12)
 				)

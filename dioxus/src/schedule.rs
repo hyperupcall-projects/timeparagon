@@ -334,7 +334,7 @@ fn schedule_grid(
 	rsx! {
 		div { class: "planner-schedule", "data-days": "{count}",
 			div { class: "planner-column-heads", style: "grid-template-columns:var(--gutter) repeat({count}, minmax(0, 1fr));",
-				span { class: "hint planner-all-label", "All day" }
+				span { class: "hint planner-all-label", "All-day" }
 				for model in &models {
 					div { class: "planner-column-head",
 						span { class: "planner-day-title", "{model.day.format(\"%a %-d\")}" }

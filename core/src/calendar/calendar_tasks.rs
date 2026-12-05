@@ -88,7 +88,22 @@ pub fn apply(
 	if !follower {
 		reset_repeat_source(&mut data.metadata, change);
 	}
+	// A timed change that sets "All-day combined" is otherwise a time change.
+	let time;
+	let change = match change {
+		Change::Timed {
+			start,
+			end,
+			all_day_combined,
+		} => {
+			data.metadata.all_day_combined = *all_day_combined;
+			time = Change::Time(*start, *end);
+			&time
+		}
+		change => change,
+	};
 	match change {
+		Change::Timed { .. } => {}
 		Change::Color(v) => {
 			data.metadata.color = Some(v.clone().unwrap_or_default());
 			task.details.color_id = data.metadata.color.clone();
@@ -171,6 +186,7 @@ pub fn apply(
 			task.end = task.start + Duration::days(1);
 			task.all_day = true;
 			data.metadata.block = None;
+			data.metadata.all_day_combined = false;
 			if let Change::Backlog(Some(section)) = change {
 				data.metadata.backlog_section = *section;
 			}
@@ -537,6 +553,55 @@ mod tests {
 			saved.id
 		);
 	}
+	#[test]
+	fn a_task_on_all_day_combined_stays_timed_and_shows_all_day_too() {
+		let day = chrono::NaiveDate::from_ymd_opt(2030, 11, 4).unwrap();
+		let start = super::super::at_clock(day, 9, 0);
+		let end = start + Duration::minutes(45);
+		let combined = apply(
+			task(),
+			&settings(),
+			&Change::Timed {
+				start,
+				end,
+				all_day_combined: true,
+			},
+			0,
+		)
+		.unwrap();
+		assert!(!combined.all_day);
+		assert_eq!((combined.start, combined.end), (start, end));
+		assert!(combined.all_day_combined() && combined.in_all_day_row());
+
+		// A drag to another time keeps it combined.
+		let later = start + Duration::hours(2);
+		let dragged = apply(
+			combined.clone(),
+			&settings(),
+			&Change::Time(later, later + Duration::minutes(45)),
+			0,
+		)
+		.unwrap();
+		assert!(dragged.all_day_combined());
+
+		// Intraday turns it off; All-day only leaves nothing to combine.
+		let intraday = apply(
+			combined.clone(),
+			&settings(),
+			&Change::Timed {
+				start,
+				end,
+				all_day_combined: false,
+			},
+			0,
+		)
+		.unwrap();
+		assert!(!intraday.all_day_combined() && !intraday.in_all_day_row());
+		let only = apply(combined, &settings(), &Change::Day(day), 0).unwrap();
+		assert!(only.all_day && !only.all_day_combined());
+		assert!(!crate::timeblocking::metadata(&only).all_day_combined);
+	}
+
 	// Joining a block's series (or leaving a repeat behind) changes the task
 	// on other days, which the sync asked for when saving may not show yet.
 	#[test]

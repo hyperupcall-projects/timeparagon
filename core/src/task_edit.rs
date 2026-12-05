@@ -117,6 +117,14 @@ pub enum Change {
 	Block(String, DateTime<Local>, DateTime<Local>),
 	Reorder(Option<String>, i64, NaiveDate),
 	Time(DateTime<Local>, DateTime<Local>),
+	/// [`Change::Time`], also saying whether the task shows among the day's
+	/// all-day items too: the All-day control's "All-day combined". A plain
+	/// `Time`, such as a drag, leaves that as it was.
+	Timed {
+		start: DateTime<Local>,
+		end: DateTime<Local>,
+		all_day_combined: bool,
+	},
 	/// Automatic layout changes times without changing membership or estimate.
 	Reflow(DateTime<Local>, DateTime<Local>),
 	/// Repeat with a recurring time block, from its occurrence starting at
@@ -129,6 +137,20 @@ pub enum Change {
 }
 
 impl Change {
+	/// A due-time change from the All-day control: when the task is to be
+	/// "All-day combined", or `was` it, [`Change::Timed`] saying which.
+	/// Otherwise the change as it is.
+	pub fn with_all_day_combined(self, combined: bool, was: bool) -> Self {
+		match self {
+			Self::Time(start, end) if combined || was => Self::Timed {
+				start,
+				end,
+				all_day_combined: combined,
+			},
+			change => change,
+		}
+	}
+
 	/// Joining the series of `block`, when it is a recurring time block.
 	pub fn join_block_series(block: &Event) -> Option<Self> {
 		Some(Self::JoinBlockSeries {
@@ -151,7 +173,8 @@ pub(crate) fn reset_repeat_source(metadata: &mut crate::timeblocking::Metadata, 
 		| Change::Backlog(_)
 		| Change::Inbox
 		| Change::Triaged
-		| Change::Time(_, _) => true,
+		| Change::Time(_, _)
+		| Change::Timed { .. } => true,
 		_ => false,
 	};
 	if moved {

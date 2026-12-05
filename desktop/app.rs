@@ -882,6 +882,9 @@ pub enum EventMessage {
 	EventMoveConfirmed(bool),
 	/// Choose which occurrences receive the dragged time change.
 	EventMoveScoped(calendar::SaveScope),
+	/// Whether the other half of the dragged event's All-day combined pair
+	/// moves to the new day too.
+	EventMovePaired(bool),
 	/// Put the dragged meeting back.
 	EventMoveCancelled,
 	EventDeleteRequested(String),
@@ -953,8 +956,9 @@ pub enum EventEditMessage {
 	EventEditEndChanged(String),
 	/// The edited event's length was stepped, in minutes; the end follows.
 	EventEditLengthChanged(i64),
-	/// The edited event was switched between all-day and timed.
-	EventEditAllDayToggled(bool),
+	/// The edited event's All-day control was moved: Intraday, All-day
+	/// combined or All-day only.
+	EventEditAllDayMode(calendar::all_day::Mode),
 	/// A change was made in the edited event's shared repeat controls.
 	EventEditRecurrence(crate::recurrence::Action),
 	/// Show the edited event's repeat preview from this month, or close it.

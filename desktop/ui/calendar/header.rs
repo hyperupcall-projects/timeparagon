@@ -381,6 +381,8 @@ pub(super) fn all_day_row_as<'a>(
 			|| !event.is_task()
 			|| task_needs_slot(state, event, day)
 			|| crate::timeblocking::overdue(event)
+			// A task on "All-day combined" shows here as well as at its time.
+			|| event.all_day_combined()
 	});
 	events.retain(|event| {
 		state

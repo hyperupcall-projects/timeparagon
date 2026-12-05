@@ -27,7 +27,7 @@ pub fn time_label(event: &Event, format: TimeFormat) -> String {
 	if super::deadline::is_marker(event) && !event.all_day {
 		time_format::clock(event.start, format)
 	} else if event.all_day {
-		"All day".into()
+		"All-day".into()
 	} else {
 		time_format::range(event.start, event.end, format)
 	}
@@ -92,6 +92,6 @@ mod tests {
 		event.all_day = true;
 		assert!(occurs_on(&event, first));
 		assert!(!occurs_on(&event, second));
-		assert_eq!(time_label(&event, TimeFormat::TwelveHour), "All day");
+		assert_eq!(time_label(&event, TimeFormat::TwelveHour), "All-day");
 	}
 }

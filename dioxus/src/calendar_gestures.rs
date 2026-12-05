@@ -115,7 +115,7 @@ pub fn can_drag(event: &Event) -> bool {
 	!event.all_day && !event.details.sending && !calendar::deadline::is_marker(event)
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Deserialize)]
 struct Move {
 	id: String,
 	calendar: String,
@@ -161,6 +161,9 @@ pub fn Gestures(
 	let mut latest = use_signal(move || seed);
 	use_effect(use_reactive!(|context| latest.set(context)));
 	let mut error = use_signal(|| None::<String>);
+	// A drag of half an All-day combined pair to another day, waiting to
+	// hear whether the other half goes too.
+	let mut pair_prompt = use_signal(|| None::<PairMove>);
 	let placement = try_use_context::<crate::alarms::Placement>();
 	let draft = try_use_context::<DraftRange>();
 	// Confirming, cancelling or changing day takes the range off the grid.
@@ -235,6 +238,16 @@ pub fn Gestures(
 					event.id == change.id && event.calendar_id == change.calendar && can_drag(event)
 				})
 				.cloned();
+			if let Some(event) = &event
+				&& let Some(partner) = pair_partner(event, &change, &context)
+			{
+				pair_prompt.set(Some(PairMove {
+					event: event.clone(),
+					change,
+					partner,
+				}));
+				continue;
+			}
 			let result = if let Some(event) = event {
 				error.set(None);
 				worker(move || save_move(event, change, &context)).await
@@ -251,7 +264,63 @@ pub fn Gestures(
 	use_drop(|| {
 		let _ = document::eval("window.__calendarGesture?.abort();");
 	});
+	// `None` puts the dragged event back.
+	let mut answer = move |with_partner: Option<bool>| {
+		let Some(pending) = pair_prompt.take() else {
+			return;
+		};
+		let Some(with_partner) = with_partner else {
+			let _ = document::eval("window.__calendarGesture?.saved();");
+			return;
+		};
+		let context = latest.peek().clone();
+		error.set(None);
+		spawn(async move {
+			let result = worker(move || {
+				let PairMove {
+					event,
+					change,
+					partner,
+				} = pending;
+				let from = event.start;
+				let to = from + chrono::Duration::minutes(change.start_delta);
+				save_move(event, change, &context)?;
+				if with_partner
+					&& let Some((start, end)) = calendar::all_day::follow(&partner, from, to)
+				{
+					let mut draft = calendar::EditDraft::from_event(&partner);
+					draft.start = start;
+					draft.end = end;
+					day::save_event(&partner, &draft, calendar::SaveScope::Current, &context)?;
+				}
+				Ok(())
+			})
+			.await;
+			match result {
+				Ok(()) => on_saved.call(()),
+				Err(message) => error.set(Some(message)),
+			}
+			let _ = document::eval("window.__calendarGesture?.saved();");
+		});
+	};
 	rsx! {
+		if let Some(pending) = pair_prompt() {
+			div { class: "modal-backdrop", onclick: move |_| answer(None),
+				div {
+					class: "modal pair-move",
+					role: "dialog",
+					aria_label: "Move both",
+					onclick: move |event| event.stop_propagation(),
+					h2 { class: "modal-title",
+						if pending.event.all_day { "Move its timed event too?" } else { "Move its all-day event too?" }
+					}
+					p { class: "hint", "{pending.event.title} is All-day combined. Its other half can move to the new day with it." }
+					button { class: "btn primary editor-wide", onclick: move |_| answer(Some(true)), "Move both" }
+					button { class: "btn editor-wide", onclick: move |_| answer(Some(false)), "Only this one" }
+					button { class: "btn editor-wide", onclick: move |_| answer(None), "Cancel" }
+				}
+			}
+		}
 		if let Some(message) = error() {
 			div { class: "calendar-gesture-error", role: "alert",
 				span { "{message}" }
@@ -259,6 +328,26 @@ pub fn Gestures(
 			}
 		}
 	}
+}
+
+#[derive(Clone, PartialEq)]
+struct PairMove {
+	event: Event,
+	change: Move,
+	partner: Event,
+}
+
+/// The other half of `event`'s All-day combined pair, when `change` takes
+/// `event` to another day.
+fn pair_partner(event: &Event, change: &Move, context: &day::EditContext) -> Option<Event> {
+	if change.start_delta.abs_diff(0) > 7 * 1440 || event.is_task() || event.details.sleep.is_some()
+	{
+		return None;
+	}
+	let to = event.start + chrono::Duration::minutes(change.start_delta);
+	calendar::all_day::partner(event, &context.events)
+		.filter(|partner| calendar::all_day::follow(partner, event.start, to).is_some())
+		.cloned()
 }
 
 fn save_move(event: Event, change: Move, context: &day::EditContext) -> Result<(), String> {
@@ -304,6 +393,53 @@ fn save_move(event: Event, change: Move, context: &day::EditContext) -> Result<(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn only_a_drag_to_another_day_asks_about_the_other_half() {
+		let day = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+		let mut timed = Event {
+			id: "t".into(),
+			calendar_id: "cal".into(),
+			title: "Offsite".into(),
+			start: calendar::at_clock(day, 9, 0),
+			end: calendar::at_clock(day, 10, 0),
+			all_day: false,
+			color: calendar::colors::DEFAULT_EVENT,
+			completed: false,
+			details: calendar::Details {
+				all_day_pair: Some("k".into()),
+				..Default::default()
+			},
+		};
+		let mut whole = timed.clone();
+		whole.id = "w".into();
+		whole.all_day = true;
+		whole.start = calendar::at_clock(day, 0, 0);
+		whole.end = calendar::at_clock(day.succ_opt().unwrap(), 0, 0);
+		let context = day::EditContext {
+			settings: Default::default(),
+			projects: Default::default(),
+			places: Default::default(),
+			calendars: Vec::new(),
+			events: vec![timed.clone(), whole],
+			time_format: TimeFormat::TwelveHour,
+		};
+		let change = |minutes| Move {
+			id: "t".into(),
+			calendar: "cal".into(),
+			start_delta: minutes,
+			end_delta: minutes,
+			before_start: timed.start.timestamp(),
+			before_end: timed.end.timestamp(),
+		};
+		assert!(pair_partner(&timed, &change(60), &context).is_none());
+		assert_eq!(
+			pair_partner(&timed, &change(1440), &context).map(|e| e.id),
+			Some("w".into())
+		);
+		timed.details.all_day_pair = None;
+		assert!(pair_partner(&timed, &change(1440), &context).is_none());
+	}
 
 	fn at(day: NaiveDate, hour: u32, minute: u32) -> NaiveDateTime {
 		day.and_hms_opt(hour, minute, 0).unwrap()

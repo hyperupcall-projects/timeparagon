@@ -101,7 +101,7 @@ pub fn event(event: &super::Event, time_format: TimeFormat) -> String {
 		return clock(event.start, time_format);
 	}
 	if event.all_day {
-		"All day".into()
+		"All-day".into()
 	} else {
 		range(event.start, event.end, time_format)
 	}

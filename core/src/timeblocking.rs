@@ -54,6 +54,10 @@ pub struct Metadata {
 	/// Where the task happens, by `config::Place::id`.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub location: Option<u64>,
+	/// "All-day combined": a timed task that also shows among the day's
+	/// all-day items. It stays one task, so it is done once.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub all_day_combined: bool,
 }
 
 /// Ordered planning horizons for parked tasks. These do not change due dates.

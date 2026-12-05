@@ -659,13 +659,23 @@ fn due_fields<'a>(state: &'a State, task: &'a Event, metrics: &Metrics) -> Eleme
 	let time_format = state.config.appearance.time_format;
 	let size = metrics.label();
 	let dated = !schedule.date.trim().is_empty();
+	// "All-day combined" keeps the task one task, shown both at its time
+	// and among the day's all-day items.
 	let all_day = dated.then(|| {
+		use crate::calendar::all_day::Mode;
 		let id = task.id.clone();
 		super::time_span::all_day(
-			task.all_day,
+			if task.all_day {
+				Mode::Only
+			} else if task.all_day_combined() {
+				Mode::Combined
+			} else {
+				Mode::Intraday
+			},
+			&Mode::ALL,
 			size,
-			(!busy).then_some(move |value| {
-				msg(crate::task_editor::Action::DueAllDay(id.clone(), value))
+			(!busy).then_some(move |mode| {
+				msg(crate::task_editor::Action::DueAllDay(id.clone(), mode))
 			}),
 		)
 	});
@@ -2532,10 +2542,16 @@ mod tests {
 		for label in ["30 min"] {
 			assert!(ui.find(label).is_ok(), "{label}");
 		}
-		ui.click("All day").unwrap();
+		use crate::calendar::all_day::Mode;
+		assert!(ui.find("Intraday").is_ok());
+		for mode in Mode::ALL {
+			assert!(ui.find(super::super::time_span::mode_id(mode)).is_ok());
+		}
+		ui.click(super::super::time_span::mode_id(Mode::Only))
+			.unwrap();
 		assert!(ui.into_messages().any(|m| matches!(
 			m,
-			Message::TaskEditor(crate::task_editor::Action::DueAllDay(id, true)) if id == "task:deep"
+			Message::TaskEditor(crate::task_editor::Action::DueAllDay(id, Mode::Only)) if id == "task:deep"
 		)));
 
 		// A task for the whole day has no clock times to set.
@@ -2561,7 +2577,7 @@ mod tests {
 			Size::new(450.0, 900.0),
 			due_fields(&state, task, &metrics),
 		);
-		assert!(ui.find("All day").is_err());
+		assert!(ui.find("Intraday").is_err());
 		assert!(ui.find("Choose date").is_ok());
 	}
 

@@ -862,6 +862,87 @@ fn a_habit_uses_the_shared_end_clock_and_duration_controls() {
 }
 
 #[test]
+fn the_all_day_control_offers_intraday_combined_and_only() {
+	use calendar::all_day::Mode;
+	let mut state = State::blank();
+	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
+	state.calendar.open_event = Some("standup".into());
+	state.calendar.begin_edit("standup");
+	state.calendar.open_event = Some("standup".into());
+	let metrics = Metrics::of(Size::new(360.0, 1000.0));
+	fn render<'a>(state: &'a State, metrics: &Metrics) -> iced_test::Simulator<'a, Message> {
+		iced_test::Simulator::with_size(
+			Default::default(),
+			metrics.size,
+			details_pane(state, metrics),
+		)
+	}
+	let mut ui = render(&state, &metrics);
+	assert!(ui.find("Intraday").is_ok());
+	for mode in Mode::ALL {
+		assert!(ui.find(crate::ui::time_span::mode_id(mode)).is_ok());
+	}
+	ui.click(crate::ui::time_span::mode_id(Mode::Combined))
+		.unwrap();
+	let message = ui
+		.into_messages()
+		.find(|message| {
+			matches!(
+				message,
+				Message::EventEdit(EventEditMessage::EventEditAllDayMode(Mode::Combined))
+			)
+		})
+		.expect("pressing the middle picks All-day combined");
+	let _ = crate::app::update(&mut state, message);
+
+	// Combined keeps the timed event's times.
+	let draft = state.calendar.edit_draft.as_ref().unwrap();
+	assert_eq!(draft.all_day_mode(), Mode::Combined);
+	assert!(!draft.all_day);
+	let mut ui = render(&state, &metrics);
+	assert!(ui.find("All-day combined").is_ok());
+	assert!(ui.find("30 min").is_ok());
+	drop(ui);
+
+	// All-day only has no clock times.
+	let _ = crate::app::update(
+		&mut state,
+		Message::EventEdit(EventEditMessage::EventEditAllDayMode(Mode::Only)),
+	);
+	let mut ui = render(&state, &metrics);
+	assert!(ui.find("All-day only").is_ok());
+	assert!(ui.find("30 min").is_err());
+}
+
+#[test]
+fn either_half_of_a_combined_pair_opens_as_the_pair() {
+	use calendar::all_day::Mode;
+	let mut snapshot = calendar::sample_snapshot();
+	let timed = snapshot
+		.events
+		.iter_mut()
+		.find(|e| e.id == "standup")
+		.unwrap();
+	timed.details.all_day_pair = Some("pair".into());
+	let mut whole = timed.clone();
+	whole.id = "standup-day".into();
+	whole.all_day = true;
+	whole.start = calendar::at_clock(timed.start.date_naive(), 0, 0);
+	whole.end = whole.start + chrono::Duration::days(1);
+	let (start, end) = (timed.start, timed.end);
+	snapshot.events.push(whole);
+	let mut state = State::blank();
+	state.calendar = calendar::Store::with_snapshot(snapshot);
+	for id in ["standup", "standup-day"] {
+		state.calendar.begin_edit(id);
+		let draft = state.calendar.edit_draft.as_ref().unwrap();
+		assert_eq!(draft.id, id);
+		assert_eq!(draft.all_day_mode(), Mode::Combined, "{id}");
+		assert_eq!((draft.start, draft.end), (start, end), "{id}");
+	}
+}
+
+#[test]
 fn an_open_event_is_edited_in_the_pane_without_an_edit_popup() {
 	let mut state = State::blank();
 	state.calendar = calendar::Store::with_snapshot(calendar::sample_snapshot());
@@ -4118,6 +4199,8 @@ fn recurring_time_change_prompt_offers_each_scope_at_narrow_and_wide_widths() {
 				end: original.end,
 				original,
 				scope: None,
+				partner: None,
+				with_partner: None,
 			});
 			let metrics = Metrics::of(size);
 			let mut ui = Simulator::with_size(
@@ -4475,4 +4558,79 @@ fn the_draft_block_renders_opaque_above_other_blocks_with_a_gray_border() {
 			"expected gray draft border at ({bx}, {by}) in {theme:?}, got rgb({r}, {g}, {b})"
 		);
 	}
+}
+
+#[test]
+fn dragging_half_of_a_combined_pair_to_another_day_asks_to_move_both() {
+	let mut snapshot = calendar::sample_snapshot();
+	let timed = snapshot
+		.events
+		.iter_mut()
+		.find(|e| e.id == "standup")
+		.unwrap();
+	timed.details.all_day_pair = Some("pair".into());
+	let mut whole = timed.clone();
+	whole.id = "standup-day".into();
+	whole.all_day = true;
+	whole.start = calendar::at_clock(timed.start.date_naive(), 0, 0);
+	whole.end = whole.start + chrono::Duration::days(1);
+	let (timed, whole) = (timed.clone(), whole.clone());
+	snapshot.events.push(whole.clone());
+	let drag = |state: &mut State, hours: i64| {
+		let _ = crate::app::update(
+			state,
+			Message::Event(EventMessage::EventTimeChanged {
+				id: "standup".into(),
+				start: timed.start + chrono::Duration::hours(hours),
+				end: timed.end + chrono::Duration::hours(hours),
+			}),
+		);
+	};
+
+	// Later the same day: the all-day half stays, and nothing is asked.
+	let mut state = State::blank();
+	state.calendar = calendar::Store::with_snapshot(snapshot.clone());
+	drag(&mut state, 1);
+	assert!(state.calendar.pending_move.is_none());
+	assert_eq!(
+		state.calendar.event("standup-day").unwrap().start,
+		whole.start
+	);
+
+	// The next day: asked first, then both move.
+	let mut state = State::blank();
+	state.calendar = calendar::Store::with_snapshot(snapshot.clone());
+	drag(&mut state, 24);
+	assert!(state.calendar.pending_move.as_ref().unwrap().asks_pair());
+	let metrics = Metrics::of(Size::new(360.0, 640.0));
+	let mut ui = iced_test::Simulator::with_size(
+		Default::default(),
+		metrics.size,
+		move_confirmation(&state, &metrics),
+	);
+	assert!(ui.find("Move its all-day event too?").is_ok());
+	ui.click("Move both").unwrap();
+	let message = ui
+		.into_messages()
+		.find(|m| matches!(m, Message::Event(EventMessage::EventMovePaired(true))))
+		.unwrap();
+	let _ = crate::app::update(&mut state, message);
+	assert!(state.calendar.pending_move.is_none());
+	let moved = state.calendar.event("standup-day").unwrap();
+	assert_eq!(moved.start, whole.start + chrono::Duration::days(1));
+	assert_eq!(moved.end, whole.end + chrono::Duration::days(1));
+
+	// Only this one: the all-day half stays where it was.
+	let mut state = State::blank();
+	state.calendar = calendar::Store::with_snapshot(snapshot);
+	drag(&mut state, 24);
+	let _ = crate::app::update(
+		&mut state,
+		Message::Event(EventMessage::EventMovePaired(false)),
+	);
+	assert!(state.calendar.pending_move.is_none());
+	assert_eq!(
+		state.calendar.event("standup-day").unwrap().start,
+		whole.start
+	);
 }

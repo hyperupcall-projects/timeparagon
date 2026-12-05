@@ -1340,7 +1340,7 @@ fn board_layout_renders_at_reference_size_and_in_dark_mode() -> Result<(), Error
 		assert!(day.height > date.height && date.y > day.y && card.y > date.y);
 		assert!(ui.find("Mockups").is_ok());
 		assert!(ui.find("4:00").is_ok());
-		assert!(ui.find("All day").is_err());
+		assert!(ui.find("All-day").is_err());
 		if let Ok(directory) = std::env::var("TIMEPARAGON_BOARD_PREVIEW") {
 			ui.snapshot(&theme)?.matches_image(
 				std::path::Path::new(&directory).join(format!("week-board-{name}")),

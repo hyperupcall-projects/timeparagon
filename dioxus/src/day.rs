@@ -249,6 +249,9 @@ pub struct NewEvent {
 	pub end: String,
 	/// It covers whole days, so the clock times are ignored.
 	pub all_day: bool,
+	/// "All-day combined": an all-day event over the same days is added
+	/// beside the timed one. Never with `all_day`.
+	pub combined: bool,
 }
 
 impl NewEvent {
@@ -290,20 +293,24 @@ impl NewEvent {
 pub fn create_event(new: &NewEvent, calendar_id: &str) -> Result<(), String> {
 	let color = calendar::colors::selection(&new.color_input)?;
 	let (start, end) = new.range()?;
-	calendar::create_event(
-		calendar_id,
-		new.title.trim(),
-		&new.description,
-		color.as_deref(),
+	let event = Event {
+		id: String::new(),
+		calendar_id: calendar_id.to_owned(),
+		title: new.title.trim().to_owned(),
 		start,
 		end,
-		&[],
-		&[],
-		new.all_day,
-		None,
-		None,
-	)
-	.map(|_| ())
+		all_day: new.all_day,
+		color: calendar::colors::DEFAULT_EVENT,
+		completed: false,
+		details: calendar::Details {
+			description: new.description.clone(),
+			color_id: color,
+			..Default::default()
+		},
+	};
+	let mut draft = calendar::EditDraft::from_event(&event);
+	draft.combined = new.combined && !new.all_day;
+	calendar::all_day::create(calendar_id, &draft, &new.description, None).map(|_| ())
 }
 
 /// Blocking: callers run this on a worker thread.
@@ -426,7 +433,9 @@ fn agenda_rows(
 					time: if limit.is_some() {
 						String::new()
 					} else if event.all_day {
-						"All day".to_owned()
+						"All-day".to_owned()
+					} else if event.all_day_combined() {
+						format!("All-day · {}", calendar::event_time_label(event))
 					} else {
 						calendar::event_time_label(event)
 					},
@@ -1513,8 +1522,10 @@ pub fn save_event(
 		return Err("The end time has to be after the start".to_owned());
 	}
 	draft.recurrence_lines()?;
+	let partner = draft.partner_in(original, &context.events);
 	// A visibility-only save must not reflow the block's tasks or enqueue Google writes.
 	if !draft.changes(original)
+		&& draft.combined == partner.is_some()
 		&& let Some(hidden) = draft.hidden_today
 	{
 		timeparagon_core::config::set_event_hidden(original, hidden)
@@ -1545,8 +1556,8 @@ pub fn save_event(
 		draft.description.clone()
 	};
 	calendar::colors::selection(&draft.color_input)?;
-	let color_id = None;
-	calendar::save_event_scope(original, draft, scope, &description, color_id)?;
+	// An All-day combined pair is saved as one: the other half follows.
+	calendar::all_day::save_scope(original, partner, draft, scope, &description)?;
 	if let Some(hidden) = draft.hidden_today {
 		let mut event = original.clone();
 		event.calendar_id.clone_from(&draft.calendar_id);
@@ -1739,6 +1750,7 @@ mod tests {
 			start: start.to_owned(),
 			end: end.to_owned(),
 			all_day: false,
+			combined: false,
 		};
 		assert!(new(" ", "09:00", "10:00").range().is_err());
 		assert!(new("Call", "10:00", "10:00").range().is_err());
@@ -1760,6 +1772,7 @@ mod tests {
 			start: "09:00".to_owned(),
 			end: "17:00".to_owned(),
 			all_day,
+			combined: false,
 		};
 		let day = |d: u32| NaiveDate::from_ymd_opt(2026, 11, d).unwrap();
 		// One day: Google's end is the following midnight.
@@ -1796,7 +1809,7 @@ mod tests {
 			.collect();
 		// All-day items come first.
 		assert_eq!(titles, ["Review", "Deep work"]);
-		assert_eq!(days[0].1[0].time, "All day");
+		assert_eq!(days[0].1[0].time, "All-day");
 		assert!(days[1].1.is_empty());
 	}
 

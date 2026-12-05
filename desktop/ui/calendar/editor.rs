@@ -241,10 +241,11 @@ pub fn event_editor<'a>(
 	let mut scheduling = column![].spacing(metrics.spacing).width(Fill);
 	let all_day = can_be_all_day.then(|| {
 		crate::ui::time_span::all_day(
-			draft.all_day,
+			draft.all_day_mode(),
+			&calendar::all_day::Mode::ALL,
 			size,
 			(!draft.saving)
-				.then_some(|v0| Message::EventEdit(EventEditMessage::EventEditAllDayToggled(v0))),
+				.then_some(|mode| Message::EventEdit(EventEditMessage::EventEditAllDayMode(mode))),
 		)
 	});
 	let clock = |end: &str, value: &str, change: fn(String) -> EventEditMessage| {

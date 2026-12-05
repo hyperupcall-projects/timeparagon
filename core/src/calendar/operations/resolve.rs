@@ -160,6 +160,7 @@ impl Resolver<'_> {
 			| Change::ClearSchedule
 			| Change::Reorder(None, ..)
 			| Change::Time(..)
+			| Change::Timed { .. }
 			| Change::Reflow(..) => {}
 		}
 		Ok(())

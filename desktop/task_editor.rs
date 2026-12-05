@@ -14,8 +14,8 @@ pub enum Action {
 	SaveColor(String, String),
 	/// This task's due date field changed. Empty clears it.
 	DueDate(String, String),
-	/// This task's "All day" box changed.
-	DueAllDay(String, bool),
+	/// This task's All-day control moved.
+	DueAllDay(String, calendar::all_day::Mode),
 	/// This task's start time field changed.
 	DueStart(String, String),
 	/// This task's end time field changed.
@@ -73,7 +73,8 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 			};
 			(id, change)
 		}
-		Action::DueAllDay(id, all_day) => {
+		Action::DueAllDay(id, mode) => {
+			use calendar::all_day::Mode;
 			if schedule_locked(state, &id) {
 				return Task::none();
 			}
@@ -84,9 +85,11 @@ pub fn update(state: &mut State, action: Action) -> Task<Message> {
 				schedule.start_time = "09:00".into();
 				schedule.end_time = "09:30".into();
 			}
-			let Some(change) = due_change(state, !all_day) else {
+			let Some(change) = due_change(state, mode != Mode::Only) else {
 				return Task::none();
 			};
+			let change =
+				change.with_all_day_combined(mode == Mode::Combined, due_is_combined(state, &id));
 			(id, change)
 		}
 		Action::DueStart(id, value) => {
@@ -419,13 +422,20 @@ fn schedule_locked(state: &State, id: &str) -> bool {
 	id != crate::inbox::DRAFT_ID && !state.task_operations.busy.is_empty()
 }
 
-fn due_is_timed(state: &State, id: &str) -> bool {
-	let task = if id == crate::inbox::DRAFT_ID {
+fn due_task<'a>(state: &'a State, id: &str) -> Option<&'a Event> {
+	if id == crate::inbox::DRAFT_ID {
 		state.inbox.draft.as_ref().and_then(|d| d.event.as_ref())
 	} else {
 		event(state, id)
-	};
-	task.is_some_and(|task| !task.all_day)
+	}
+}
+
+fn due_is_timed(state: &State, id: &str) -> bool {
+	due_task(state, id).is_some_and(|task| !task.all_day)
+}
+
+fn due_is_combined(state: &State, id: &str) -> bool {
+	due_task(state, id).is_some_and(Event::all_day_combined)
 }
 
 /// What the due fields say now, as a change to the task. A problem with them is
@@ -522,11 +532,25 @@ pub(crate) fn edit_draft(state: &mut State, change: Change) -> Task<Message> {
 			task.start = calendar::at_clock(day, 0, 0);
 			task.end = task.start + chrono::Duration::days(1);
 			task.all_day = true;
+			data.metadata.all_day_combined = false;
 		}
 		Change::ClearSchedule => {
 			task.start = calendar::at_clock(UNDATED, 0, 0);
 			task.end = task.start + chrono::Duration::days(1);
 			task.all_day = true;
+			data.metadata.all_day_combined = false;
+		}
+		Change::Timed {
+			start,
+			end,
+			all_day_combined,
+		} => {
+			data.metadata.all_day_combined = all_day_combined;
+			task.start = start;
+			task.end = end;
+			task.all_day = false;
+			draft.editor.start_time = calendar::clock_label(start);
+			draft.editor.end_time = calendar::clock_label(end);
 		}
 		Change::Time(start, end) => {
 			task.start = start;

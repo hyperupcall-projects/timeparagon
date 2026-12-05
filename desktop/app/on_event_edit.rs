@@ -152,14 +152,14 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			}
 			Task::none()
 		}
-		EventEditMessage::EventEditAllDayToggled(all_day) => {
+		EventEditMessage::EventEditAllDayMode(mode) => {
 			if let Some(draft) = state
 				.calendar
 				.edit_draft
 				.as_mut()
 				.filter(|draft| !draft.saving && !draft.loading)
 			{
-				draft.set_all_day(all_day);
+				draft.set_all_day_mode(mode);
 			}
 			Task::none()
 		}
@@ -238,6 +238,10 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 				draft.save_menu_open = false;
 				draft.delete_menu_open = false;
 				draft.meeting.add_typed_address();
+				if let Err(error) = draft.ensure_pair_key() {
+					state.calendar.error = Some(error);
+					return Task::none();
+				}
 			}
 			let Some(draft) = state.calendar.edit_draft.clone() else {
 				return Task::none();
@@ -320,9 +324,16 @@ pub(super) fn update(state: &mut State, message: EventEditMessage) -> Task<Messa
 			if let Some(draft) = &mut state.calendar.edit_draft {
 				draft.saving = true;
 			}
+			let partner = draft.partner_in(&original, &state.calendar.events).cloned();
 			// A save that only connects notes leaves Google alone.
 			let write = blocking::run(move || {
-				calendar::save_event_scope(&original, &draft, scope, &description, None)
+				calendar::all_day::save_scope(
+					&original,
+					partner.as_ref(),
+					&draft,
+					scope,
+					&description,
+				)
 			})
 			.map(|v0| Message::EventEdit(EventEditMessage::EventEditSaved(v0)));
 			Task::batch([local, write])
