@@ -71,6 +71,9 @@ use super::layout::Metrics;
 
 use timeparagon_core::theme::GUTTER;
 const COMPACT_GUTTER: f32 = 28.0;
+/// The gutter of a day column beside another that labels the hours: a
+/// little room before its events, and no labels.
+const BARE_GUTTER: f32 = 4.0;
 
 use crate::ui::controls::{GRID_SCROLLBAR_MARGIN, SCROLLBAR_WIDTH};
 /// The room a grid's scrollbar takes beside the grid, margins included.
@@ -124,15 +127,19 @@ const MIN_DURATION: i32 = SNAP_MINUTES;
 const DEFAULT_DURATION: i32 = 60;
 
 pub fn view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
-	let grid = day_grid(state, metrics, crate::clock::now());
-
+	let days = state.day_dates();
 	// The pointer watch records where the click landed without publishing a
 	// message, so scrolling stays on the widget's own path.
-	let mut body = column![].spacing(metrics.spacing).height(Fill).width(Fill);
-	if let Some(all_day) = all_day_row(state, metrics) {
-		body = body.push(container(all_day).padding([0.0, metrics.padding]));
-	}
-	let body = body.push(grid);
+	let body = if days.len() > 1 {
+		multi_day_body(state, metrics, days)
+	} else {
+		let grid = day_grid(state, metrics, crate::clock::now());
+		let mut body = column![].spacing(metrics.spacing).height(Fill).width(Fill);
+		if let Some(all_day) = all_day_row(state, metrics) {
+			body = body.push(container(all_day).padding([0.0, metrics.padding]));
+		}
+		body.push(grid).into()
+	};
 
 	let heading =
 		container(heading_with_alarm_hint(state, metrics, false)).padding([0.0, metrics.padding]);

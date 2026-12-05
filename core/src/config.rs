@@ -961,6 +961,8 @@ pub struct CalendarSettings {
 	pub weekly_day_width: u32,
 	/// Show task cards instead of the weekly time grid.
 	pub weekly_task_list: bool,
+	/// Days side by side in the desktop day view, 1 to 3, as on the phone.
+	pub day_columns: u32,
 	/// Card placement in each day of the week board. Unlisted cards follow in time order.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
 	pub weekly_task_order: BTreeMap<String, Vec<String>>,
@@ -1024,6 +1026,7 @@ impl Default for CalendarSettings {
 			weekly_days: 8,
 			weekly_day_width: 150,
 			weekly_task_list: false,
+			day_columns: 1,
 			weekly_task_order: BTreeMap::new(),
 			task_colors: BTreeMap::new(),
 			calendar_colors: BTreeMap::new(),
@@ -1152,6 +1155,14 @@ impl CalendarSettings {
 
 	pub fn weekly_day_width(&self) -> u32 {
 		self.weekly_day_width.clamp(100, 400)
+	}
+
+	/// The most days the day view puts side by side.
+	pub const MAX_DAY_COLUMNS: u32 = 3;
+
+	/// How many days the day view shows, clamped to what it supports.
+	pub fn day_columns(&self) -> u32 {
+		self.day_columns.clamp(1, Self::MAX_DAY_COLUMNS)
 	}
 
 	/// Minutes past midnight at which the day ends, clamped to a real hour.

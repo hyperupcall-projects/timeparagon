@@ -124,6 +124,8 @@ pub enum Action {
 	Clock(Option<String>),
 	/// Switch the open clock popover's dial to minutes, or back to hours.
 	ClockMinutes(bool),
+	/// Apply a clock change and close its popover.
+	ClockTime(Box<Message>),
 }
 
 pub fn update(state: &mut State, action: Action) -> iced::Task<Message> {
@@ -174,6 +176,10 @@ pub fn update(state: &mut State, action: Action) -> iced::Task<Message> {
 			state.clock_minutes = false;
 		}
 		Action::ClockMinutes(minutes) => state.clock_minutes = minutes,
+		Action::ClockTime(message) => {
+			state.clock_open = None;
+			return iced::Task::done(*message);
+		}
 		Action::ToggleTime => {
 			state.clock_open = None;
 			if let Some(p) = &mut state.picker {
@@ -428,7 +434,17 @@ pub fn clock<'a>(
 	})
 	.on_press_maybe(enabled.then(|| msg(Action::Clock(open.is_none().then_some(key)))));
 	let popover: Element<'a, Message> = match showing {
-		Some(minutes) => super::clock_dial::popover(time_format, parsed, minutes, change),
+		Some(minutes) => {
+			let change = change.clone();
+			let change = move |value| {
+				if minutes {
+					msg(Action::ClockTime(Box::new(change(value))))
+				} else {
+					change(value)
+				}
+			};
+			super::clock_dial::popover(time_format, parsed, minutes, change)
+		}
 		None => Space::new().into(),
 	};
 	super::anchored_menu::anchored_popover(
@@ -2014,6 +2030,16 @@ mod tests {
 	use super::*;
 	use crate::app::EventEditMessage;
 	use iced::advanced::renderer::Headless;
+
+	#[test]
+	fn applying_clock_time_closes_the_clock_popover() {
+		let mut state = State::blank();
+		state.clock_open = Some("event:start".into());
+
+		let _ = update(&mut state, Action::ClockTime(Box::new(Message::Ignored)));
+
+		assert_eq!(state.clock_open, None);
+	}
 
 	#[test]
 	fn opaque_areas_show_the_arrow_and_still_cover_the_layers_below() {

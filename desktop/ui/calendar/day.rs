@@ -7,6 +7,12 @@ pub(super) fn day_grid<'a>(
 	metrics: &Metrics,
 	now: DateTime<Local>,
 ) -> Element<'a, Message> {
+	grid_card(day_canvas(state, metrics, now, state.calendar.day, false))
+}
+
+/// The day grid's scrolling card around `content`, the hours of one day or of
+/// several side by side.
+fn grid_card<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
 	let edge = || {
 		iced::widget::rule::horizontal(1).style(|theme: &Theme| iced::widget::rule::Style {
 			color: crate::ui::controls::edge_color(theme),
@@ -17,7 +23,7 @@ pub(super) fn day_grid<'a>(
 	};
 	container(iced::widget::column![
 		edge(),
-		crate::ui::controls::scrollable(day_canvas(state, metrics, now, state.calendar.day, false))
+		crate::ui::controls::scrollable(content)
 			.direction(scrollable::Direction::Vertical(grid_scrollbar()))
 			.id(iced::widget::Id::new(DAY_SCROLL))
 			.on_scroll(grid_scrolled)
@@ -34,6 +40,123 @@ pub(super) fn day_grid<'a>(
 	.into()
 }
 
+/// The day view showing several days: the task summary once, then a column
+/// per day with its heading and all-day items over its hours, the way the
+/// phone shows them.
+///
+/// Each column is drawn as a week column is, and its messages carry its day
+/// the same way, so picking something in another column selects that day
+/// without moving the columns.
+pub(super) fn multi_day_body<'a>(
+	state: &'a State,
+	metrics: &Metrics,
+	days: Vec<NaiveDate>,
+) -> Element<'a, Message> {
+	let summary = container(task_summary(state, metrics, &days)).padding([0.0, metrics.padding]);
+	let all_day_height = all_day_band_height(state, metrics, &days);
+	let metrics = *metrics;
+	let columns = responsive(move |size| {
+		let now = crate::clock::now();
+		let today = calendar::day_at(now, state.config.calendar.day_start_hour());
+		// Only the first column labels the hours; the rest share them. Each
+		// column gets the same room for events, and the columns keep fixed
+		// widths so the headings line up with the hours whether or not the
+		// grid's scrollbar is showing.
+		let first_gutter = day_gutter(state);
+		let gutters = first_gutter + BARE_GUTTER * (days.len() - 1) as f32;
+		let events_width = ((size.width - GRID_SCROLLBAR_SPACE - gutters) / days.len() as f32)
+			.floor()
+			.max(1.0);
+		let gutter = |index: usize| {
+			if index == 0 {
+				first_gutter
+			} else {
+				BARE_GUTTER
+			}
+		};
+		let width = |index: usize| events_width + gutter(index);
+		let day_metrics = Metrics::of(Size::new(events_width, metrics.size.height));
+		let dragging = state.timeblocking.dragging.is_some();
+		let in_day = |day: NaiveDate, element: Element<'a, Message>| {
+			element.map(move |message| {
+				Message::Calendar(CalendarMessage::WeekDayAction(day, Box::new(message)))
+			})
+		};
+
+		let headings = days.iter().enumerate().map(|(index, &day)| {
+			let mut heading = text(day.format("%a %b %-d").to_string())
+				.size(day_metrics.label())
+				.wrapping(text::Wrapping::None)
+				.center()
+				.width(Fill);
+			if day == today {
+				heading = heading
+					.font(Font {
+						weight: Weight::Bold,
+						..Font::DEFAULT
+					})
+					.style(text::primary);
+			}
+			let all_day = all_day_row_as(state, &day_metrics, day, AllDayRow::Column)
+				.unwrap_or_else(|| Space::new().width(Fill).into());
+			// The grid starts below the tallest column, so the items only take
+			// the room they need. While a task is in the air every column
+			// opens the same band, for an even place to drop on a day.
+			let all_day = container(all_day).width(Fill);
+			let all_day = if dragging {
+				all_day.height(Length::Fixed(all_day_height))
+			} else {
+				all_day.max_height(all_day_height.max(110.0))
+			};
+			let content = iced::widget::column![heading, all_day].spacing(2);
+			// The heading sits over the column's events, not its gutter.
+			let content = row![Space::new().width(gutter(index)), content];
+			in_day(
+				day,
+				mouse_area(
+					container(content)
+						.width(Length::Fixed(width(index)))
+						.style(move |theme| drop_zone_style(theme, dragging)),
+				)
+				.on_release(if dragging {
+					Message::TimeBlocking(crate::timeblocking::Action::DropDay)
+				} else {
+					Message::Ignored
+				})
+				.into(),
+			)
+		});
+		let grids = days.iter().enumerate().map(|(index, &day)| {
+			in_day(
+				day,
+				container(day_canvas_with_gutter(
+					state,
+					&day_metrics,
+					now,
+					day,
+					gutter(index),
+				))
+				.width(Length::Fixed(width(index)))
+				.into(),
+			)
+		});
+		let total = events_width * days.len() as f32 + gutters;
+		iced::widget::column![
+			row(headings).width(Length::Fixed(total)),
+			grid_card(row(grids).width(Length::Fixed(total))),
+		]
+		.spacing(metrics.spacing)
+		.height(Fill)
+		.width(Fill)
+		.into()
+	});
+	iced::widget::column![summary, columns]
+		.spacing(metrics.spacing)
+		.height(Fill)
+		.width(Fill)
+		.into()
+}
+
 pub(super) fn day_canvas<'a>(
 	state: &'a State,
 	metrics: &Metrics,
@@ -41,14 +164,29 @@ pub(super) fn day_canvas<'a>(
 	day: NaiveDate,
 	weekly: bool,
 ) -> Element<'a, Message> {
-	let hour_height = state.calendar.hour_height;
-	let gutter = if weekly {
-		32.0
-	} else if state.config.appearance.time_format.is_compact() {
+	let gutter = if weekly { 32.0 } else { day_gutter(state) };
+	day_canvas_with_gutter(state, metrics, now, day, gutter)
+}
+
+/// The room the day view leaves for the hour labels left of its grid.
+fn day_gutter(state: &State) -> f32 {
+	if state.config.appearance.time_format.is_compact() {
 		COMPACT_GUTTER
 	} else {
 		GUTTER
-	};
+	}
+}
+
+/// A day's grid with `gutter` left of it for the hour labels. A gutter of
+/// [`BARE_GUTTER`] has no labels, for a column beside one that has them.
+pub(super) fn day_canvas_with_gutter<'a>(
+	state: &'a State,
+	metrics: &Metrics,
+	now: DateTime<Local>,
+	day: NaiveDate,
+	gutter: f32,
+) -> Element<'a, Message> {
+	let hour_height = state.calendar.hour_height;
 
 	let offset = state.config.calendar.day_end_minutes();
 	let day_start_hour = state.config.calendar.day_start_hour();
@@ -371,6 +509,14 @@ pub fn scroll_week_to_start() -> iced::Task<Message> {
 /// Google Calendar opens on "now" rather than the start of the day.
 pub fn scroll_to_now(hour_height: f32, day_end_minutes: i32) -> iced::Task<Message> {
 	scroll_now(DAY_SCROLL, hour_height, day_end_minutes)
+}
+
+/// Scrolls the day grid to a pixel offset from its top.
+pub fn scroll_day_to(y: f32) -> iced::Task<Message> {
+	iced::widget::operation::scroll_to(
+		iced::widget::Id::new(DAY_SCROLL),
+		iced::widget::operation::AbsoluteOffset { x: 0.0, y },
+	)
 }
 
 pub fn scroll_week_to_now(hour_height: f32, day_end_minutes: i32) -> iced::Task<Message> {

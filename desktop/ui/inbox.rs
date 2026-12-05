@@ -1423,7 +1423,7 @@ mod tests {
 			let mut main = simulator(&state, 400.0);
 			assert!(main.find("Manual entry").is_ok(), "{view:?}");
 			assert!(main.find("Cancel").is_ok(), "{view:?}");
-			for hidden in ["Schedule", "Day view", "Settings", "Reply to Sam"] {
+			for hidden in ["Schedule", "Multi-day view", "Settings", "Reply to Sam"] {
 				assert!(
 					main.find(hidden).is_err(),
 					"{hidden} must be replaced by the form"

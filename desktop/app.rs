@@ -400,6 +400,11 @@ pub struct State {
 	/// Last period chosen for the Plan split button.
 	pub plan_view: CalendarView,
 	pub week_anchor: chrono::NaiveDate,
+	/// The first of the day view's columns when it shows more than one day.
+	/// The selected day is always one of the columns: picking a day in
+	/// another column keeps them where they are, and a day outside them
+	/// becomes the first. See [`State::day_dates`].
+	pub day_columns_start: chrono::NaiveDate,
 	pub week_hover: Option<chrono::NaiveDate>,
 	pub week_scroll_x: f32,
 	/// How far down the calendar grid is scrolled, and how much of it shows.
@@ -784,6 +789,8 @@ pub enum CalendarMessage {
 	CalendarStep(i32),
 	/// Go back to today, in whichever view is showing.
 	CalendarToday,
+	/// How many days the day view puts side by side, from its dropdown.
+	CalendarDayColumns(u32),
 	/// Open or close a month picker.
 	CalendarMonthToggled(MonthPicker),
 	/// Move a month picker by a number of months, positive or negative.
@@ -1015,6 +1022,7 @@ impl State {
 			view: CalendarView::default(),
 			plan_view: CalendarView::Day,
 			week_anchor: calendar::day_at(crate::clock::now(), day_end_hour),
+			day_columns_start: calendar::day_at(crate::clock::now(), day_end_hour),
 			week_hover: None,
 			week_scroll_x: 0.0,
 			grid_scroll: (0.0, 0.0),
@@ -1271,6 +1279,23 @@ impl State {
 
 	pub fn range_view_active(&self) -> bool {
 		self.view != CalendarView::Day
+	}
+
+	/// The days the day view shows side by side, oldest first. One day is
+	/// just the selected day; more start at [`State::day_columns_start`] when
+	/// the selected day is among them, and at the selected day otherwise.
+	pub fn day_dates(&self) -> Vec<chrono::NaiveDate> {
+		let count = i64::from(self.config.calendar.day_columns());
+		let day = self.calendar.day;
+		let start = self.day_columns_start;
+		let start = if day >= start && day < start + chrono::Duration::days(count) {
+			start
+		} else {
+			day
+		};
+		(0..count)
+			.map(|offset| start + chrono::Duration::days(offset))
+			.collect()
 	}
 
 	/// Day planning keeps the task list in the panel and the calendar beside it.
@@ -1554,6 +1579,8 @@ pub fn update(state: &mut State, message: Message) -> Task<Message> {
 	);
 	state.habits.roll_over();
 	let task = dispatch(state, message);
+	// Columns that no longer hold the selected day start at it instead.
+	state.day_columns_start = state.day_dates()[0];
 	// Events and trips share one details pane, including newly created events.
 	if state.calendar.open_event.is_some() {
 		state.travel.open = None;
@@ -2522,12 +2549,14 @@ fn refresh_day(state: &mut State) -> Task<Message> {
 	let displayed = if state.range_view_active() {
 		state.week_anchor
 	} else {
-		state.calendar.day
+		state.day_dates()[0]
 	};
 	if day != displayed {
 		state.calendar.set_day(day, day);
 		if state.range_view_active() {
 			state.week_anchor = day;
+		} else {
+			state.day_columns_start = day;
 		}
 		return show_calendar(state);
 	}
@@ -2590,7 +2619,7 @@ fn read_calendar_range(state: &mut State) {
 		let days = state.calendar_dates();
 		state.calendar.select_range(&days);
 	} else {
-		state.calendar.select_range(&[]);
+		state.calendar.select_range(&state.day_dates());
 	}
 }
 
@@ -2598,7 +2627,7 @@ fn uncovered_calendar_days(state: &State) -> Vec<chrono::NaiveDate> {
 	let days = if state.range_view_active() {
 		state.calendar_dates()
 	} else {
-		vec![state.calendar.day]
+		state.day_dates()
 	};
 	days.into_iter()
 		.filter(|&day| !state.calendar.is_covered(day))
@@ -2686,7 +2715,13 @@ fn sync_calendar(state: &mut State) -> Task<Message> {
 				))
 			});
 	}
-	blocking::run(move || calendar::sleep::sync(&settings, day, &[day]))
+	// The day view's other columns come along in the same fetch.
+	let dates = if state.range_view_active() {
+		vec![day]
+	} else {
+		state.day_dates()
+	};
+	blocking::run(move || calendar::sleep::sync(&settings, day, &dates))
 		.map(move |result| Message::Calendar(CalendarMessage::CalendarSyncedAt(revision, result)))
 }
 

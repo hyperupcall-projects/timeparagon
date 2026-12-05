@@ -39,6 +39,31 @@ fn calendar_toolbar_buttons_share_a_height() {
 }
 
 #[test]
+fn the_day_view_shows_a_column_for_each_chosen_day() {
+	let mut state = State::blank();
+	let day = state.calendar.day;
+	let heading = |offset: i64| {
+		(day + chrono::Duration::days(offset))
+			.format("%a %b %-d")
+			.to_string()
+	};
+	let size = Size::new(600.0, 700.0);
+	let metrics = Metrics::of(size);
+	{
+		let mut ui =
+			iced_test::Simulator::with_size(Default::default(), size, view(&state, &metrics));
+		assert!(ui.find(heading(1).as_str()).is_err());
+	}
+
+	state.config.calendar.day_columns = 3;
+	let mut ui = iced_test::Simulator::with_size(Default::default(), size, view(&state, &metrics));
+	for offset in 0..3 {
+		let heading = heading(offset);
+		assert!(ui.find(heading.as_str()).is_ok(), "{heading}");
+	}
+}
+
+#[test]
 fn creation_chooser_prefers_above_then_weekly_left_then_below() {
 	let viewport = Size::new(900.0, 600.0);
 	let card = Size::new(340.0, 90.0);

@@ -32,9 +32,11 @@ pub(super) fn header<'a>(
 		};
 		(label, days.contains(&today))
 	} else {
+		// Several days are labelled by the first, as on the phone.
+		let days = state.day_dates();
 		(
-			calendar::weekday_month_day_label(state.calendar.day),
-			state.calendar.day == today,
+			calendar::weekday_month_day_label(days[0]),
+			days.contains(&today),
 		)
 	};
 
@@ -63,9 +65,19 @@ pub(super) fn header<'a>(
 	let actions = actions_button(state, metrics);
 
 	let steps = step_buttons(metrics);
+	// The day view chooses how many days it shows; the week view's range is
+	// set in Settings.
+	let days = (!weekly).then(|| day_columns_picker(state, metrics));
 
-	if header_lines(metrics, weekly) == 1 {
-		row![month, steps, view, actions, Space::new().width(Fill)]
+	let lines = if weekly {
+		header_lines(metrics, true)
+	} else {
+		day_header_lines(metrics)
+	};
+	if lines == 1 {
+		row![month, steps, view, actions]
+			.push(days)
+			.push(Space::new().width(Fill))
 			.spacing(metrics.spacing)
 			.align_y(Alignment::Center)
 			.into()
@@ -74,7 +86,9 @@ pub(super) fn header<'a>(
 			row![month, steps, Space::new().width(Fill)]
 				.spacing(metrics.spacing)
 				.align_y(Alignment::Center),
-			row![view, actions, Space::new().width(Fill)]
+			row![view, actions]
+				.push(days)
+				.push(Space::new().width(Fill))
 				.spacing(metrics.spacing)
 				.align_y(Alignment::Center),
 		]
@@ -83,11 +97,44 @@ pub(super) fn header<'a>(
 	}
 }
 
+/// One of the day view's choices of how many days to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DayColumns(u32);
+
+impl std::fmt::Display for DayColumns {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self.0 {
+			1 => write!(f, "1 day"),
+			count => write!(f, "{count} days"),
+		}
+	}
+}
+
+/// The "1 day", "2 days", "3 days" dropdown, as tall as the buttons beside it.
+fn day_columns_picker<'a>(state: &State, metrics: &Metrics) -> Element<'a, Message> {
+	let options: Vec<_> = (1..=crate::config::CalendarSettings::MAX_DAY_COLUMNS)
+		.map(DayColumns)
+		.collect();
+	let selected = DayColumns(state.config.calendar.day_columns());
+	crate::ui::controls::pick_list(options, Some(selected), |DayColumns(count)| {
+		Message::Calendar(CalendarMessage::CalendarDayColumns(count))
+	})
+	.text_size(metrics.label())
+	.text_line_height(text::LineHeight::Absolute(
+		header_button_height(metrics).into(),
+	))
+	.padding([0, 8])
+	.into()
+}
+
 /// The narrowest a week view can be and still hold the range picker, View
 /// and Actions on one line, with back, today and forward beside the picker.
 const SINGLE_LINE_HEADER: f32 = 500.0;
 /// The narrowest a calendar can be and still hold its header on one line.
 const TWO_LINE_HEADER: f32 = 360.0;
+/// The narrowest the day view can be and still hold its header on one line,
+/// with the dropdown of how many days it shows beside View and Actions.
+const DAY_SINGLE_LINE_HEADER: f32 = 420.0;
 
 /// How many lines the header takes. The week view's picker carries a whole
 /// range, so its buttons split onto two lines sooner than the day view's.
@@ -98,6 +145,15 @@ pub(super) fn header_lines(metrics: &Metrics, weekly: bool) -> u8 {
 		TWO_LINE_HEADER
 	};
 	if metrics.size.width >= single { 1 } else { 2 }
+}
+
+/// How many lines the day view's header takes.
+fn day_header_lines(metrics: &Metrics) -> u8 {
+	if metrics.size.width >= DAY_SINGLE_LINE_HEADER {
+		1
+	} else {
+		2
+	}
 }
 
 fn header_button_height(metrics: &Metrics) -> f32 {
@@ -173,7 +229,11 @@ pub(super) fn step_buttons<'a>(metrics: &Metrics) -> Element<'a, Message> {
 /// The vertical space the header row takes, so an overlay can start below
 /// it rather than over it.
 pub(super) fn header_offset(state: &State, metrics: &Metrics) -> f32 {
-	let lines = f32::from(header_lines(metrics, state.weekly()));
+	let lines = f32::from(if state.range_view_active() {
+		header_lines(metrics, state.weekly())
+	} else {
+		day_header_lines(metrics)
+	});
 
 	metrics.padding + (header_button_height(metrics) + metrics.spacing) * lines
 }
@@ -224,12 +284,79 @@ pub(super) fn task_needs_slot(state: &State, event: &Event, _day: NaiveDate) -> 
 	)
 }
 
+/// What an all-day row is for, which decides what it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AllDayRow {
+	/// The single day view's: the task summary over the day's all-day items.
+	Day,
+	/// A week column's: tasks shown as cards too.
+	Week,
+	/// A column of the day view showing several days: what the single day
+	/// shows, with the summary given once above all the columns instead.
+	Column,
+}
+
 pub(super) fn all_day_row_on<'a>(
 	state: &'a State,
 	metrics: &Metrics,
 	day: NaiveDate,
 	weekly: bool,
 ) -> Option<Element<'a, Message>> {
+	all_day_row_as(
+		state,
+		metrics,
+		day,
+		if weekly {
+			AllDayRow::Week
+		} else {
+			AllDayRow::Day
+		},
+	)
+}
+
+/// The day view's line counting unfinished tasks, the inbox, and the tasks on
+/// `days` that are not slotted in yet.
+pub(super) fn task_summary<'a>(
+	state: &State,
+	metrics: &Metrics,
+	days: &[NaiveDate],
+) -> Element<'a, Message> {
+	let now = crate::clock::now();
+	let unslotted: usize = days
+		.iter()
+		.map(|&day| {
+			state
+				.calendar
+				.events_on(day)
+				.into_iter()
+				.filter(|event| crate::timeblocking::unslotted_on(event, day, now))
+				.count()
+		})
+		.sum();
+	let unfinished = crate::inbox::unfinished_tasks(state).len();
+	let inbox = crate::inbox::tasks(state).len() + state.inbox.invitations.len();
+	let mut summary = text(format!(
+		"{unfinished} unfinished.  {inbox} in inbox.  {unslotted} not slotted in"
+	))
+	.size(metrics.label());
+	if unfinished > 0 || inbox > 0 || unslotted > 0 {
+		summary = summary
+			.font(Font {
+				weight: Weight::Bold,
+				..Font::DEFAULT
+			})
+			.style(text::danger);
+	}
+	summary.into()
+}
+
+pub(super) fn all_day_row_as<'a>(
+	state: &'a State,
+	metrics: &Metrics,
+	day: NaiveDate,
+	kind: AllDayRow,
+) -> Option<Element<'a, Message>> {
+	let weekly = kind == AllDayRow::Week;
 	let deadlines = state
 		.calendar
 		.deadline_markers_on(day, &state.config.calendar);
@@ -255,15 +382,6 @@ pub(super) fn all_day_row_on<'a>(
 			|| task_needs_slot(state, event, day)
 			|| crate::timeblocking::overdue(event)
 	});
-	// Use the Today list's rule, independently of calendar visibility and search.
-	// Overdue tasks have their own count and do not also need a slot here.
-	let now = crate::clock::now();
-	let unslotted = state
-		.calendar
-		.events_on(day)
-		.into_iter()
-		.filter(|event| crate::timeblocking::unslotted_on(event, day, now))
-		.count();
 	events.retain(|event| {
 		state
 			.calendar
@@ -289,27 +407,16 @@ pub(super) fn all_day_row_on<'a>(
 		)
 		.collect();
 
-	if weekly && chips.is_empty() {
+	if kind != AllDayRow::Day && chips.is_empty() {
 		return None;
 	}
 
 	let mut content = column![].spacing(4.0).width(Fill);
-	if !weekly {
-		let unfinished = crate::inbox::unfinished_tasks(state).len();
-		let inbox = crate::inbox::tasks(state).len() + state.inbox.invitations.len();
-		let mut summary = text(format!(
-			"{unfinished} unfinished.  {inbox} in inbox.  {unslotted} not slotted in"
-		))
-		.size(metrics.label());
-		if unfinished > 0 || inbox > 0 || unslotted > 0 {
-			summary = summary
-				.font(Font {
-					weight: Weight::Bold,
-					..Font::DEFAULT
-				})
-				.style(text::danger);
-		}
-		content = content.push(summary);
+	if kind == AllDayRow::Day {
+		// Use the Today list's rule, independently of calendar visibility
+		// and search. Overdue tasks have their own count and do not also
+		// need a slot here.
+		content = content.push(task_summary(state, metrics, &[day]));
 	}
 	content = content.extend(chips);
 

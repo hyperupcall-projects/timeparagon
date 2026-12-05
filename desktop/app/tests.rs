@@ -1604,6 +1604,87 @@ fn the_header_arrows_step_by_what_each_view_shows() {
 }
 
 #[test]
+fn the_day_view_shows_the_chosen_number_of_days_from_the_selected_day() {
+	let start = chrono::NaiveDate::from_ymd_opt(2026, 10, 17).unwrap();
+	let days = |n: i64| start + chrono::Duration::days(n);
+	let mut state = State::blank();
+	state.calendar.day = start;
+	assert_eq!(state.day_dates(), vec![start]);
+
+	let _ = update(
+		&mut state,
+		Message::Calendar(CalendarMessage::CalendarDayColumns(3)),
+	);
+	assert_eq!(state.config.calendar.day_columns, 3);
+	assert_eq!(state.day_dates(), vec![days(0), days(1), days(2)]);
+
+	// Out of range choices are held to what the view supports.
+	let _ = update(
+		&mut state,
+		Message::Calendar(CalendarMessage::CalendarDayColumns(9)),
+	);
+	assert_eq!(state.config.calendar.day_columns(), 3);
+	let _ = update(
+		&mut state,
+		Message::Calendar(CalendarMessage::CalendarDayColumns(2)),
+	);
+	assert_eq!(state.day_dates(), vec![days(0), days(1)]);
+}
+
+#[test]
+fn picking_something_in_another_day_column_keeps_the_columns_still() {
+	let start = chrono::NaiveDate::from_ymd_opt(2026, 10, 17).unwrap();
+	let days = |n: i64| start + chrono::Duration::days(n);
+	let mut state = State::blank();
+	state.calendar.day = start;
+	state.day_columns_start = start;
+	state.config.calendar.day_columns = 3;
+
+	let _ = update(
+		&mut state,
+		Message::Calendar(CalendarMessage::WeekDayAction(
+			days(2),
+			Box::new(Message::Event(EventMessage::EventOpened(
+				"elsewhere".into(),
+			))),
+		)),
+	);
+
+	assert_eq!(state.calendar.day, days(2));
+	assert_eq!(state.day_dates(), vec![days(0), days(1), days(2)]);
+}
+
+#[test]
+fn the_day_columns_step_a_day_and_a_picked_day_leads_them() {
+	let start = chrono::NaiveDate::from_ymd_opt(2026, 10, 17).unwrap();
+	let days = |n: i64| start + chrono::Duration::days(n);
+	let mut state = State::blank();
+	state.calendar.day = days(1);
+	state.day_columns_start = start;
+	state.config.calendar.day_columns = 3;
+
+	let _ = update(
+		&mut state,
+		Message::Calendar(CalendarMessage::CalendarStep(1)),
+	);
+	// The selected day keeps its place in the columns.
+	assert_eq!(state.calendar.day, days(2));
+	assert_eq!(state.day_dates(), vec![days(1), days(2), days(3)]);
+
+	let _ = update(
+		&mut state,
+		Message::Calendar(CalendarMessage::CalendarDaySelected(days(2))),
+	);
+	assert_eq!(state.day_dates(), vec![days(2), days(3), days(4)]);
+
+	// A day moved to from anywhere else, outside the columns, leads them.
+	state.calendar.day = days(30);
+	let _ = update(&mut state, Message::Ignored);
+	assert_eq!(state.day_columns_start, days(30));
+	assert_eq!(state.day_dates(), vec![days(30), days(31), days(32)]);
+}
+
+#[test]
 fn the_header_today_button_returns_every_view_to_today() {
 	for view in [
 		CalendarView::Day,

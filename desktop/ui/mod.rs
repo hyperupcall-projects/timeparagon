@@ -648,7 +648,7 @@ pub fn plan_view_label(state: &State) -> &'static str {
 /// Button and menu wording for a planning period.
 fn planning_period_label(view: CalendarView) -> &'static str {
 	match view {
-		CalendarView::Day => "Day view",
+		CalendarView::Day => "Multi-day view",
 		CalendarView::Week => "Week view",
 		CalendarView::TwoWeek => "2 Weeks view",
 		CalendarView::Month => "Month view",

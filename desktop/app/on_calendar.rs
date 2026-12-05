@@ -400,10 +400,16 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 			}
 			let remember = remember_app_calendar(state, &snapshot);
 			let day = snapshot.day;
-			state.calendar.accept_snapshot(snapshot, &[day]);
+			// The day view fetches all of its columns with the selected day.
+			let days = if !state.range_view_active() && state.day_dates().contains(&day) {
+				state.day_dates()
+			} else {
+				vec![day]
+			};
+			state.calendar.accept_snapshot(snapshot, &days);
 			state.calendar.apply_task_colors(&state.config.calendar);
 			let reconcile = reconcile_completed_task(state);
-			let fetch = fetch_pending_calendar_days(state, &[day]);
+			let fetch = fetch_pending_calendar_days(state, &days);
 			let invitations = crate::inbox::refresh_invitations(state);
 			let habits = Task::done(Message::Habits(crate::habits::Action::Refresh));
 			let reconcile = Task::batch([reconcile, fetch, invitations, habits]);
@@ -467,6 +473,10 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 			} else {
 				Task::none()
 			};
+			if !state.range_view_active() {
+				// The columns move with the day, so it keeps its place in them.
+				state.day_columns_start = state.day_dates()[0] + chrono::Duration::days(days);
+			}
 			state.calendar.set_day(day, today);
 			if state.range_view_active() {
 				state.week_anchor = day;
@@ -511,6 +521,29 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 				Message::Calendar(CalendarMessage::CalendarDaySelected(today)),
 			)
 		}
+		CalendarMessage::CalendarDayColumns(count) => {
+			let count = count.clamp(1, config::CalendarSettings::MAX_DAY_COLUMNS);
+			if state.config.calendar.day_columns() == count {
+				return Task::none();
+			}
+			state.config.calendar.day_columns = count;
+			// A new event being drawn out on a column that went away has
+			// nowhere left to show.
+			let boundary = state.config.calendar.day_start_hour();
+			let dates = state.day_dates();
+			if state
+				.calendar
+				.draft
+				.as_ref()
+				.is_some_and(|draft| !dates.contains(&calendar::day_at(draft.start, boundary)))
+			{
+				state.calendar.draft = None;
+			}
+			// One day and several are laid out differently, so the grid is
+			// built anew; keep it scrolled where it was.
+			let scroll = ui::calendar::scroll_day_to(state.grid_scroll.0);
+			Task::batch([queue_save(state), scroll, show_calendar(state)])
+		}
 		CalendarMessage::CalendarDaySelected(day) => {
 			state.two_week_more = None;
 			let today =
@@ -529,6 +562,8 @@ pub(super) fn update(state: &mut State, message: CalendarMessage) -> Task<Messag
 				state.week_scroll_x = 0.0;
 				state.overview_month_open = false;
 			} else {
+				// A chosen day leads the columns, as on the phone.
+				state.day_columns_start = day;
 				state.calendar.month_open = false;
 			}
 			let scroll = if state.range_view_active() {

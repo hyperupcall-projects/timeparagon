@@ -1104,6 +1104,9 @@ impl DayCanvas {
 				},
 			);
 
+			if self.gutter <= BARE_GUTTER {
+				continue;
+			}
 			fill_glyphs(
 				frame,
 				Text {

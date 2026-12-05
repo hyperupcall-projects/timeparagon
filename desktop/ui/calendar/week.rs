@@ -12,24 +12,13 @@ pub(super) fn weekly_column_width(settings: &crate::config::CalendarSettings) ->
 	}
 }
 
-pub fn weekly_view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
-	let board_metrics = Metrics {
-		padding: 0.0,
-		spacing: 0.0,
-		..*metrics
-	};
-	let metrics = if state.config.calendar.weekly_task_list {
-		&board_metrics
-	} else {
-		metrics
-	};
-	let days = state.config.calendar.week_dates(state.week_anchor);
-	let width = weekly_column_width(&state.config.calendar);
-	let day_metrics = Metrics::of(Size::new(width, metrics.size.height));
-	let now = crate::clock::now();
+/// The height of the all-day band under the headings of a grid with a column
+/// per day: room for the all-day items when any of `days` has one, and none
+/// otherwise.
+pub(super) fn all_day_band_height(state: &State, metrics: &Metrics, days: &[NaiveDate]) -> f32 {
 	// While a task is in the air the all-day row is kept open, so dropping
 	// on a whole day has room and a preview there does not shift the grid.
-	let all_day_height = if state.timeblocking.dragging.is_some()
+	if state.timeblocking.dragging.is_some()
 		|| days.iter().any(|&day| {
 			if state
 				.calendar
@@ -51,7 +40,25 @@ pub fn weekly_view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Messa
 		(metrics.size.height * 0.13).clamp(35.0, 110.0)
 	} else {
 		0.0
+	}
+}
+
+pub fn weekly_view<'a>(state: &'a State, metrics: &Metrics) -> Element<'a, Message> {
+	let board_metrics = Metrics {
+		padding: 0.0,
+		spacing: 0.0,
+		..*metrics
 	};
+	let metrics = if state.config.calendar.weekly_task_list {
+		&board_metrics
+	} else {
+		metrics
+	};
+	let days = state.config.calendar.week_dates(state.week_anchor);
+	let width = weekly_column_width(&state.config.calendar);
+	let day_metrics = Metrics::of(Size::new(width, metrics.size.height));
+	let now = crate::clock::now();
+	let all_day_height = all_day_band_height(state, metrics, &days);
 	let grid: Element<'a, Message> = if state.config.calendar.weekly_task_list {
 		super::super::weekly_task_list::view(state, metrics, &days, width)
 	} else {
