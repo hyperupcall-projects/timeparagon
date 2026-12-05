@@ -414,13 +414,15 @@ write in the log (`Edit task Title`, `Edit task Block`, …):
 | `Unassign` | Leaves its block but keeps its day |
 | `Inbox`, `Triaged`, `Backlog(section?)`, `ClearSchedule` | Moves to an undated list |
 | `JoinBlockSeries { calendar, series, from }` | Repeats with a recurring time block from its occurrence at `from`: sets `block_series`, and the block's repeat rule from there on is read from Google when the change is sent |
+| `Repeat(rule)` | Gives the task a repeat rule of its own (`recurrence::Rule`), or removes it. Written as the event's `recurrence`, anchored to the task's day; an undated task is put on today, all-day, first. Refused for an occurrence (its series is edited as a whole) and for a task in a time block |
 
 An occurrence of a task that leaves its series this way becomes a task of
 its own instead (`operations::edit_task`): a new task takes its place with
 the change made, and the occurrence is deleted. That happens when an
 occurrence repeating with a block is moved out of it (to another block,
 another day or time, or a task list), and when an occurrence of a task with
-a repeat rule of its own is put in a block.
+a repeat rule of its own is put in a block or sent to a task list. Its other
+occurrences stay where they are.
 
 ---
 

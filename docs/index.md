@@ -12,7 +12,7 @@ TimeParagon is a super app for managing your life. The app is designed to:
 It:
 
 - Encodes some of the [most popular](https://www.todoist.com/productivity-methods) [productivity methods](https://www.todoist.com/inspiration/personal-productivity-methods#biological-primetime) in its interface.
-- Implements ideas from [Sunsama](https://www.sunsama.com), [Loop Habits](https://github.com/isoron/uhabits) and [Griply](https://griply.app).
+- Implements ideas from [Sunsama](https://www.sunsama.com), [Basecamp](https://basecamp.com), [Loop Habits](https://github.com/isoron/uhabits), and [Griply](https://griply.app).
 
 ## Basic Requirements
 

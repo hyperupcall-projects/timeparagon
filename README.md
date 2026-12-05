@@ -1,10 +1,10 @@
 # TimeParagon
 
-Easily manage and track your life with a single app. It is designed to improve life satisfaction, maximize flow state, and minimize friction points in productivity workflows
+Easily manage and track your life with a single app. It is designed to improve life satisfaction and minimize friction points in productivity workflows
 
 ## Tour
 
-This section shows the main user interfaces. The screenshots are a little oudated.
+This section shows the main user interfaces. The screenshots are oudated.
 
 First, docked mode:
 
@@ -24,9 +24,16 @@ Of course, there's also week, 2-week, and month views:
 
 ![Week view](./assets/timeparagon-week.png)
 
-## Features
+## Feature Summary
 
 - Intuitive to use.
+- Connect the calendar's events, tasks, time blocks, habits with both your life's goals and objectives, and your current projects.
+- Special _time block_ and _habit_ "events" to group tasks for deep work and to manage recurring chores on the calendar.
+- UI to intentionally plan and reflect the day, week, or month.
+- Opens/closes applications in desktop based on current event/task (TODO). 
+
+## Features
+
 - Stays out of your way during work, but is easily accessible when needed.
 	- Toggle between "docked" and "panel" mode as shown above (<kbd>Super+F</kbd>).
 	- Toggle between fully hiding and showing the app (<kbd>Super+Shift+F</kbd>).
